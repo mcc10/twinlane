@@ -2,6 +2,7 @@
 #include "BinaryData.h"
 #include <mutex>
 #include <shared_mutex>
+#define PD_INTERNAL 1 // it is part of this program, not a DLL beside it
 extern "C" {
 #include "z_libpd.h"
 }
