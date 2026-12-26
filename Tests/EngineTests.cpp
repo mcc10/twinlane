@@ -447,6 +447,11 @@ static void testPlugins()
     std::cout << "Plug-ins\n"; const double sr = 48000; FakeShelf shelf; auto ref = std::make_shared<PluginRef>(); ref->name = "Fake"; ref->knobs = { { "a", "Alpha" } };
     auto s = base (impulse()); { auto i = std::make_shared<Instrument>(); i->name = "Fake"; i->plugin = ref; i->plugId = 90; s->instruments.push_back (i); } shelf.all[90] = std::make_shared<FakeBox>(); shelf.all[90]->inst = true; auto p = std::make_shared<Pattern> (16); p->tracks[0].cell (0, 0) = { 60, 1, 127, 0 }; p->tracks[0].cell (2, 0) = { kOff, -1, -1, 0 }; p->tracks[0].cell (4, 0) = { 62, 1, 64, 0 }; p->tracks[0].cell (4, 1) = { 65, 1, 64, 0 }; p->tracks[1].cell (4, 0) = { 60, 0, -1, 0 }; p->tracks[0].curves[synKey (1, 0, 0)] = { { 0, 0 }, { 8, 0 }, { 9, 0.5f }, { 16, 0.5f } }; s->tracks[0].cols = 2; s->layout = { 0, 1 }; s->patterns[0] = p; s->nextFx = 100;
     { Rig r; r.e.setShelf (&shelf); r.e.prepare (sr, 256); r.e.setSong (s); r.e.play(); r.run (72000, 256); auto& o = r.out; int on = 0, off = 0; while (on < 60000 && std::abs (o.getSample (0, on)) < 0.1f) ++on; off = on; while (off < 60000 && std::abs (o.getSample (0, off)) > 0.1f) ++off; std::cout << "        note " << on << " to " << off << ", level " << o.getSample (0, 3000) << ", with the knob up " << o.getSample (0, 60000) << "\n"; CHECK (on == 64 && off == 12064 && std::abs (o.getSample (0, 60000) - o.getSample (0, 30000) * 0.5f) < 0.01f && std::abs (shelf.all[90]->beat - 72000 / 24000.0) < 0.02); }
+    { // a pad that plays an instrument of the song
+        auto q = std::make_shared<Song> (*s); auto k = std::make_shared<Rack>(); auto& pd = k->pads[0]; pd.via = 1; pd.plays = padSynth; pd.pitch = 3; auto i = std::make_shared<Instrument>(); i->rack = k; q->instruments[0] = i; auto pt = std::make_shared<Pattern> (16); pt->tracks[0].cell (2, 0) = { 36, 0, 127, 0 }; q->patterns[0] = pt; shelf.all[90] = std::make_shared<FakeBox>(); shelf.all[90]->inst = true;
+        Rig r; r.e.setShelf (&shelf); r.e.prepare (sr, 256); r.e.setSong (q); r.e.play(); r.run (60000, 256); int on = 0; while (on < 59000 && r.out.getSample (0, on) < 0.1f) ++on; int off = on; while (off < 59000 && r.out.getSample (0, off) > 0.1f) ++off; std::cout << "        a pad through it: " << on << " to " << off << "\n"; CHECK (on > 11900 && on < 12200 && off - on > 11000 && off - on < 13000 && shelf.all[90]->down == 0);
+        juce::MemoryOutputStream o; saveSong (*q, o); juce::MemoryInputStream in (o.getData(), o.getDataSize(), false); CHECK (loadSong (in)->instruments[0]->rack->pads[0].via == 1); shelf.all[90] = std::make_shared<FakeBox>(); shelf.all[90]->inst = true;
+    }
     auto dry = std::make_shared<Song> (*s); for (int late : { 0, 100, 1000 })
     {
         auto q = std::make_shared<Song> (*s); auto fx = makeFx (fxPlugin, 50); fx.plugin = ref; q->tracks[1].fx[0] = { fx }; shelf.all[50] = std::make_shared<FakeBox>(); shelf.all[50]->late = late; q->tracks[0].params[pVolume] = 0.8f;
@@ -471,6 +476,11 @@ static int playDemo (int k, const juce::File& to, double seconds, bool withCode)
     for (int i = 0; i < (int) seconds; i += 4) { const int n = std::min (4 * 48000, (int) total - i * 48000); std::cout << i << " s: " << juce::Decibels::gainToDecibels (all.getRMSLevel (0, i * 48000, n)) << " dB, peak " << all.getMagnitude (i * 48000, n) << "\n"; } writeWav (to, all, sr); if (withCode) std::cout << cues << " code steps\n" << b.log << "\n"; return b.log.contains ("ERROR");
 }
 #include "../Source/Patch.h"
+#include "../Source/Manual.h"
+#if JUCE_LINUX
+#include <unistd.h>
+#include <sys/wait.h>
+#endif
 juce::AudioProcessorEditor* tl::PatchPlug::createEditor() { return nullptr; } // its window is not in the tests
 static void check (bool ok, const juce::String& what) { if (! ok) { ++failures; std::cout << "  FAIL  " << what << "\n"; } }
 struct Beat : juce::AudioPlayHead { double bpm = 120, beat = 0; bool on = true; juce::Optional<PositionInfo> getPosition() const override { PositionInfo i; i.setBpm (bpm); i.setPpqPosition (beat); i.setIsPlaying (on); return i; } };
@@ -498,6 +508,15 @@ static void testPatches (bool list)
         q->load ("#N canvas 0 0 400 300 12;\n#X obj 20 20 nothing-like-this~ 4;\n#X obj 20 60 osc~ 440;\n#X obj 20 90 dac~;\n#X connect 1 0 2 0;\n", "broken", {}, false); check (q->problem().contains ("nothing-like-this~"), "a missing object is named: " + q->problem()); check (hear (*q, 0.3, 48000).peak > 0.5f, "and the rest still plays");
         std::vector<std::unique_ptr<tl::PatchPlug>> many; for (int i = 0; i < 12; ++i) many.push_back (tl::PatchPlug::create (tl::PatchPlug::describe (pd, "Bells", "Bells", true), 48000, err)); std::atomic<bool> stop { false }; double worst = 0; std::thread audio ([&] { juce::AudioBuffer<float> x (2, 64); juce::MidiBuffer m; while (! stop) { x.clear(); const auto a = juce::Time::getMillisecondCounterHiRes(); many[0]->processBlock (x, m); worst = std::max (worst, juce::Time::getMillisecondCounterHiRes() - a); juce::Thread::sleep (1); } }); for (int i = 0; i < 60; ++i) many[1 + (size_t) (i % 11)] = tl::PatchPlug::create (tl::PatchPlug::describe (pd, "Bells", "Bells", true), 48000, err); stop = true; audio.join(); if (list) std::cout << "loading held the sound up for at most " << worst << " ms\n"; check (hear (*many[0], 0.5, 48000).peak > 0.05f, "others can come and go while one plays");
     }
+    {
+        const auto& cs = *tl::patchLanguage ("cs"); juce::String err; auto p = tl::PatchPlug::create (tl::PatchPlug::describe (cs, "Super saw", cs.examples()[0].name, true), 48000, err); const juce::String good = "<CsoundSynthesizer>\n<CsInstruments>\nchn_k \"tone\", 1, 3, 900, 100, 5000 ; Hz\ninstr 1\n  outs poscil:a(0.4, chnget:k(\"tone\")), poscil:a(0.4, 220)\nendin\n</CsInstruments>\n</CsoundSynthesizer>\n";
+        p->load (good, "mine", {}, false); check (p->problem().isEmpty() && p->knobCount() == 1 && p->knob (0).unit == "Hz" && hear (*p, 0.5, 48000).peak > 0.3f, "Csound: written code plays, with its knob  " + p->problem()); p->setKnob (0, 0.7f);
+        p->load (good.replace ("endin", "  aout = nothinglikeit(3)\nendin"), "mine", {}, true); check (p->older() && p->problem().contains ("line 6") && p->knobCount() == 1 && std::abs (p->knobValue (0) - 0.7f) < 0.001f && hear (*p, 0.5, 48000).peak > 0.3f, "a mistake is named with its line, and the last one that worked plays on  " + p->problem());
+        p->load (good.replace ("0.4, 220", "0.1, 220"), "mine", {}, true); check (! p->older() && p->problem().isEmpty() && std::abs (p->knobValue (0) - 0.7f) < 0.001f, "mended, its knob stays where it was");
+        const auto& m = tl::Manual::csound(); juce::String pre; check (m.pages.size() > 1300 && m.has ("zdf_1pole") && m.read ("moogladder").size() > 8 && m.search ("moog")[0] == "moog" && tl::Manual::pd().pages.size() > 200, "the manuals are inside"); const auto v = m.complete ("asig = moogl", pre, ""); check (pre == "moogl" && v.size() >= 2 && v[0].text == "moogladder", "suggestions"); check (m.complete ("; moogl", pre, "").empty() && m.complete ("a \"moogl", pre, "").empty(), "none inside text");
+        const auto h = m.hint ("  asig = moogladder(vco2:a(0.3, 110), 800"), g = m.hint ("  outs asig, "), w = m.hint ("a = vco2:a(0.3, "); check (h.name == "moogladder" && h.at == 1 && h.args.size() >= 3, "a hint inside brackets"); check (g.name == "outs" && g.at == 1, "a hint without brackets"); check (w.name == "vco2" && w.at == 1, "a hint after name:a");
+        check (tl::manualSounds().getChildFile ("fox.wav").existsAsFile(), "the sounds of the examples unpack");
+    }
     for (auto& l : tl::patchLanguages()) for (auto& e : l.examples())
     {
         juce::String err; auto p = tl::PatchPlug::create (tl::PatchPlug::describe (l, e.name, e.name, e.instrument), 48000, err); check (p != nullptr && p->problem().isEmpty(), e.name + ": opens  " + (p ? p->problem() : err)); if (! p) continue; const auto h = hear (*p, 4, 48000, e.name == "Drum machine" ? 36 : 48);
@@ -515,6 +534,17 @@ int main (int argc, char** argv)
     if (argc > 2 && juce::String (argv[1]) == "--demomix") { demoMix (juce::String (argv[2]).getIntValue()); return 0; }
     if (argc > 3 && juce::String (argv[1]) == "--demoscore") { juce::StringArray notes; const int n = exportScore (*demoSong (juce::String (argv[2]).getIntValue()), juce::File (argv[3]), true, true, true, notes); std::cout << n << " files\n" << notes.joinIntoString ("\n") << "\n"; return n == 0; }
     if (argc > 2 && juce::String (argv[1]) == "--score") { juce::StringArray notes; const int n = exportScore (*scoreSong(), juce::File (argv[2]), true, true, true, notes); std::cout << n << " files\n" << notes.joinIntoString ("\n") << "\n"; return n == 0; }
+   #if JUCE_LINUX
+    if (argc > 1 && juce::String (argv[1]) == "--csmanual") // every example of Csound's manual by itself, to see which of them would bring the program down
+    {
+        juce::ScopedJuceInitialiser_GUI gui; const auto& m = tl::Manual::csound(); const juce::String only = argc > 2 ? juce::String (argv[2]) : juce::String(); int wrote = 0, good = 0, silent = 0, bad = 0, dead = 0; for (auto& [name, page] : m.pages) if (only.isEmpty() || name == only) for (auto& b : m.read (name)) if (b.kind == tl::HelpBlock::code && (b.indent >= 0 || only.isNotEmpty()))
+        {
+            const auto text = b.runs[0].text; std::cout.flush(); const pid_t pid = fork(); if (pid == 0) { alarm (20); auto core = tl::patchLanguage ("cs")->make (text, tl::manualSounds(), 48000.0); if (core->problem.isNotEmpty() && argc > 2) std::cout << core->problem << std::endl; if (core->broken) _exit (2); std::vector<float> l (64), r (64); float top = 0; for (int i = 0; i < 48000 * 3; i += 64) { core->run (l.data(), r.data(), 64); for (float v : l) top = std::max (top, std::abs (v)); } const auto t = core->printed(); if (argc > 2) std::cout << t << std::endl; core = nullptr; _exit (top > 1.0e-4f ? 0 : t.isNotEmpty() ? 3 : 1); _exit (top > 1.0e-4f ? 0 : 1); }
+            int st = 0; waitpid (pid, &st, 0); if (WIFSIGNALED (st)) { ++dead; std::cout << "DIES " << name << "  signal " << WTERMSIG (st) << "\n"; } else if (WEXITSTATUS (st) == 0) ++good; else if (WEXITSTATUS (st) == 3) ++wrote; else { WEXITSTATUS (st) == 1 ? ++silent : ++bad; std::cout << (WEXITSTATUS (st) == 1 ? "QUIET " : "NOT ") << name << "\n"; }
+        }
+        std::cout << good << " sound, " << wrote << " write, " << silent << " silent, " << bad << " do not start, " << dead << " die\n"; return dead;
+    }
+   #endif
     if (argc > 1 && juce::String (argv[1]) == "--patches") { juce::ScopedJuceInitialiser_GUI gui; testPatches (true); std::cout << failures << " failures\n"; return failures; }
     if (argc > 4 && juce::String (argv[1]) == "--hear") // --hear "Example or file" note file.wav [knob=value ...]
     {

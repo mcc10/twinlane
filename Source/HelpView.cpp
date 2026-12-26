@@ -1,5 +1,6 @@
 #include "Editor.h"
 #include "Help.h"
+#include "Manual.h"
 using namespace tl; using juce::String; using juce::Rectangle; using juce::Colour;
 static juce::Font mono (float h) { return juce::Font (juce::FontOptions (juce::Font::getDefaultMonospacedFontName(), h, juce::Font::plain)); }
 
@@ -43,7 +44,7 @@ void CodeBox::focusLost (FocusChangeType t) { hideSuggestions(); juce::CodeEdito
 void CodeBox::updateSuggestions()
 {
     const bool typing = std::exchange (typed, false); if (isReadOnly() || ! hasKeyboardFocus (true) || getHighlightedRegion().getLength() > 0) { hideSuggestions(); return; }
-    const int at = getCaretPosition(); auto before = doc.getTextBetween (juce::CodeDocument::Position (doc, std::max (0, at - 20000)), juce::CodeDocument::Position (doc, at)); if (! suggest) suggest = std::make_shared<Suggest> (*this); auto& s = *suggest; const auto n = Symbols::shared();
+    const int at = getCaretPosition(); auto before = doc.getTextBetween (juce::CodeDocument::Position (doc, std::max (0, at - 20000)), juce::CodeDocument::Position (doc, at)); if (! suggest) suggest = std::make_shared<Suggest> (*this); auto& s = *suggest; const auto n = Symbols::shared(); if (lang == cs) { const auto& m = Manual::csound(); if (typing) { s.items = m.complete (before, s.prefix, doc.getAllContent()); s.sel = s.first = 0; s.picked = false; } else s.items.clear(); s.hint = m.hint (before); s.place(); return; }
     if (typing) { s.items = n->complete (before, s.prefix, names ? names() : juce::StringArray()); s.sel = s.first = 0; s.picked = false; } else s.items.clear(); s.hint = n->hint (before); s.place();
 }
 void CodeBox::takeSuggestion()
@@ -85,33 +86,50 @@ struct HelpView : juce::Component, juce::ListBoxModel
     };
     struct Example : juce::Component
     {
-        struct Box : CodeBox { void mouseWheelMove (const juce::MouseEvent& e, const juce::MouseWheelDetails& w) override { if (auto* v = findParentComponentOfClass<juce::Viewport>()) v->mouseWheelMove (e.getEventRelativeTo (v), w); } }; // the page scrolls, not the example
-        Example (HelpView& v, const String& c) : view (v), lines (juce::StringArray::fromLines (c).size())
+        struct Box : CodeBox { explicit Box (int l) : CodeBox (l) {} void mouseWheelMove (const juce::MouseEvent& e, const juce::MouseWheelDetails& w) override { if (auto* v = findParentComponentOfClass<juce::Viewport>()) v->mouseWheelMove (e.getEventRelativeTo (v), w); } }; // the page scrolls, not the example
+        Example (HelpView& v, const String& c, bool piece) : view (v), part (piece), box (v.lang == 1 ? CodeBox::cs : CodeBox::sc), lines (juce::StringArray::fromLines (c).size())
         {
-            addAndMakeVisible (box); addAndMakeVisible (run); addAndMakeVisible (copy); box.loadContent (c); box.setLineNumbersShown (false); box.setScrollbarThickness (8); box.setFont (mono (15)); box.onRun = box.onEval = [this] { play(); }; box.onPanic = [this] { view.p.code.eval ("CmdPeriod.run"); }; box.onHelp = [this] (const String& w) { view.go (w); }; box.onLeave = [this] { view.search.grabKeyboardFocus(); }; run.onClick = [this] { play(); };
+            addAndMakeVisible (box); if (! part) addAndMakeVisible (run); addChildComponent (out); out.setMultiLine (true, false); out.setReadOnly (true); out.setFont (mono (14)); out.setColour (juce::TextEditor::backgroundColourId, Colour (0xff141414)); out.setColour (juce::TextEditor::outlineColourId, juce::Colours::transparentBlack); out.setColour (juce::TextEditor::textColourId, col::text); addAndMakeVisible (copy); box.loadContent (c); box.setLineNumbersShown (false); box.setScrollbarThickness (8); box.setFont (mono (15)); box.onRun = box.onEval = [this] { play(); }; box.onPanic = [this] { view.silence(); }; box.onHelp = [this] (const String& w) { view.go (w); }; box.onLeave = [this] { view.search.grabKeyboardFocus(); }; run.onClick = [this] { play(); };
             copy.onClick = [this] { juce::SystemClipboard::copyTextToClipboard (box.doc.getAllContent()); }; run.setTooltip ("Runs the ( block ) or the line the cursor is on. Click a line first to choose it");
         }
-        int layoutFor (int) const { return (int) std::ceil ((float) (lines + 1) * (float) box.getLineHeight()) + 40; }
-        void resized() override { auto r = getLocalBounds(); auto t = r.removeFromBottom (30).withTrimmedTop (4); run.setBounds (t.removeFromLeft (70)); t.removeFromLeft (4); copy.setBounds (t.removeFromLeft (70)); box.setBounds (r); }
+        int layoutFor (int) const { return (int) std::ceil ((float) (lines + 1) * (float) box.getLineHeight()) + 40 + tall(); }
+        int tall() const { return out.isVisible() ? 8 + 18 * juce::jlimit (1, 12, juce::StringArray::fromLines (out.getText()).size() + 1) : 0; }
+        void show (const String& t, bool bad = false) { out.setColour (juce::TextEditor::textColourId, bad ? col::rec : col::text); out.setText (t, false); out.applyColourToAllText (bad ? col::rec : col::text); out.setVisible (t.isNotEmpty()); view.resized(); }
+        void resized() override { auto r = getLocalBounds(); if (out.isVisible()) out.setBounds (r.removeFromBottom (tall()).withTrimmedTop (4)); auto t = r.removeFromBottom (30).withTrimmedTop (4); if (! part) { run.setBounds (t.removeFromLeft (70)); t.removeFromLeft (4); } copy.setBounds (t.removeFromLeft (70)); box.setBounds (r); }
         void play() // from the cursor on, the first line that holds code
         {
-            int l = box.getCaretPos().getLineNumber(); const int n = box.doc.getNumLines(); auto blank = [&] (int i) { const auto t = box.doc.getLine (i).trim(); return t.isEmpty() || t.startsWith ("//"); }; if (box.getHighlightedRegion().isEmpty()) { while (l < n - 1 && blank (l)) ++l; box.moveCaretTo (juce::CodeDocument::Position (box.doc, l, 0), false); } view.run (box.block());
+            if (part) return; if (view.lang == 1) return view.hearCsound (box.doc.getAllContent(), this); int l = box.getCaretPos().getLineNumber(); const int n = box.doc.getNumLines(); auto blank = [&] (int i) { const auto t = box.doc.getLine (i).trim(); return t.isEmpty() || t.startsWith ("//"); }; if (box.getHighlightedRegion().isEmpty()) { while (l < n - 1 && blank (l)) ++l; box.moveCaretTo (juce::CodeDocument::Position (box.doc, l, 0), false); } view.run (box.block());
         }
-        HelpView& view; Box box; Btn run { "Run", col::code }, copy { "Copy" }; int lines;
+        HelpView& view; const bool part; juce::TextEditor out; Box box; Btn run { "Run", col::code }, copy { "Copy" }; int lines;
     };
 
     explicit HelpView (Processor& q) : p (q), index (HelpIndex::build (CodeBridge::helpFolders()))
     {
-        for (juce::Component* c : { (juce::Component*) &search, (juce::Component*) &list, (juce::Component*) &port, (juce::Component*) &back, (juce::Component*) &fwd, (juce::Component*) &stop }) addAndMakeVisible (c);
-        search.setTextToShowWhenEmpty ("Search help", col::dim.brighter (0.3f)); search.setFont (sans (16)); search.onTextChange = [this] { found = index.search (search.getText()); addMethods(); list.updateContent(); list.deselectAllRows(); list.repaint(); }; search.onReturnKey = [this] { if (! found.isEmpty()) go (found[std::max (0, list.getSelectedRow())]); };
-        list.setModel (this); list.setRowHeight (24); list.setColour (juce::ListBox::backgroundColourId, Colour (0xff141414)); port.setViewedComponent (&page, false); port.setScrollBarsShown (true, false); back.onClick = [this] { if (at > 0) { --at; show (trail[at]); } }; fwd.onClick = [this] { if (at < trail.size() - 1) { ++at; show (trail[at]); } }; stop.onClick = [this] { p.code.eval ("CmdPeriod.run"); };
+        for (juce::Component* c : { (juce::Component*) &search, (juce::Component*) &list, (juce::Component*) &port, (juce::Component*) &back, (juce::Component*) &fwd, (juce::Component*) &stop, (juce::Component*) &scB, (juce::Component*) &csB, (juce::Component*) &pdB }) addAndMakeVisible (c); scB.onClick = [this] { choose (0); }; csB.onClick = [this] { choose (1); }; pdB.onClick = [this] { choose (2); }; scB.setToggleState (true, juce::dontSendNotification);
+        search.setTextToShowWhenEmpty ("Search help", col::dim.brighter (0.3f)); search.setFont (sans (16)); search.onTextChange = [this] { if (const auto* m = manual()) found = m->search (search.getText()); else { found = index.search (search.getText()); addMethods(); } list.updateContent(); list.deselectAllRows(); list.repaint(); }; search.onReturnKey = [this] { if (! found.isEmpty()) go (found[std::max (0, list.getSelectedRow())]); };
+        list.setModel (this); list.setRowHeight (24); list.setColour (juce::ListBox::backgroundColourId, Colour (0xff141414)); port.setViewedComponent (&page, false); port.setScrollBarsShown (true, false); back.onClick = [this] { if (at > 0) { --at; show (trail[at]); } }; fwd.onClick = [this] { if (at < trail.size() - 1) { ++at; show (trail[at]); } }; stop.onClick = [this] { silence(); };
         found = index.search ({}); list.updateContent(); go (index.pages.empty() ? String() : "Help");
     }
     ~HelpView() override { list.setModel (nullptr); }
+    const Manual* manual() const { return lang == 1 ? &Manual::csound() : lang == 2 ? &Manual::pd() : nullptr; }
+    void silence() { if (lang == 0) p.code.eval ("CmdPeriod.run"); ++job; p.engine.audition (nullptr); }
+    void choose (int l, const String& word = {}) // which language's help
+    {
+        if (l != lang) { lang = l; trail.clear(); at = -1; for (auto* b : { &scB, &csB, &pdB }) b->setToggleState ((b == &scB ? 0 : b == &csB ? 1 : 2) == lang, juce::dontSendNotification); search.setText ({}, false); if (const auto* m = manual()) found = m->search ({}); else found = index.search ({}); list.updateContent(); list.deselectAllRows(); list.repaint(); if (word.isEmpty()) go ({}); } if (word.isNotEmpty()) go (word);
+    }
+    // An example of Csound is worked out apart from everything else, then played. That is why it starts a moment later and lasts at most half a minute.
+    void hearCsound (const String& csd, Example* from)
+    {
+        const int mine = ++job; const double rate = p.rate(); juce::Component::SafePointer<HelpView> me (this); juce::Component::SafePointer<Example> ex (from); const auto home = manualSounds(); from->show ({}); stop.setButtonText ("Working..."); juce::Thread::launch ([me, ex, home, csd, mine, rate]
+        {
+            const auto* l = patchLanguage ("cs"); auto core = l->make (csd, home, rate); auto s = std::make_shared<SampleData>(); s->rate = rate; s->name = "Example"; const int most = (int) (rate * 30) / 64 * 64; s->audio.setSize (2, most); s->audio.clear(); int n = 0, quiet = 0; bool keys = false; for (auto* w : { "cpsmidi", "notnum", "veloc", "ampmidi", "octmidi", "pchmidi", "midinoteon" }) keys |= csd.contains (w); if (! core->broken) for (int note = 0, wait = 0; n + 64 <= most; n += 64) { if (keys && n >= wait && note < 16) { static const int tune[] { 48, 55, 60, 64, 67, 72, 64, 60 }; const int k = tune[note / 2]; core->midi (note % 2 ? 0x80 : 0x90, k, note % 2 ? 0 : 100); wait = n + (int) (rate * (note % 2 ? 0.05 : 0.4)); ++note; } core->run (s->audio.getWritePointer (0, n), s->audio.getWritePointer (1, n), 64); quiet = s->audio.getMagnitude (n, 64) > 1.0e-4f ? 0 : quiet + 64; if (quiet > (int) (rate * 3)) break; if (n % 48000 == 0 && (me == nullptr || me->job != mine)) return; }
+            const float m = s->audio.getMagnitude (0, n); if (m > 1) s->audio.applyGain (0.9f / m); s->audio.setSize (2, std::max (64, n), true); s->buildPeaks(); juce::MessageManager::callAsync ([me, ex, mine, s, m, bad = core->broken ? core->problem : String(), said = core->printed()] { if (me == nullptr || me->job != mine) return; me->stop.setButtonText ("Stop sound"); if (ex) ex->show (bad.isNotEmpty() ? "It does not run here.  " + bad : said.isNotEmpty() ? said.substring (0, 6000) : m < 1.0e-4f ? String ("Silent by itself: it waits for a controller, or for sound coming in.") : String(), bad.isNotEmpty()); if (m >= 1.0e-4f) me->p.engine.audition (s); });
+        });
+    }
     void addMethods() { const auto w = search.getText().trim(); if (w.length() < 2) return; const auto n = Symbols::shared(); int k = 0; for (auto m = n->methods.lower_bound (w); m != n->methods.end() && m->first.startsWith (w) && k < 40; ++m, ++k) found.add ("." + m->first); }
     void run (const String& c) { if (p.code.state != CodeBridge::ready) { if (p.code.state == CodeBridge::failed) p.code.shutdown(); if (p.code.state != CodeBridge::starting) p.startCode(); juce::Component::SafePointer<HelpView> me (this); if (++tries < 80) juce::Timer::callAfterDelay (250, [me, c] { if (me) me->run (c); }); return; } tries = 0; p.code.eval (c); } // waits for SuperCollider when it has to start first
     int getNumRows() override { return found.size(); }
-    void paintListBoxItem (int i, juce::Graphics& g, int w, int h, bool on) override { if (i >= found.size()) return; if (on) g.fillAll (col::cursor.withAlpha (0.5f)); const auto n = found[i].fromLastOccurrenceOf ("/", false, false), k = found[i].upToFirstOccurrenceOf ("/", false, false); g.setColour (col::text); g.setFont (sans (15)); g.drawText (n, 8, 0, w - 16, h, juce::Justification::centredLeft); if (k != "Classes") { g.setColour (Colour (0xff9a9a9a)); g.setFont (sans (12)); g.drawText (found[i].startsWith (".") ? "method" : k, 8, 0, w - 16, h, juce::Justification::centredRight); } }
+    void paintListBoxItem (int i, juce::Graphics& g, int w, int h, bool on) override { if (i >= found.size()) return; if (on) g.fillAll (col::cursor.withAlpha (0.5f)); const auto n = lang == 0 ? found[i].fromLastOccurrenceOf ("/", false, false) : found[i], k = found[i].upToFirstOccurrenceOf ("/", false, false); g.setColour (col::text); g.setFont (sans (15)); g.drawText (n, 8, 0, w - 16, h, juce::Justification::centredLeft); if (lang == 0 && k != "Classes") { g.setColour (Colour (0xff9a9a9a)); g.setFont (sans (12)); g.drawText (found[i].startsWith (".") ? "method" : k, 8, 0, w - 16, h, juce::Justification::centredRight); } }
     void listBoxItemClicked (int i, const juce::MouseEvent&) override { if (i < found.size()) go (found[i]); } void returnKeyPressed (int i) override { if (i < found.size()) go (found[i]); }
     void go (const String& what)
     {
@@ -120,7 +138,7 @@ struct HelpView : juce::Component, juce::ListBoxModel
     }
     void show (const String& what)
     {
-        blocks.clear(); page.removeAllChildren(); const auto n = Symbols::shared(); auto name = what; const auto key = what.startsWith (".") ? String() : index.find (what); std::vector<HelpBlock> b; auto say = [&] (HelpBlock::Kind k, const String& t, int in = 0) { HelpBlock x; x.kind = k; x.indent = in; x.runs.push_back ({ t, HelpRun::plain, {} }); b.push_back (x); };
+        blocks.clear(); page.removeAllChildren(); const auto n = Symbols::shared(); if (const auto* m = manual()) { auto b = m->read (what); if (b.empty()) b = front (what); fillPage (b); return; } auto name = what; const auto key = what.startsWith (".") ? String() : index.find (what); std::vector<HelpBlock> b; auto say = [&] (HelpBlock::Kind k, const String& t, int in = 0) { HelpBlock x; x.kind = k; x.indent = in; x.runs.push_back ({ t, HelpRun::plain, {} }); b.push_back (x); };
         if (key.isNotEmpty())
         {
             b = readHelp (index.pages[key].loadFileAsString()); name = key.fromLastOccurrenceOf ("/", false, false); const bool cls = n->classes.count (name) > 0; bool own = true;
@@ -137,19 +155,46 @@ struct HelpView : juce::Component, juce::ListBoxModel
         }
         else if (index.pages.empty()) { say (HelpBlock::title, "SuperCollider help"); say (HelpBlock::text, "The help pages come with SuperCollider, which was not found on this computer. Install it from supercollider.github.io and open this window again."); }
         else { say (HelpBlock::title, what.isEmpty() ? "Help" : what); say (HelpBlock::text, "There is no help page with this name. Try the search on the left."); }
-        for (auto& x : b) { std::unique_ptr<juce::Component> c; if (x.kind == HelpBlock::code) c = std::make_unique<Example> (*this, x.all()); else c = std::make_unique<Text> (*this, x); page.addAndMakeVisible (*c); indents.set (c.get(), x.indent); blocks.push_back (std::move (c)); }
+        fillPage (b);
+    }
+    std::vector<HelpBlock> front (const String& what) const; // the first page of Csound and Pd
+    void fillPage (const std::vector<HelpBlock>& b)
+    {
+        for (auto& x : b) { std::unique_ptr<juce::Component> c; if (x.kind == HelpBlock::code && lang != 2) c = std::make_unique<Example> (*this, x.all(), x.indent < 0); else c = std::make_unique<Text> (*this, x); page.addAndMakeVisible (*c); indents.set (c.get(), std::max (0, x.indent)); blocks.push_back (std::move (c)); }
         back.setEnabled (at > 0); fwd.setEnabled (at < trail.size() - 1); resized(); port.setViewPosition (0, 0);
     }
     void resized() override
     {
-        auto r = getLocalBounds().reduced (8); auto l = r.removeFromLeft (juce::jlimit (150, 240, r.getWidth() / 4)); r.removeFromLeft (8); search.setBounds (l.removeFromTop (28)); l.removeFromTop (6); list.setBounds (l); auto t = r.removeFromTop (28); back.setBounds (t.removeFromLeft (64)); t.removeFromLeft (4); fwd.setBounds (t.removeFromLeft (80)); stop.setBounds (t.removeFromRight (100)); r.removeFromTop (6); port.setBounds (r);
+        auto r = getLocalBounds().reduced (8); auto l = r.removeFromLeft (juce::jlimit (150, 240, r.getWidth() / 4)); r.removeFromLeft (8); { auto z = l.removeFromTop (28); const int q = (z.getWidth() - 8) / 3; scB.setBounds (z.removeFromLeft (q)); z.removeFromLeft (4); csB.setBounds (z.removeFromLeft (q)); z.removeFromLeft (4); pdB.setBounds (z); l.removeFromTop (6); } search.setBounds (l.removeFromTop (28)); l.removeFromTop (6); list.setBounds (l); auto t = r.removeFromTop (28); back.setBounds (t.removeFromLeft (64)); t.removeFromLeft (4); fwd.setBounds (t.removeFromLeft (80)); stop.setBounds (t.removeFromRight (100)); r.removeFromTop (6); port.setBounds (r);
         const int w = std::min (820, r.getWidth() - 34); int y = 10; for (auto& c : blocks) { const int in = 12 + indents[c.get()] * 18, bw = w - in; int h = 0; if (auto* x = dynamic_cast<Text*> (c.get())) { const auto k = x->block.kind; y += k == HelpBlock::section ? 22 : k == HelpBlock::subsection || k == HelpBlock::method ? 12 : 0; h = x->layoutFor (bw); if (k == HelpBlock::section) h += 6; } else h = static_cast<Example*> (c.get())->layoutFor (bw); c->setBounds (in, y, bw, h); y += h + 8; } page.setSize (std::max (1, r.getWidth() - 12), std::max (y + 30, r.getHeight()));
     }
     void paint (juce::Graphics& g) override { g.fillAll (col::panel); g.setColour (Colour (0xff1c1c1c)); g.fillRect (port.getBounds()); }
-    Processor& p; HelpIndex index; juce::TextEditor search; juce::ListBox list; juce::Viewport port; juce::Component page; std::vector<std::unique_ptr<juce::Component>> blocks; juce::HashMap<juce::Component*, int> indents; juce::StringArray found, trail; int at = -1, tries = 0; Btn back { "Back" }, fwd { "Forward" }, stop { "Stop sound" };
+    Processor& p; HelpIndex index; juce::TextEditor search; juce::ListBox list; juce::Viewport port; juce::Component page; std::vector<std::unique_ptr<juce::Component>> blocks; juce::HashMap<juce::Component*, int> indents; juce::StringArray found, trail; int at = -1, tries = 0, lang = 0; std::atomic<int> job { 0 }; Btn scB { "SC", col::play }, csB { "Csound", col::play }, pdB { "Pd", col::play }; Btn back { "Back" }, fwd { "Forward" }, stop { "Stop sound" };
 };
+std::vector<HelpBlock> HelpView::front (const String& what) const
+{
+    std::vector<HelpBlock> b; auto say = [&] (HelpBlock::Kind k, std::vector<HelpRun> r, int in = 0) { HelpBlock x; x.kind = k; x.runs = std::move (r); x.indent = in; b.push_back (x); }; auto line = [&] (HelpBlock::Kind k, const String& t) { say (k, { { t, HelpRun::plain, {} } }); }; auto link = [&] (std::initializer_list<const char*> names) { std::vector<HelpRun> r; for (auto* n : names) { r.push_back ({ n, HelpRun::link, n }); r.push_back ({ "   ", HelpRun::plain, {} }); } say (HelpBlock::item, r, 1); };
+    if (what.isNotEmpty()) { line (HelpBlock::title, what); line (HelpBlock::text, "There is no page with this name. Search on the left also looks at what each one does: try a word such as delay, filter or string."); return b; }
+    if (lang == 1)
+    {
+        line (HelpBlock::title, "Csound"); line (HelpBlock::summary, String (Manual::csound().pages.size()) + " opcodes: what each does and what it takes. Nearly all have an example you can play here."); line (HelpBlock::section, "How it goes"); line (HelpBlock::text, "An instrument stands between instr and endin. A note starts it, and it makes sound until the note ends. The first letter of a variable says how often it changes: a is sound, k is a control, i is set once when the note starts. The editor colours them red, green and blue.");
+        line (HelpBlock::code, "<CsoundSynthesizer>\n<CsInstruments>\ninstr 1\n  asig = vco2:a(0.3, 110)\n  kcut = expseg:k(4000, p3, 100)\n  asig = moogladder(asig, kcut, 0.6)\n  outs asig, asig\nendin\nschedule(1, 0, 3)\n</CsInstruments>\n</CsoundSynthesizer>"); line (HelpBlock::section, "In Twinlane");
+        say (HelpBlock::text, { { "Pitch and loudness of the note: ", HelpRun::plain, {} }, { "cpsmidi()", HelpRun::code, {} }, { " and ", HelpRun::plain, {} }, { "veloc:i(0, 1)", HelpRun::code, {} }, { ". Let a note fade with ", HelpRun::plain, {} }, { "linsegr", HelpRun::link, "linsegr" }, { " or ", HelpRun::plain, {} }, { "madsr", HelpRun::link, "madsr" }, { ".", HelpRun::plain, {} } });
+        say (HelpBlock::text, { { "A knob: ", HelpRun::plain, {} }, { "chn_k \"cutoff\", 1, 3, 800, 50, 8000 ; Hz", HelpRun::code, {} }, { " at the top, then read it with ", HelpRun::plain, {} }, { "chnget:k(\"cutoff\")", HelpRun::code, {} }, { ". The numbers are 1, the kind (1 whole numbers, 2 even, 3 by octaves), start, lowest, highest.", HelpRun::plain, {} } });
+        say (HelpBlock::text, { { "An effect gets its sound with ", HelpRun::plain, {} }, { "ainL, ainR ins", HelpRun::code, {} }, { " and is started once with ", HelpRun::plain, {} }, { "schedule(1, 0, -1)", HelpRun::code, {} }, { ". The song is in the channels ", HelpRun::plain, {} }, { "bpm", HelpRun::code, {} }, { ", ", HelpRun::plain, {} }, { "beat", HelpRun::code, {} }, { " and ", HelpRun::plain, {} }, { "playing", HelpRun::code, {} }, { ".", HelpRun::plain, {} } });
+        line (HelpBlock::section, "Good places to start"); line (HelpBlock::subsection, "Waves"); link ({ "poscil", "vco2", "gbuzz", "foscili", "noise", "pluck" }); line (HelpBlock::subsection, "Shapes in time"); link ({ "linseg", "expseg", "madsr", "lfo", "randi", "metro" }); line (HelpBlock::subsection, "Filters"); link ({ "moogladder", "diode_ladder", "K35_lpf", "zdf_2pole", "butlp", "mode" }); line (HelpBlock::subsection, "Space"); link ({ "vdelay3", "reverbsc", "freeverb", "flanger", "phaser1" }); line (HelpBlock::subsection, "Spectra and grains"); link ({ "pvsanal", "pvscale", "pvsfreeze", "partikkel", "grain3", "fof" }); line (HelpBlock::subsection, "Models of instruments"); link ({ "wgpluck2", "wgbow", "wgclar", "barmodel", "prepiano", "marimba" });
+        line (HelpBlock::rule, "The pages come from the Canonical Csound Reference Manual, under the GNU Free Documentation License 1.3.");
+    }
+    else
+    {
+        line (HelpBlock::title, "Pure Data"); line (HelpBlock::summary, String (Manual::pd().pages.size()) + " objects: what each does, and what goes in and out. In Pd itself, right-click a box and choose Help for a working example."); line (HelpBlock::section, "How it goes"); line (HelpBlock::text, "Boxes are joined by cords, from an outlet at the bottom of one to an inlet at the top of another. Names that end in ~ carry sound; the others send messages. When several inlets get something, the left one usually sets the box off, so feed it last."); line (HelpBlock::section, "In Twinlane");
+        for (auto* t : { "notein gives the notes; dac~ is the way out, adc~ the way in for an effect.", "tl-knob cutoff 50 8000 800 log Hz makes a knob: name, lowest, highest, start. tl-knob~ gives a smooth signal.", "tl-env~ 5 200 0.7 300 is an envelope: attack, decay, sustain, release. Send it the velocity.", "tl-shift~ 12 60 shifts the pitch: semitones, then the window in ms.", "tl-clock 4 counts the sixteenths of the song while it plays. r tl-bpm, r tl-beat and r tl-playing tell the rest." }) line (HelpBlock::item, t);
+        line (HelpBlock::section, "Good places to start"); line (HelpBlock::subsection, "Sound"); link ({ "osc~", "phasor~", "noise~", "vcf~", "lop~", "bp~" }); line (HelpBlock::subsection, "Time"); link ({ "metro", "delay", "line~", "vline~", "delwrite~", "delread4~" }); line (HelpBlock::subsection, "Notes and choices"); link ({ "poly", "clone", "mtof", "select", "random", "pack" }); line (HelpBlock::subsection, "Formulas"); link ({ "expr", "expr~", "fexpr~" });
+    } return b;
+}
 juce::Component* makeHelpView (Processor& p) { return new HelpView (p); }
-void showHelp (Processor& p, const String& word) { if (auto* w = openWindow (p, helpWindow)) if (auto* v = dynamic_cast<HelpView*> (w->getContentComponent())) if (word.isNotEmpty()) v->go (word); }
+std::function<void (const String&, int)>& helpFromPatch() { static std::function<void (const String&, int)> f; return f; }
+void showHelp (Processor& p, const String& word, int language) { if (auto* w = openWindow (p, helpWindow)) if (auto* v = dynamic_cast<HelpView*> (w->getContentComponent())) { if (language > 0) v->choose (language, word); else if (word.isNotEmpty()) v->choose (0, word); } }
 juce::StringArray codeNames (Processor& p) // ~names of buffers and \names of samples
 {
     juce::StringArray out; for (auto& n : p.code.sampleNames()) out.add ("\\" + n); return out;

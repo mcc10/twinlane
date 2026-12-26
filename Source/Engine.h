@@ -167,7 +167,7 @@ private:
     struct Event { int offset, type, col, note, inst, vol, slice; float startOfs; bool reverse; Step step {}; }; // type 0 on, 1 off, 2 cut, 3 pad on, 4 pad let go, 5 pads cut (vol: choke number, note: pad)
     struct Split { juce::int64 time; double line; int pattern; };
     struct Tail { bool on = false, dying = false; Clip clip; double line = 0; float fade = 1; }; // a clip still sounding after its pattern ended
-    static constexpr int kLibParams = 48; struct LibVoice { int id = 0, inst = -1, col = -1, note = 0, synth = 0; bool active = false, held = false; juce::int64 age = 0; double life = 0; std::array<float, kLibParams> v {}; int pad = -1, plugNote = 0; };
+    static constexpr int kLibParams = 48; struct LibVoice { int id = 0, inst = -1, col = -1, note = 0, synth = 0; bool active = false, held = false; juce::int64 age = 0; double life = 0; std::array<float, kLibParams> v {}; int pad = -1, plugNote = 0, rack = -1; }; /* rack: which one the pad is in, when the pad plays another instrument */ int viaRack = -1, viaPad = -1;
     // Notes held for an arp or a repeat. Its notes sound in columns of their own, from kArpCol up, so they never meet the grid's.
     struct Arp
     {

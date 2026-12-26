@@ -130,10 +130,10 @@ void saveSong (const Song& s, juce::OutputStream& out)
                 juce::StringArray notes; for (int x : i->rack->notes) notes.add (String (x)); v.setProperty ("rack", notes.joinIntoString (","), nullptr).setProperty ("home", i->rack->home, nullptr);
                 for (int k = 0; k < kPads; ++k)
                 {
-                    const auto& p = i->rack->pads[(size_t) k]; if (! p.sample && p.name.isEmpty() && p.out < 0 && ! p.lib && p.code.isEmpty()) continue; ValueTree x ("PAD");
+                    const auto& p = i->rack->pads[(size_t) k]; if (! p.sample && p.name.isEmpty() && p.out < 0 && ! p.lib && p.code.isEmpty() && p.via < 0) continue; ValueTree x ("PAD");
                     x.setProperty ("i", k, nullptr).setProperty ("name", p.name, nullptr).setProperty ("s", idOf (p.sample), nullptr).setProperty ("mode", p.mode, nullptr).setProperty ("choke", p.choke, nullptr).setProperty ("out", p.out, nullptr).setProperty ("loop", p.loop, nullptr).setProperty ("rev", p.reverse, nullptr)
                      .setProperty ("level", p.level, nullptr).setProperty ("pitch", p.pitch, nullptr).setProperty ("pan", p.pan, nullptr).setProperty ("a", p.attack, nullptr).setProperty ("r", p.release, nullptr).setProperty ("start", p.start, nullptr).setProperty ("end", p.end, nullptr);
-                    if (p.plays != padSample) x.setProperty ("plays", p.plays, nullptr); if (p.useCode) x.setProperty ("useCode", true, nullptr); if (p.code.isNotEmpty()) x.setProperty ("code", p.code, nullptr); if (p.keys >= 0) x.setProperty ("keys", p.keys, nullptr); if (p.lib) saveLib (x, *p.lib);
+                    if (p.plays != padSample) x.setProperty ("plays", p.plays, nullptr); if (p.useCode) x.setProperty ("useCode", true, nullptr); if (p.code.isNotEmpty()) x.setProperty ("code", p.code, nullptr); if (p.keys >= 0) x.setProperty ("keys", p.keys, nullptr); if (p.via >= 0) x.setProperty ("via", p.via, nullptr); if (p.lib) saveLib (x, *p.lib);
                     if (p.layering) x.setProperty ("layering", p.layering, nullptr); for (auto& l : p.more) x.appendChild (ValueTree ("LAYER").setProperty ("s", idOf (l.sample), nullptr).setProperty ("name", l.name, nullptr).setProperty ("level", l.level, nullptr).setProperty ("pitch", l.pitch, nullptr), nullptr);
                     v.appendChild (x, nullptr);
                 }
@@ -270,7 +270,7 @@ std::shared_ptr<Song> loadSong (juce::InputStream& in)
                 {
                     auto& p = k->pads[(size_t) (int) x["i"]]; p.name = x["name"].toString(); p.sample = sampleAt (x["s"]); p.mode = juce::jlimit (0, 2, (int) x["mode"]); p.choke = juce::jlimit (0, 8, (int) x["choke"]); p.out = juce::jlimit (-1, kTracks - 1, (int) x.getProperty ("out", -1)); p.loop = x["loop"]; p.reverse = x["rev"];
                     p.level = juce::jlimit (0.0f, 1.0f, (float) x["level"]); p.pitch = juce::jlimit (-48.0f, 48.0f, (float) x["pitch"]); p.pan = juce::jlimit (-1.0f, 1.0f, (float) x["pan"]); p.attack = juce::jlimit (0.0f, 4.0f, (float) x["a"]); p.release = juce::jlimit (0.0f, 4.0f, (float) x["r"]); p.start = juce::jlimit (0.0, 1.0, (double) x["start"]); p.end = juce::jlimit (p.start, 1.0, (double) x.getProperty ("end", 1.0));
-                    p.plays = juce::jlimit (0, 2, (int) x["plays"]); p.useCode = x["useCode"]; p.code = x["code"].toString(); p.keys = juce::jlimit (-1, kMaxInst - 1, (int) x.getProperty ("keys", -1)); p.lib = loadLib (x);
+                    p.plays = juce::jlimit (0, 2, (int) x["plays"]); p.useCode = x["useCode"]; p.code = x["code"].toString(); p.keys = juce::jlimit (-1, kMaxInst - 1, (int) x.getProperty ("keys", -1)); p.via = juce::jlimit (-1, kMaxInst - 1, (int) x.getProperty ("via", -1)); p.lib = loadLib (x);
                     p.layering = juce::jlimit (0, 4, (int) x["layering"]); for (auto l : x) if (l.hasType ("LAYER") && p.more.size() < kPadLayers - 1) if (auto q = sampleAt (l["s"])) p.more.push_back ({ q, l["name"].toString(), juce::jlimit (0.0f, 1.0f, (float) l["level"]), juce::jlimit (-48.0f, 48.0f, (float) l["pitch"]) });
                 }
                 i->rack = k;

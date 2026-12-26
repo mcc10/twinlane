@@ -622,7 +622,7 @@ void Engine::fire (TrackState& ts, const Event& e, float startParam)
     if (e.type == 4 || e.type == 5) // pads let go or cut: the synths on them
     {
         auto mine = [&] (int pad) { if (pad == e.note) return true; const auto& ip = song->instruments[(size_t) e.inst]; return e.type == 5 && e.vol > 0 && ip && ip->rack && ip->rack->pads[(size_t) pad].choke == e.vol; };
-        if (hosting) for (auto& v : ts.libs) if (v.active && v.pad >= 0 && v.inst == e.inst && mine (v.pad)) { if (v.held) libOff (hostAt (e.offset), v); v.held = false; if (e.type == 5 && v.pad != e.note) { libKill (hostAt (e.offset), v); v = {}; } }
+        if (hosting) for (auto& v : ts.libs) if (v.active && v.pad >= 0 && (v.rack >= 0 ? v.rack : v.inst) == e.inst && mine (v.pad)) { if (v.held) libOff (hostAt (e.offset), v); v.held = false; if (e.type == 5 && v.pad != e.note) { libKill (hostAt (e.offset), v); v = {}; } }
         if (code && &ts == &tracks[(size_t) song->layout.front()]) for (int k = 0; k < kPads; ++k) if (mine (k)) if (const auto& ip = song->instruments[(size_t) e.inst]; ip && ip->rack && ip->rack->pads[(size_t) k].useCode) code->padOff (std::min (CodeSource::kBlock - 1, codePos + e.offset), e.inst, k, e.type == 5);
     }
     if (e.type == 4) { for (auto& v : ts.voices) if (v.active && v.pad == e.note && v.slot == e.inst) v.stage = 3; return; }
@@ -633,7 +633,8 @@ void Engine::fire (TrackState& ts, const Event& e, float startParam)
         if (p.synthOn())
         {
             const float level = p.level / 0.8f * (float) std::max (1, e.vol) / 127.0f, note = 60 + p.pitch + e.step.bend, pan = juce::jlimit (-1.0f, 1.0f, p.pan + e.step.pan);
-            if (! p.useCode) fireLib (t, e, e.inst, *p.lib, note, level, pan, e.note); else if (code) code->padOn (std::min (CodeSource::kBlock - 1, codePos + e.offset), t, e.inst, e.note, level, note, pan);
+            if (p.via >= 0) { if (p.via < (int) song->instruments.size() && song->instruments[(size_t) p.via] && song->instruments[(size_t) p.via]->plugin) { auto q = e; q.type = 0; q.col = -2; q.inst = p.via; q.note = juce::jlimit (0, 127, 60 + juce::roundToInt (p.pitch)); q.vol = juce::jlimit (1, 127, juce::roundToInt (level * 127)); if (p.mode == padOneShot && q.step.len <= 0) q.step.len = (float) (0.25 * rate * laneInc (t)); viaRack = e.inst; viaPad = e.note; fire (ts, q, startParam); viaRack = viaPad = -1; } }
+            else if (! p.useCode) fireLib (t, e, e.inst, *p.lib, note, level, pan, e.note); else if (code) code->padOn (std::min (CodeSource::kBlock - 1, codePos + e.offset), t, e.inst, e.note, level, note, pan);
         }
         if (! p.sampleOn()) return; const int layers = 1 + (int) p.more.size(), pick = p.layering == 1 ? std::min (layers - 1, std::max (0, e.vol) * layers / 128) : p.layering == 2 ? padTurn (e.inst, e.note, layers) : p.layering == 3 ? juce::Random::getSystemRandom().nextInt (layers) : p.layering == 4 ? juce::jlimit (0, layers - 1, (int) std::floor ((float) std::max (0, e.vol) / 127.0f * (float) (layers - 1) + juce::Random::getSystemRandom().nextFloat() * 1.6f - 0.3f)) : -1;
         for (int k = 0; k < layers; ++k)
@@ -663,7 +664,7 @@ void Engine::fire (TrackState& ts, const Event& e, float startParam)
         if (! hosting || ii >= (int) graph->plugs.size() || ! graph->plugs[(size_t) ii]) return; auto& b = *graph->plugs[(size_t) ii]; const int note = juce::jlimit (0, 127, e.note + juce::roundToInt (e.step.bend)), at = hostAt (e.offset);
         for (auto& x : tracks) for (auto& v : x.libs) if (v.active && v.held && v.synth < 0 && v.inst == ii && v.plugNote == note) libOff (at, v); // the same key twice: let go first
         LibVoice* v = &ts.libs[0]; for (auto& c : ts.libs) { if (! c.active) { v = &c; break; } if (c.age < v->age) v = &c; } if (v->active) libKill (at, *v);
-        *v = {}; v->inst = ii; v->col = e.col; v->note = e.note; v->plugNote = note; v->synth = -1; v->active = v->held = true; v->age = clock + e.offset; v->life = e.step.len; b.track = (int) (&ts - tracks.data()); b.midi (at, 0x90, note, juce::jlimit (1, 127, e.vol < 0 ? 100 : e.vol)); return;
+        *v = {}; v->inst = ii; v->col = e.col; v->note = e.note; v->plugNote = note; v->synth = -1; v->active = v->held = true; v->age = clock + e.offset; v->life = e.step.len; v->rack = viaRack; v->pad = viaPad; b.track = (int) (&ts - tracks.data()); b.midi (at, 0x90, note, juce::jlimit (1, 127, e.vol < 0 ? 100 : e.vol)); return;
     }
     if (ip && ip->lib) { fireLib ((int) (&ts - tracks.data()), e, ii, *ip->lib, (float) e.note + e.step.bend, ip->gain * (e.vol < 0 ? 0.8f : (float) e.vol / 127.0f), e.step.pan); return; }
     if (! ip) return; const SampleData* data = ip->sample.get(); int root = ip->root; bool deep = false;

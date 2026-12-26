@@ -1,4 +1,5 @@
 #include "Editor.h"
+#include "Manual.h"
 using namespace tl; using juce::String; using juce::PopupMenu; using juce::Rectangle; using juce::Colour;
 
 // ---------------------------------------------------------------- editor and log
@@ -28,8 +29,25 @@ struct ScWords : juce::CodeTokeniser
         juce::CodeEditorComponent::ColourScheme s; const std::pair<const char*, juce::uint32> set[] = { { "Plain", 0xffeeeeee }, { "Comment", 0xff83868c }, { "Keyword", 0xff4d8dff }, { "Class", 0xff8fbcff }, { "Method", 0xffc3d6f7 }, { "Argument", 0xffa8e6b4 }, { "Environment", 0xffff8f93 }, { "Symbol", 0xff62d272 }, { "String", 0xffffb0b2 }, { "Number", 0xff4fe070 }, { "Operator", 0xffb9bcc2 }, { "Bracket", 0xff6d9dff } }; for (auto& [n, v] : set) s.set (n, Colour (v)); return s;
     }
 };
-juce::CodeTokeniser& CodeBox::words() { static ScWords t; return t; }
-CodeBox::CodeBox() : juce::CodeEditorComponent (doc, &words())
+// Csound's. The first letter of a variable says how often it changes, so that is what its colour shows: sound red, control green, once blue.
+struct CsWords : ScWords
+{
+    int readNextToken (juce::CodeDocument::Iterator& i) override
+    {
+        const bool tag = i.peekPreviousChar() == '<' || (i.peekPreviousChar() == '/'); i.skipWhitespace(); const auto c = i.nextChar(); if (c == 0) return plain;
+        if (c == ';' || (c == '/' && i.peekNextChar() == '/')) { i.skipToEndOfLine(); return comment; } if (c == '/' && i.peekNextChar() == '*') { i.skip(); while (! i.isEOF()) if (i.nextChar() == '*' && i.peekNextChar() == '/') { i.skip(); break; } return comment; }
+        if (c == '"') { while (! i.isEOF()) { const auto d = i.nextChar(); if (d == '\\') i.skip(); else if (d == '"') break; } return text; } if (c == '$' || c == '#') { while (letter (i.peekNextChar())) i.skip(); return argument; }
+        if (juce::CharacterFunctions::isDigit (c) || (c == '.' && juce::CharacterFunctions::isDigit (i.peekNextChar()))) { while (letter (i.peekNextChar()) || i.peekNextChar() == '.' || ((i.peekNextChar() == '-' || i.peekNextChar() == '+') && (i.peekPreviousChar() == 'e' || i.peekPreviousChar() == 'E'))) i.skip(); return number; }
+        if (letter (c))
+        {
+            String w = String::charToString (c); while (letter (i.peekNextChar())) w << i.nextChar(); static const juce::StringArray keys { "instr", "endin", "opcode", "endop", "xin", "xout", "if", "then", "ithen", "kthen", "else", "elseif", "endif", "while", "until", "do", "od", "enduntil", "for", "in", "goto", "igoto", "kgoto", "init", "sr", "kr", "ksmps", "nchnls", "0dbfs", "struct", "switch", "case", "default", "endsw" }; if (tag || w.startsWith ("Cs")) return keyword; if (keys.contains (w)) return keyword;
+            if (w.length() > 1 && w[0] == 'p' && w.substring (1).containsOnly ("0123456789")) return symbol; if (Manual::csound().has (w)) return className; const auto r = w[0] == 'g' && w.length() > 1 ? w[1] : w[0]; if (w.length() < 2 && w[0] != 'g') return plain; return r == 'a' ? environment : r == 'k' ? argument : r == 'i' ? method : r == 'S' ? text : r == 'f' ? symbol : plain;
+        }
+        return String ("()[]{}").containsChar (c) ? bracket : op;
+    }
+};
+juce::CodeTokeniser& CodeBox::words (int l) { static ScWords t; static CsWords c; return l == cs ? (juce::CodeTokeniser&) c : (juce::CodeTokeniser&) t; }
+CodeBox::CodeBox (int l) : juce::CodeEditorComponent (doc, &words (l)), lang (l)
 {
     setFont (juce::Font (juce::FontOptions (juce::Font::getDefaultMonospacedFontName(), 16.0f, juce::Font::plain))); setTabSize (4, false); setColour (backgroundColourId, Colour (0xff141414)); setColour (defaultTextColourId, col::text); setColour (lineNumberBackgroundId, col::panel); setColour (lineNumberTextId, col::dim); setColour (highlightColourId, col::cursor.withAlpha (0.45f)); setColour (juce::CaretComponent::caretColourId, col::cursor);
     setColourScheme (words().getDefaultColourScheme());
@@ -47,6 +65,7 @@ bool CodeBox::keyPressed (const juce::KeyPress& k)
 // What Ctrl+Enter means in SuperCollider: the selection, or the ( block ) around the cursor, or the statement on the line. See codeToRun.
 String CodeBox::block()
 {
+    if (lang != sc) { light (getFirstLineOnScreen(), getFirstLineOnScreen() + getNumLinesOnScreen()); return doc.getAllContent(); }
     int a = 0, b = 0; if (const auto r = getHighlightedRegion(); getTextInRange (r).containsNonWhitespaceChars()) { light (juce::CodeDocument::Position (doc, r.getStart()).getLineNumber(), juce::CodeDocument::Position (doc, r.getEnd()).getLineNumber()); return getTextInRange (r); }
     const auto c = codeToRun (doc.getAllContent(), getCaretPos().getLineNumber(), a, b); if (c.isNotEmpty()) { light (a, b); if (a < getFirstLineOnScreen() || a >= getFirstLineOnScreen() + getNumLinesOnScreen()) scrollToLine (std::max (0, a - 2)); } return c;
 }

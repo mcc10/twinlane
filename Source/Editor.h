@@ -146,7 +146,7 @@ private:
 struct CodeDoc { juce::CodeDocument doc; };
 struct CodeBox : CodeDoc, juce::CodeEditorComponent // a code editor that knows what Ctrl+Enter means
 {
-    CodeBox(); static juce::CodeTokeniser& words(); std::function<void()> onRun, onEval, onLeave, onPanic; juce::String block(); void paintOverChildren (juce::Graphics&) override;
+    enum Lang { sc, cs }; explicit CodeBox (int language = sc); const int lang; static juce::CodeTokeniser& words (int language = sc); std::function<void()> onRun, onEval, onLeave, onPanic; juce::String block(); void paintOverChildren (juce::Graphics&) override;
     bool keyPressed (const juce::KeyPress&) override; void caretPositionMoved() override; void focusLost (FocusChangeType) override; ~CodeBox() override;
     std::function<void (const juce::String& word)> onHelp; std::function<juce::StringArray()> names; juce::String wordAtCaret(); void takeSuggestion(); // see HelpView.cpp
 private:
@@ -216,7 +216,7 @@ public:
     void openKits(); int kitWait = 0; void put (int pad, tl::SamplePtr); int sel = 0; void showSelected() { bank = sel / 16; resized(); refresh(); } std::function<void()> onFiles; bool filesOpen = false; bool isMatching() const { return matching >= 0; } void play (int pad, int vel);
 private:
     const tl::Rack* rack() const; void changeRack (const std::function<void (tl::Rack&)>&, bool undoable = true); void change (const std::function<void (tl::Pad&)>&, bool undoable = true); void fill (int from, const juce::StringArray&);
-    juce::Rectangle<int> cell (int k) const; int padAt (juce::Point<int>) const; void synthMenu(); void editSynth(); void playKeys(); void padMenu(); void kitMenu(), gizmoMenu (juce::PopupMenu&), loadGizmo (juce::File); void loadPad(); void trackMenu (Btn&, bool forPad);
+    juce::Rectangle<int> cell (int k) const; int padAt (juce::Point<int>) const; void synthMenu(); juce::String viaName (const tl::Pad&) const; void editSynth(); void playKeys(); void padMenu(); void kitMenu(), gizmoMenu (juce::PopupMenu&), loadGizmo (juce::File); void loadPad(); void trackMenu (Btn&, bool forPad);
     Processor& p; void beginMatch (int pad); void endMatch(); void matchTo (int pad); void layerMenu(); void addLayer (tl::SamplePtr); juce::String codeText (int code) const; int bank = 0, matching = -1, rawSeen = 0, heard = 0, playing = -1; juce::uint32 lastRaw = 0; std::set<int> matched; juce::String said; bool saidBad = false; juce::Rectangle<int> guide; juce::Rectangle<int> grid, title; juce::OwnedArray<Btn> banks; std::array<Knob, 7> knobs; std::unique_ptr<juce::FileChooser> chooser;
     Btn learn { "Match pads" }, backM { "Back" }, skipM { "Skip this pad" }, fillM { "Fill the rest in order" }, wipeM { "Start over" }, doneM { "Done", col::play }, layersB { "" }, kit { "Kit" }, home { "" }, out { "", col::audio }, mode { "" }, choke { "" }, loop { "Loop" }, rev { "Reverse" }, load { "Load" }, waveB { "Edit" }, files { "Files" }, asSample { "Sample" }, asSynth { "Synth", col::code }, asBoth { "Both", col::code }, synthB { "" }, editB { "Edit" }, keysB { "Keys" };
 };
@@ -357,7 +357,7 @@ private:
     Btn run { "Run  (Ctrl+Enter)", col::code }, stop { "Stop" }, when { "" }, after { "" }, power { "" }, examples { "Examples" }, close { "Back to the grid" };
 };
 
-constexpr int helpWindow = 5, scoreWindow = 6, sampleWindow = 7, keysWindow = 8; juce::Component* makeKeysView(); juce::Component* makeSampleView (Processor&); juce::Component* makeTerminal (Processor&); void editSample (Processor&, int layer = 0); juce::Component* makeScoreView (Processor&); juce::Component* makeHelpView (Processor&); void showHelp (Processor&, const juce::String& word); juce::StringArray codeNames (Processor&);
+constexpr int helpWindow = 5, scoreWindow = 6, sampleWindow = 7, keysWindow = 8; juce::Component* makeKeysView(); juce::Component* makeSampleView (Processor&); juce::Component* makeTerminal (Processor&); void editSample (Processor&, int layer = 0); juce::Component* makeScoreView (Processor&); juce::Component* makeHelpView (Processor&); void showHelp (Processor&, const juce::String& word, int language = 0); std::function<void (const juce::String& word, int language)>& helpFromPatch(); /* the windows of patches do not know the program they are in */ juce::StringArray codeNames (Processor&);
 void showExport (Processor&); std::unique_ptr<juce::DocumentWindow>& exportWindow(); // which tracks and patterns to write as files
 juce::DocumentWindow* openWindow (Processor&, int which); // see windowNames()
 const juce::StringArray& windowNames(); void closeWindows (Processor&); bool windowIsOpen (Processor&, int which);

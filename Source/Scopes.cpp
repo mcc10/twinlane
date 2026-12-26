@@ -101,7 +101,7 @@ struct Stereo : Live
 };
 
 // ---------------------------------------------------------------- the windows themselves
-const juce::StringArray& windowNames() { static const juce::StringArray n { "Scope", "Spectrum", "Spectrogram", "Stereo and levels", "SuperCollider terminal", "SuperCollider help", "Sheet music", "Sample editor", "Keys" }; return n; }
+const juce::StringArray& windowNames() { static const juce::StringArray n { "Scope", "Spectrum", "Spectrogram", "Stereo and levels", "SuperCollider terminal", "Code help", "Sheet music", "Sample editor", "Keys" }; return n; }
 using Key = std::pair<Processor*, int>; static std::map<Key, std::unique_ptr<juce::DocumentWindow>> windowsOpen;
 struct Pop : juce::DocumentWindow
 {

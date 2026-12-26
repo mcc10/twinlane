@@ -291,8 +291,8 @@ struct Pad
     double start = 0, end = 1;
     struct Layer { SamplePtr sample; juce::String name; float level = 0.8f, pitch = 0; }; std::vector<Layer> more; int layering = 0; // more samples: 0 all together, 1 by how hard it is hit, 2 taking turns, 3 at random, 4 by how hard, now and then the one beside it
     // Besides its sample a pad can play a synth: one from the library, or SuperCollider code of its own.
-    int plays = padSample; std::shared_ptr<const LibPatch> lib; bool useCode = false; juce::String code; int keys = -1; // keys: the instrument that plays this pad across the keyboard
-    bool synthOn() const { return plays != padSample && (useCode ? code.isNotEmpty() : lib != nullptr); } bool sampleOn() const { return plays != padSynth && sample != nullptr; } bool sounds() const { return synthOn() || sampleOn(); }
+    int plays = padSample; std::shared_ptr<const LibPatch> lib; bool useCode = false; juce::String code; int via = -1; /* the instrument of the song that this pad plays: Csound, Pd or a plug-in */ int keys = -1; // keys: the instrument that plays this pad across the keyboard
+    bool synthOn() const { return plays != padSample && (via >= 0 || (useCode ? code.isNotEmpty() : lib != nullptr)); } bool sampleOn() const { return plays != padSynth && sample != nullptr; } bool sounds() const { return synthOn() || sampleOn(); }
 };
 struct Rack
 {

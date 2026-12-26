@@ -8,7 +8,7 @@ float PatchKnob::value (float k) const
 }
 float PatchKnob::knob (float v) const { if (hi == lo) return 0; return juce::jlimit (0.0f, 1.0f, log && lo > 0 && hi > 0 && v > 0 ? std::log (v / lo) / std::log (hi / lo) : (v - lo) / (hi - lo)); }
 
-const std::vector<PatchLanguage>& patchLanguages() { static const std::vector<PatchLanguage> all { pdLanguage() }; return all; }
+const std::vector<PatchLanguage>& patchLanguages() { static const std::vector<PatchLanguage> all { pdLanguage(), csLanguage() }; return all; }
 const PatchLanguage* patchLanguage (const String& key) { for (auto& l : patchLanguages()) if (l.key == key) return &l; return nullptr; }
 static const char* const kMark = "\n#--- another file: ";
 std::vector<PatchFile> patchFiles (const String& b)
@@ -58,7 +58,7 @@ const PatchKnob& PatchPlug::knob (int i) const { return knobs[(size_t) i]->k; } 
 
 void PatchPlug::load (const String& t, const String& name, const File& from, bool keep)
 {
-    auto made = lang->make (t, from.getParentDirectory(), rate); source = t; home = from; title = name; stamp = newest(); std::map<String, float> was; if (keep) for (int i = 0; i < used; ++i) was[knobs[(size_t) i]->k.id] = knobs[(size_t) i]->v;
+    auto made = lang->make (t, from.getParentDirectory(), rate); source = t; home = from; title = name; stamp = newest(); if (made->broken && keep && core && ! core->broken && madeAt == rate) { trouble = made->problem; ++version; return; } trouble = {}; madeAt = rate; std::map<String, float> was; if (keep) for (int i = 0; i < used; ++i) was[knobs[(size_t) i]->k.id] = knobs[(size_t) i]->v;
     juce::StringArray before, after; for (int i = 0; i < used; ++i) before.add (knobs[(size_t) i]->k.id); std::shared_ptr<PatchCore> old;
     {
         const juce::ScopedLock sl (getCallbackLock()); old = std::move (core); core = made; used = std::min (kKnobs, (int) made->knobs.size());

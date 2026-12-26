@@ -438,6 +438,17 @@ Pure Data's engine is inside Twinlane, so patches play without installing anythi
 - **Notes** arrive at `notein`, sound leaves at `dac~`, and an effect gets its sound from `adc~`. The song's clock is at `r tl-bpm`, `r tl-beat` and `r tl-playing`; `tl-clock 4` counts sixteenths.
 - The song holds the whole patch, and any abstractions beside it. Objects from Pd's add-on libraries (externals) do not work; the window names the first one that is missing.
 
+## Csound
+Csound 7 is inside Twinlane too. Nothing to install, and its code is written and run in Twinlane itself.
+
+- **Instruments:** Sound > New > Csound instrument. **Effects:** **Add effect**, then type a name or `csound`. There are 39 to start from, and **My patches** beside them.
+- **Run** or Ctrl+Enter plays what is written now. If there is a mistake, the line above the code says what and where (click it to go there), and the last version that worked plays on.
+- **Suggestions** as you type, a hint of what goes inside the brackets, and **Ctrl+D** for the page of the word at the cursor. Sound is red, controls are green, and what is set once per note is blue.
+- **Knobs:** `chn_k "cutoff", 1, 3, 800, 50, 8000 ; Hz` at the top, then `chnget:k("cutoff")`. The numbers are 1, the kind (1 whole numbers, 2 even, 3 by octaves), start, lowest, highest. Sliders of Cabbage instruments become knobs as well.
+- **Notes** reach `instr 1` by MIDI: `cpsmidi()` and `veloc:i(0, 1)`. An effect gets its sound with `ainL, ainR ins` and is started with `schedule(1, 0, -1)`. The song is in the channels `bpm`, `beat` and `playing`.
+- `.csd` and `.orc` files open with Open a file. Stereo, `0dbfs = 1`, and `ksmps` up to 64. Csound plugins that come as separate files do not load.
+- **Drum pads:** Synth > New Csound instrument, or An instrument of this song. Any Csound, Pd or VST3 instrument can be on any number of pads; **Pitch** sets which note a pad plays, from middle C.
+
 ## VST3 plug-ins
 The Twinlane program can use VST3 plug-ins from other makers. (Twinlane as a plug-in cannot; there the host does that.)
 
@@ -450,9 +461,9 @@ The Twinlane program can use VST3 plug-ins from other makers. (Twinlane as a plu
 
 ## Writing code
 - **Suggestions** appear as you type: classes, methods, your samples and Twinlane's own names. Tab takes one. After a bracket you see what goes inside, with the current one in green.
-- **Ctrl+D** on a word opens its help page, with examples you can run and change. Also under Windows > SuperCollider help.
+- **Ctrl+D** on a word opens its help page, with examples you can run and change. Also under Windows > **Code help**, which has SuperCollider, Csound (1405 pages, nearly all with an example that plays there) and Pure Data (232 objects). Everything works without the internet.
 
-## Known limits in 0.13
+## Known limits
 
 - 32 tracks, 8 groups, 64 instruments.
 - The engine has SuperCollider's own UGens and those of sc3-plugins, except HOAUGens, LadspaUGen, NovaDiskIO, PitchDetection, NCAnalysisUGens, AYUGens, BetablockerUGens and StkInst. Other extensions made of UGens do not load. Quarks and classes do. Buffer.read opens WAV and AIFF.
@@ -464,12 +475,10 @@ The Twinlane program can use VST3 plug-ins from other makers. (Twinlane as a plu
 
 ## Roadmap
 
-1. A library of SuperCollider synths to pick from, and multisamples from a folder with key zones.
-2. VST3 hosting in the standalone: instruments in sampler slots, effects in the lane chain, latency compensated.
-3. Pitch tracking, so a guitar can play the synth.
-4. Time-stretch for twinlanes, host parameters, separate outputs.
-
-To add an effect, follow the note at the top of `Source/Effects.h`.
+1. A language for each code block: SuperCollider, Csound or Pure Data, and a master terminal for each.
+2. ChucK, and Faust for effects.
+3. The sheet music shown inside Twinlane.
+4. Time-stretch for twinlanes, and pitch tracking so a guitar can play the synth.
 
 ## Code
 

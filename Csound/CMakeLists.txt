@@ -46,6 +46,8 @@ add_library (twinlane_csound STATIC ${sources} generated/csound_orclex.c generat
 target_include_directories (twinlane_csound PUBLIC generated ${csound_SOURCE_DIR}/include PRIVATE ${csound_SOURCE_DIR} ${csound_SOURCE_DIR}/H ${csound_SOURCE_DIR}/Engine ${csound_SOURCE_DIR}/util)
 set_source_files_properties (${csound_SOURCE_DIR}/OOps/pffft.c ${csound_SOURCE_DIR}/OOps/pffft_double.c PROPERTIES INCLUDE_DIRECTORIES ${csound_SOURCE_DIR}/third_party/pffft/include/pffft)
 target_compile_definitions (twinlane_csound PUBLIC USE_DOUBLE CSOUND_STATIC PRIVATE __BUILDING_LIBCSOUND CS_INTERNAL PARCS NDEBUG USE_LIBSNDFILE USE_LRINT HAVE_FCNTL_H HAVE_INTTYPES_H HAVE_STDINT_H HAVE_SYS_TYPES_H HAVE_DIRENT_H
+    # SuperCollider's engine, in the same program, has functions of these names
+    eq_aa=csound_eq_aa eq_ak=csound_eq_ak eq_ka=csound_eq_ka ge_aa=csound_ge_aa ge_ak=csound_ge_ak ge_ka=csound_ge_ka gt_aa=csound_gt_aa gt_ak=csound_gt_ak gt_ka=csound_gt_ka le_aa=csound_le_aa le_ak=csound_le_ak le_ka=csound_le_ka lt_aa=csound_lt_aa lt_ak=csound_lt_ak lt_ka=csound_lt_ka
     HAVE_SOCKETS NO_FLTK_THREADS CS_DEFAULT_PLUGINDIR="none" CS_DEFAULT_USER_PLUGINDIR="none" "yyjson_api=" YYJSON_DISABLE_UTILS=1 YYJSON_DISABLE_INCR_READER=1)
 target_link_libraries (twinlane_csound PUBLIC SndFile::sndfile)
 set_target_properties (twinlane_csound PROPERTIES POSITION_INDEPENDENT_CODE ON C_STANDARD 11 C_EXTENSIONS ON UNITY_BUILD OFF)

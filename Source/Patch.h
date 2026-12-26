@@ -13,8 +13,8 @@ struct PatchExample { juce::String name, group, about, text; bool instrument = f
 struct PatchCore
 {
     virtual ~PatchCore() = default;
-    virtual void run (float* l, float* r, int n) = 0; virtual void midi (int status, int a, int b) = 0; virtual void set (int knob, float value) = 0; virtual void time (double bpm, double beat, bool playing) = 0;
-    juce::String problem; std::vector<PatchKnob> knobs; // problem: what is wrong with it; it may still run
+    virtual void run (float* l, float* r, int n) = 0; virtual void midi (int status, int a, int b) = 0; virtual void set (int knob, float value) = 0; virtual void time (double bpm, double beat, bool playing) = 0; virtual juce::String printed() const { return {}; } // what it wrote, when its language writes
+    bool broken = false; /* it cannot run at all */ juce::String problem; std::vector<PatchKnob> knobs; // problem: what is wrong with it; it may still run
 };
 struct PatchLanguage
 {
@@ -29,7 +29,7 @@ juce::File patchFolder (const PatchLanguage&);              // the user's own
 struct PatchFile { juce::String name, text; }; std::vector<PatchFile> patchFiles (const juce::String& bundle); juce::String bundle (const std::vector<PatchFile>&); // the first has no name
 std::vector<juce::File> ownPatches (const PatchLanguage&);
 juce::PopupMenu patchMenu (const PatchLanguage&, bool instruments, std::function<void (juce::PluginDescription)> chosen);
-PatchLanguage pdLanguage(); juce::File pdLibrary(); // the folder with tl-knob, for Pd itself
+PatchLanguage pdLanguage(), csLanguage(); juce::File pdLibrary(); // the folder with tl-knob, for Pd itself
 
 class PatchPlug : public juce::AudioPluginInstance
 {
@@ -39,10 +39,10 @@ public:
     static std::unique_ptr<PatchPlug> create (const juce::PluginDescription&, double rate, juce::String& error);
     ~PatchPlug() override;
 
-    const PatchLanguage& language() const { return *lang; } juce::String text() const { return source; } juce::File file() const { return home; } juce::String problem() const { return core ? core->problem : juce::String ("Nothing is loaded"); } int knobCount() const { return used; }
+    const PatchLanguage& language() const { return *lang; } juce::String text() const { return source; } juce::File file() const { return home; } bool older() const { return trouble.isNotEmpty(); } /* what is written has a mistake, and what worked before it still plays */ juce::String problem() const { return trouble.isNotEmpty() ? trouble : core ? core->problem : juce::String ("Nothing is loaded"); } int knobCount() const { return used; }
     void load (const juce::String& newText, const juce::String& newName, const juce::File& from, bool keepKnobs); bool saveAs (const juce::File&); bool reload(); // reload: from its file
     juce::File workingCopy();                                             // for its own editor: the file it has, or a new one among the user's
-    bool checkFile();                                                     // true: the file was saved by its own editor and has been read again
+    juce::String trouble; double madeAt = 0; bool checkFile();                                                     // true: the file was saved by its own editor and has been read again
     std::atomic<bool> knobsChanged { false }, another { false }; /* another: a different patch, so its knobs come in its own order */ int version = 0; juce::String title; // version counts loads, for the window
 
     void fillInPluginDescription (juce::PluginDescription& d) const override { d = desc; } const juce::String getName() const override { return title; }
