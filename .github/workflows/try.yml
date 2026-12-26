@@ -1,0 +1,12 @@
+name: Try one target on Windows
+on:
+  push: { branches: ["try-*"] }
+jobs:
+  windows:
+    if: ${{ ! github.event.repository.private }}
+    runs-on: windows-latest
+    defaults: { run: { shell: bash } }
+    steps:
+      - uses: actions/checkout@v4
+      - run: cmake -B build
+      - run: cmake --build build --config Release --target twinlane_pd --parallel
