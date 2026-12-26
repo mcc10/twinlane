@@ -509,6 +509,7 @@ static void testPatches (bool list)
 
 int main (int argc, char** argv)
 {
+    std::cout << std::unitbuf; // so that a crash leaves its last words
     if (argc > 4 && juce::String (argv[1]) == "--demo") return playDemo (juce::String (argv[2]).getIntValue(), juce::File (argv[3]), juce::String (argv[4]).getDoubleValue(), argc > 5);
     if (argc > 3 && juce::String (argv[1]) == "--savedemo") { juce::File o (argv[3]); o.deleteFile(); juce::FileOutputStream f (o); saveSong (*demoSong (juce::String (argv[2]).getIntValue()), f); return 0; }
     if (argc > 2 && juce::String (argv[1]) == "--demomix") { demoMix (juce::String (argv[2]).getIntValue()); return 0; }
@@ -972,7 +973,7 @@ int main (int argc, char** argv)
         j = {}; j.tracks = { 1 }; j.patterns = { 1 }; j.mix = false; exportFiles (*s, dir, sr, j); const auto files = dir.findChildFiles (juce::File::findFiles, false); CHECK (files.size() == 1 && std::abs (frames (files[0].getFileName().toRawUTF8()) - 16 * 6000) < 200); names();
         j = {}; j.patterns = { 0, 1 }; j.each = true; j.stems = false; j.midi = true; exportFiles (*s, dir, sr, j); CHECK (std::abs (frames ("00 Mix - Pattern 1.wav") - 48000) < 200 && std::abs (frames ("00 Mix - Pattern 2.wav") - 96000) < 200); CHECK (names().contains (".mid"));
         // the outputs a DAW gets: each track by itself, and out of the mix when it asks for that
-        Engine e; e.prepare (sr, 512); s->tracks[1].direct = true; s->order = { 1 }; b->tracks[0].cell (0, 0) = { 60, 0, 127, 0 }; e.setSong (s); e.songMode = true; juce::AudioBuffer<float> mix (2, 512), own (4, 512), in (0, 512); juce::MidiBuffer none; e.play(); for (int k = 0; k < 6; ++k) { own.clear(); e.direct[0] = { own.getWritePointer (0), own.getWritePointer (1) }; e.direct[1] = { own.getWritePointer (2), own.getWritePointer (3) }; e.process (mix, in, none, {}); } const float m = mix.getMagnitude (0, 0, 512), x = own.getMagnitude (0, 0, 512), y = own.getMagnitude (2, 0, 512); std::cout << "        mix " << m << ", track 1 " << x << ", track 2 " << y << "\n"; CHECK (x > 0.1f && y > 0.1f && std::abs (m - x) < 0.01f);
+        auto engine = std::make_unique<Engine>(); auto& e = *engine; e.prepare (sr, 512); s->tracks[1].direct = true; s->order = { 1 }; b->tracks[0].cell (0, 0) = { 60, 0, 127, 0 }; e.setSong (s); e.songMode = true; juce::AudioBuffer<float> mix (2, 512), own (4, 512), in (0, 512); juce::MidiBuffer none; e.play(); for (int k = 0; k < 6; ++k) { own.clear(); e.direct[0] = { own.getWritePointer (0), own.getWritePointer (1) }; e.direct[1] = { own.getWritePointer (2), own.getWritePointer (3) }; e.process (mix, in, none, {}); } const float m = mix.getMagnitude (0, 0, 512), x = own.getMagnitude (0, 0, 512), y = own.getMagnitude (2, 0, 512); std::cout << "        mix " << m << ", track 1 " << x << ", track 2 " << y << "\n"; CHECK (x > 0.1f && y > 0.1f && std::abs (m - x) < 0.01f);
     }
     std::cout << "Master channel, code cells and saving\n";
     {
