@@ -33,18 +33,18 @@ void SynthView::setView (int v)
     view = v; settings().setValue ("synthView7", v); boxB.setToggleState (v == asBoxes, juce::dontSendNotification); cableB.setToggleState (v == asCables, juce::dontSendNotification); textB.setToggleState (v == asText, juce::dontSendNotification);
     port.setVisible (v != asText); code.setVisible (v == asText); built.clear(); note.clear(); typed = false; refresh(); resized(); repaint(); giveFocusBack();
 }
-void SynthView::showText() { if (const auto* q = patch()) { const auto t = patchText (*q); if (t != code.getText()) code.setText (t, false); note = "Edits play as you type. # starts a note to yourself"; noteBad = false; typed = false; repaint(); } }
+void SynthView::showText() { if (const auto* q = patch()) { const auto t = patchText (*q); if (t != code.getText()) code.setText (t, false); note = "Edits play as you type. Click a setting to see its range. # starts a note to yourself"; noteBad = past = false; typed = false; repaint(); } }
 void SynthView::applyText()
 {
     const auto* q = patch(); if (q == nullptr || view != asText) return; SynthPatch made; String why;
-    if (! patchFromText (*q, code.getText(), made, why)) { note = why; noteBad = true; repaint(); return; } // the last good patch keeps playing
-    note = "OK"; noteBad = false; const bool first = ! std::exchange (typed, true); // one undo step for a whole visit
+    String beyond; caretWas = -1; if (! patchFromText (*q, code.getText(), made, why, &beyond)) { note = why; noteBad = true; repaint(); return; } // the last good patch keeps playing
+    note = beyond.isNotEmpty() ? beyond : String(); past = beyond.isNotEmpty(); noteBad = false; const bool first = ! std::exchange (typed, true); // one undo step for a whole visit
     std::vector<int> gone; for (auto& m : q->modules) if (made.find (m.id) == nullptr) gone.push_back (m.id);
     p.editSynth (p.ui.inst, [&] (SynthPatch& x) { x = made; }, first); juce::ignoreUnused (gone); repaint();
 }
 void SynthView::paint (juce::Graphics& g)
 {
-    g.fillAll (col::panel); g.setColour (view != asCables && noteBad ? col::rec : col::dim); g.setFont (sans (12.5f));
+    g.fillAll (col::panel); g.setColour (view != asCables && noteBad ? col::rec : view == asText && past ? col::fx : view == asText && code.hasKeyboardFocus (true) ? col::text : col::dim); g.setFont (sans (12.5f));
     g.drawFittedText (view == asText ? note : view == asBoxes ? noteBad ? note : String ("Type what feeds an input, then Enter:  env2 25% + lfo 5%") : String ("Drag between sockets, or click one for a list. The bar under an input sets how much."), 2, 28, getWidth() - 4, 30, juce::Justification::centredLeft, 2, 0.8f);
 }
 void SynthView::resized()
@@ -68,6 +68,7 @@ int SynthView::Card::height() const { return v.view != asBoxes ? cardH : 22 + (i
 void SynthView::refresh()
 {
     const auto* q = patch(); if (q == nullptr) return;
+    if (view == asText && code.isVisible() && code.hasKeyboardFocus (true) && ! noteBad && ! past) if (const int at = code.getCaretPosition(); at != caretWas) { caretWas = at; if (const auto s = settingInfo (code.getText(), at); s.isNotEmpty() && s != note) { note = s; repaint(); } }
     if (view == asText) { String is (p.ui.inst); is << "text"; if (is != built || ! code.hasKeyboardFocus (true)) { const bool other = is != built; built = is; if (other || (! noteBad && patchText (*q) != code.getText() && ! typed)) showText(); if (typed && ! noteBad && ! code.hasKeyboardFocus (true)) showText(); } return; }
     String now (p.ui.inst); now << ":" << view << ":"; for (auto& m : q->modules) now << m.id << "." << m.type << " ";
     if (now != built) { built = now; loose.on = false; cards.clear(); for (auto& m : q->modules) { cards.push_back (std::make_unique<Card> (*this, m.id, m.type)); canvas.addAndMakeVisible (*cards.back()); } layout(); canvas.repaint(); }

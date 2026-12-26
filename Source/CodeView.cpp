@@ -10,7 +10,7 @@ CodeBox::CodeBox() : juce::CodeEditorComponent (doc, &words())
 }
 bool CodeBox::keyPressed (const juce::KeyPress& k)
 {
-    using K = juce::KeyPress; const auto m = k.getModifiers(); if (suggestKey (k)) return true;
+    using K = juce::KeyPress; const auto m = k.getModifiers(); if (m.isAltDown() && ! m.isCtrlDown() && k.getKeyCode() >= '0' && k.getKeyCode() <= '9') return false; if (suggestKey (k)) return true;
     if ((k.getKeyCode() == 'D' || k.getKeyCode() == 'd') && m.isCommandDown()) { if (onHelp) onHelp (wordAtCaret()); return true; }
     if (k.getKeyCode() == K::returnKey && m.isCommandDown()) { if (onRun) onRun(); return true; }
     if (k.getKeyCode() == K::returnKey && m.isShiftDown()) { if (onEval) onEval(); return true; }
@@ -39,10 +39,11 @@ void LogBox::show (Processor& p) { if (seen == p.code.logCount) return; seen = p
 constexpr int colW = 176, rowH2 = 27, sceneW = 112;
 CodeView::CodeView (Processor& pr) : p (pr)
 {
-    for (juce::Component* c : { (juce::Component*) &box, (juce::Component*) &log, (juce::Component*) &run, (juce::Component*) &stop, (juce::Component*) &when, (juce::Component*) &power, (juce::Component*) &examples, (juce::Component*) &close }) addAndMakeVisible (c);
+    for (juce::Component* c : { (juce::Component*) &box, (juce::Component*) &log, (juce::Component*) &run, (juce::Component*) &stop, (juce::Component*) &when, (juce::Component*) &after, (juce::Component*) &power, (juce::Component*) &examples, (juce::Component*) &close }) addAndMakeVisible (c);
     box.onHelp = [this] (const String& w) { showHelp (p, w); }; box.names = [this] { return codeNames (p); };
-    box.onRun = [this] { store(); p.launchCode (ch, row); }; box.onEval = [this] { if (p.code.state != CodeBridge::ready) p.startCode(); else p.code.eval (box.block()); }; box.onPanic = [this] { p.code.eval ("CmdPeriod.run"); }; box.onLeave = [this] { store(); if (auto* e = findParentComponentOfClass<juce::AudioProcessorEditor>()) e->grabKeyboardFocus(); };
+    box.onRun = [this] { store(); p.launchCode (ch, row); }; box.onEval = [this] { if (p.code.state != CodeBridge::ready) p.startCode(); else { p.code.loose[(size_t) ch] = true; p.code.eval (box.block()); } }; box.onPanic = [this] { p.code.eval ("CmdPeriod.run"); }; box.onLeave = [this] { store(); if (auto* e = findParentComponentOfClass<juce::AudioProcessorEditor>()) e->grabKeyboardFocus(); };
     addAndMakeVisible (bar); bar.setAutoHide (false); bar.addListener (this); run.onClick = box.onRun; stop.onClick = [this] { p.stopCode (ch, row); }; close.onClick = [this] { if (onClose) onClose(); }; examples.onClick = [this] { samples(); };
+    after.setTooltip ("What happens to the clips that are on when the song stops. Come back: the same ones start again with Play. Reset: they are all switched off, and you start from nothing"); after.onClick = [this] { Processor::setClipsReset (! Processor::clipsReset()); refresh(); };
     when.onClick = [this] { auto& q = p.code.quantBars; q = q == 0 ? 1 : q == 1 ? 2 : q == 2 ? 4 : 0; refresh(); }; when.setTooltip ("When a clip starts, counted on its own channel's clock");
     power.onClick = [this]
     {
@@ -63,13 +64,13 @@ void CodeView::refresh()
     if (loaded && ch != kMaster && ! p.song().has (ch)) { loaded = false; open (p.song().layout[0], 0); return; }
     if (loaded && ! box.hasKeyboardFocus (true)) if (const auto& t = p.song().codeOf (ch).text[(size_t) row]; t != box.doc.getAllContent()) box.loadContent (t); // undo, or another project
     const auto st = p.code.state; power.setButtonText (st == CodeBridge::ready ? "SuperCollider: on" : st == CodeBridge::starting ? "Starting..." : st == CodeBridge::missing ? "Find SuperCollider..." : "Start SuperCollider"); power.setToggleState (st == CodeBridge::ready, juce::dontSendNotification); power.setColour (Btn::buttonOnColourId, col::code);
-    const int q = p.code.quantBars; when.setButtonText (q == 0 ? "Start: now" : "Start: every " + String (q) + (q == 1 ? " bar" : " bars")); tick(); repaint();
+    const int q = p.code.quantBars; when.setButtonText (q == 0 ? "Start: now" : "Start: every " + String (q) + (q == 1 ? " bar" : " bars")); after.setButtonText (Processor::clipsReset() ? "After Stop: reset" : "After Stop: come back"); tick(); repaint();
 }
 void CodeView::tick() { log.show (p); repaint (grid.withHeight (grid.getHeight() + 30)); }
 int CodeView::widest() const { return ((int) p.song().layout.size() + 1) * colW; }
 void CodeView::resized()
 {
-    auto r = getLocalBounds().reduced (8, 4); grid = r.removeFromTop (24 + kCodeRows * rowH2 + rowH2 + 4); this->bar.setBounds (r.removeFromTop (15).withTrimmedRight (sceneW + 6)); r.removeFromTop (3); auto bar = r.removeFromTop (34).withTrimmedBottom (6); run.setBounds (bar.removeFromLeft (140)); bar.removeFromLeft (4); stop.setBounds (bar.removeFromLeft (56)); bar.removeFromLeft (4); when.setBounds (bar.removeFromLeft (140)); bar.removeFromLeft (4); examples.setBounds (bar.removeFromLeft (90));
+    auto r = getLocalBounds().reduced (8, 4); grid = r.removeFromTop (24 + 22 + kCodeRows * rowH2 + rowH2 + 4); this->bar.setBounds (r.removeFromTop (15).withTrimmedRight (sceneW + 6)); r.removeFromTop (3); auto bar = r.removeFromTop (34).withTrimmedBottom (6); run.setBounds (bar.removeFromLeft (140)); bar.removeFromLeft (4); stop.setBounds (bar.removeFromLeft (56)); bar.removeFromLeft (4); when.setBounds (bar.removeFromLeft (140)); bar.removeFromLeft (4); after.setBounds (bar.removeFromLeft (156)); bar.removeFromLeft (4); examples.setBounds (bar.removeFromLeft (90));
     close.setBounds (bar.removeFromRight (128)); bar.removeFromRight (4); power.setBounds (bar.removeFromRight (160)); auto l = r.removeFromBottom (std::max (110, r.getHeight() * 3 / 10)); r.removeFromBottom (5); box.setBounds (r); log.setBounds (l);
 }
 void CodeView::paint (juce::Graphics& g)
@@ -83,28 +84,31 @@ void CodeView::paint (juce::Graphics& g)
         {
             const int c = channelAt (i); const auto& x = s.codeOf (c); Rectangle<int> q (area.getX() + i * colW - scrollX, area.getY(), colW - 6, area.getHeight()); if (q.getRight() < area.getX() || q.getX() > area.getRight()) continue; const auto first = hits.size();
             auto h = q.removeFromTop (24); const float lv = c == kMaster ? p.engine.masterLevel.load() : p.engine.level[(size_t) c].load(); cell (h, c == kMaster ? String ("Master") : String (i + 1) + "  " + s.tracks[(size_t) c].name, c == ch ? Colour (0xff545454) : col::bar, juce::Colours::white, true); g.setColour (col::audio); g.fillRect (h.getX() + 1, h.getBottom() - 3, (int) ((float) (h.getWidth() - 2) * std::sqrt (std::min (1.0f, lv))), 2); hits.push_back ({ h, c, -1, pick });
+            { auto o = q.removeFromTop (22); const int to = p.codeGoesTo (c); cell (o, "Out: " + (to == c ? String (c == kMaster ? "master" : "this track") : to == kMaster ? String ("Master") : String (s.posOf (to) + 1) + "  " + s.tracks[(size_t) to].name), to == c ? col::panel : col::cursor, to == c ? col::dim : juce::Colours::white, true); if (c != kMaster) hits.push_back ({ o, c, -1, outTo }); }
             for (int r = 0; r < kCodeRows; ++r)
             {
                 auto b = q.removeFromTop (rowH2); const int st = p.code.cells[(size_t) c][(size_t) r]; const bool has = x.text[(size_t) r].containsNonWhitespaceChars(), sel = c == ch && r == row, live = st == CodeBridge::playing;
                 auto go = b.removeFromLeft (26); const bool wait = st == CodeBridge::queued && (juce::Time::getMillisecondCounter() / 200) % 2 == 0;
                 cell (go, r == kFxRow ? (live ? "on" : "fx") : live ? String::charToString (0x25a0) : String::charToString (0x25b6), live || wait ? col::code : st == CodeBridge::broken || (st == CodeBridge::waiting && has) ? col::rec : col::raised, live || wait || st == CodeBridge::broken ? col::bg : has ? col::text : col::dim.withAlpha (0.5f)); if (x.runs (r) && has && ! live) { g.setColour (st == CodeBridge::waiting ? col::rec : col::code); g.drawRect (go.reduced (1), 2); } // it will run with Play
                 hits.push_back ({ go, c, r, live ? halt : launch });
-                cell (b, x.name (r), has ? (live ? col::now : col::raised) : col::beat, has ? juce::Colours::white : col::dim.withAlpha (0.6f), true); if (sel) { g.setColour (col::cursor); g.drawRect (b.reduced (1), 2); } hits.push_back ({ b, c, r, pick });
+                cell (b, x.name (r), has ? (live ? col::now : col::raised) : col::beat, has ? juce::Colours::white : col::dim.withAlpha (0.6f), true); if (sel) { g.setColour (col::cursor); g.drawRect (b.reduced (1), 2); } if (dragging && c == overCh && r == overRow) { g.setColour (col::code); g.drawRect (b.reduced (1), 3); } hits.push_back ({ b, c, r, pick });
             }
             auto f = q.removeFromTop (rowH2).withTrimmedTop (3); auto a = f.removeFromLeft (f.getWidth() / 3); cell (a, "Stop", col::raised, col::text); hits.push_back ({ a, c, -1, halt }); a = f.removeFromLeft (f.getWidth() / 2); const bool rolling = p.codeRecording (c); cell (a, rolling ? "Rec on" : "Rec", rolling ? col::rec : col::raised, rolling ? col::bg : col::text); hits.push_back ({ a, c, c == ch ? row : -1, tape }); const bool m = c == kMaster ? s.master.mute : s.tracks[(size_t) c].mute; cell (f, "Mute", m ? col::rec : col::raised, m ? col::bg : col::text); hits.push_back ({ f, c, -1, muted });
             for (size_t k = first; k < hits.size(); ++k) hits[k].r = hits[k].r.getIntersection (area);
         }
     }
-    auto q = grid.withLeft (grid.getRight() - sceneW); cell (q.removeFromTop (24), "Scenes", col::panel, col::dim, true);
+    auto q = grid.withLeft (grid.getRight() - sceneW); cell (q.removeFromTop (24), "Scenes", col::panel, col::dim, true); q.removeFromTop (22);
     for (int r = 0; r < kClips; ++r) { auto b = q.removeFromTop (rowH2); cell (b, "Scene " + String (r + 1) + "  " + String::charToString (0x25b6), col::raised, col::text); hits.push_back ({ b, 0, r, scene }); }
     { auto b = q.removeFromTop (rowH2); const bool on = p.anyCodeRecording(); cell (b, on ? "Stop recording" : "Rec all code", on ? col::rec : col::raised, on ? col::bg : col::text); hits.push_back ({ b, 0, 0, tapeAll }); }
     auto b = q.removeFromTop (rowH2).withTrimmedTop (3); cell (b, "Stop all code", col::raised, col::text); hits.push_back ({ b, 0, 0, stopAll });
+    if (dragging) cell (Rectangle<int> (dragAt.x - 20, dragAt.y - 14, colW - 40, 28), (juce::ModifierKeys::currentModifiers.isCommandDown() ? "+ " : "") + s.codeOf (dragCh).name (dragRow), col::now, juce::Colours::white, true);
 }
 void CodeView::mouseDown (const juce::MouseEvent& e)
 {
     for (auto& h : std::vector<Hit> (hits)) if (h.r.contains (e.getPosition())) switch (h.action)
     {
-        case pick: open (h.channel, h.row); if (h.row >= 0) box.grabKeyboardFocus(); return;
+        case pick: open (h.channel, h.row); dragCh = -1; if (h.row >= 0) { box.grabKeyboardFocus(); if (p.song().codeOf (h.channel).text[(size_t) h.row].containsNonWhitespaceChars()) { dragCh = h.channel; dragRow = h.row; } } return;
+        case outTo: outMenu (h.channel); return;
         case launch: store(); if (p.song().codeOf (h.channel).text[(size_t) h.row].containsNonWhitespaceChars()) p.launchCode (h.channel, h.row); else open (h.channel, h.row); return;
         case halt: if (h.row >= 0) p.stopCode (h.channel, h.row); else for (int r = 0; r < kClips; ++r) p.stopCode (h.channel, r); return;
         case tape: store(); if (const auto why = p.recordCode (h.channel, h.row); why.isNotEmpty()) tell ("Nothing to record", why); return;
@@ -114,6 +118,22 @@ void CodeView::mouseDown (const juce::MouseEvent& e)
         case stopAll: for (int i = 0; i <= (int) p.song().layout.size(); ++i) for (int r = 0; r < kCodeRows; ++r) if (p.song().codeOf (channelAt (i)).runs (r)) p.stopCode (channelAt (i), r); p.code.eval ("CmdPeriod.run"); return;
         default: return;
     }
+}
+void CodeView::mouseDrag (const juce::MouseEvent& e)
+{
+    if (dragCh < 0 || (! dragging && e.getDistanceFromDragStart() < 7)) return; dragging = true; dragAt = e.getPosition(); overCh = overRow = -1; const auto area = grid.withTrimmedRight (sceneW + 6);
+    if (area.contains (dragAt)) { if (dragAt.x > area.getRight() - 24) scrollX += 14; else if (dragAt.x < area.getX() + 24) scrollX -= 14; } // near an edge: the next strips come into view
+    for (auto& h : hits) if ((h.action == pick || h.action == launch || h.action == halt) && h.row >= 0 && (h.row == kFxRow) == (dragRow == kFxRow) && h.r.contains (dragAt)) { overCh = h.channel; overRow = h.row; } repaint();
+}
+void CodeView::mouseUp (const juce::MouseEvent& e)
+{
+    const int c = std::exchange (dragCh, -1), r = dragRow, c2 = std::exchange (overCh, -1), r2 = overRow; if (! std::exchange (dragging, false)) return; repaint(); if (c2 < 0 || (c == c2 && r == r2)) return; store(); loaded = false; p.moveClip (c, r, c2, r2, e.mods.isCommandDown()); open (c2, r2);
+}
+// Which channel this strip's clips are heard through.
+void CodeView::outMenu (int c)
+{
+    PopupMenu m; const int now = p.codeGoesTo (c); m.addSectionHeader ("Play these clips through"); auto set = [this, c] (int to) { return [this, c, to] { p.edit ([=] (Song& s) { s.codeOf (c).to = to; }); }; };
+    m.addItem ("This track", true, now == c, set (-1)); m.addSeparator(); for (int t : p.song().layout) if (t != c) m.addItem (String (p.song().posOf (t) + 1) + "  " + p.song().tracks[(size_t) t].name, true, now == t, set (t)); m.addSeparator(); m.addItem ("Master", true, now == kMaster, set (kMaster)); m.showMenuAsync (PopupMenu::Options());
 }
 void CodeView::mouseWheelMove (const juce::MouseEvent& e, const juce::MouseWheelDetails& w) { if (! grid.contains (e.getPosition())) return; const float d = std::abs (w.deltaX) > std::abs (w.deltaY) ? w.deltaX : w.deltaY; scrollX = juce::jlimit (0, std::max (0, ((int) p.song().layout.size() + 1) * colW - (grid.getWidth() - sceneW - 6)), scrollX - (int) (d * 300)); repaint(); }
 void CodeView::help()

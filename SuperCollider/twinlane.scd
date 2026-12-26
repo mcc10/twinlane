@@ -6,9 +6,10 @@ var channels = 33, master = 32, clips = 4, fxRow = 4, beatsPerBar = 4;
 var outs = channels * 2, ins = outs + 2;                 // the first pair of inputs is the audio input
 var chans, shared = Environment.new, pool = IdentityDictionary.new, defCount = 0;
 var epoch = -1, running = false, quantBars = 1, masterGroup, options, tell, evalCode, make, prepare, start, launch;
-var setClock, stop, applyFx, busOf, dryOf, makeGroups, regionOf, receive, cue;
+var setClock, dest, route, stop, applyFx, busOf, dryOf, makeGroups, regionOf, receive, cue, hush, hushes, busy = false;
 
 // Channel 32 is the master and sits on outputs 0 and 1, so a plain { }.play goes there.
+dest = { |c| chans[c][\to] ? c };                         // the channel a strip's clips play through
 busOf = { |c| if(c == master) { 0 } { c * 2 + 2 } };
 dryOf = { |c| outs + 2 + busOf.(c) };
 
@@ -75,6 +76,24 @@ makeGroups = {
 		ch[\fx] = nil; ch[\synth] = nil;
 		ch[\env].use { ~group = ch[\src] };
 	};
+	chans.do { |ch, c| if(ch[\to].notNil) { ch[\env].use { ~group = chans[ch[\to]][\src] } };
+	};
+};
+
+// Silences the clips (0) or what a terminal plays (1) and lets it run on underneath, so that it comes back in its place. What drum pads
+// play goes to the same buses; so the bus is noted before that code adds to it (keep), and only its own share is taken away after (hush).
+hushes = [nil, nil];
+hush = { |which, on|
+	var put = { |bus, before, after, atEnd|
+		var kept = Bus.audio(s, 2), a = Synth(\tl_keep, [\bus, bus, \to, kept], before, \addBefore);
+		[a, if(atEnd) { Synth(\tl_hush, [\bus, bus, \kept, kept], after, \addAfter) } { Synth(\tl_hush, [\bus, bus, \kept, kept], after, \addBefore) }, kept]
+	};
+	if(on and: { hushes[which].isNil }) {
+		hushes[which] = if(which == 0) { chans.collect { |ch, c| put.(busOf.(c), ch[\src], ch[\src], true) } } { [put.(busOf.(master), s.defaultGroup, chans[0][\group], false)] };
+	};
+	if(on.not and: { hushes[which].notNil }) {
+		hushes[which].do { |x| x[0].set(\open, 1); x[1].set(\open, 1); SystemClock.sched(0.5, { x[2].free; nil }) }; hushes[which] = nil;
+	};
 };
 
 evalCode = { |c, code|
@@ -88,8 +107,11 @@ evalCode = { |c, code|
 
 // Turns a clip's text into something that can start on a beat.
 prepare = { |c, code|
-	var ch = chans[c], res, err, name;
+	var ch = chans[c], res, err, name, nodes = s.nextNodeID, waits = TempoClock.default.queue.size, loose = false;
 	#res, err = evalCode.(c, code);
+	if(err.isNil and: { res.isKindOf(Pattern).not } and: { res.isKindOf(Function).not }) {   // did it start sounds by itself?
+		loose = (s.nextNodeID - nodes > 1) or: { TempoClock.default.queue.size > waits } or: { [Node, Stream, Clock].any { |k| res.isKindOf(k) } };
+	};
 	if(err.isNil and: { res.isKindOf(Pattern).not } and: { res.isKindOf(Function).not }) {
 		err = "A clip must end in a pattern or a function. This one gave: " ++ res.class;
 	};
@@ -108,7 +130,7 @@ prepare = { |c, code|
 			}).add;
 		} { |e| err = e.errorString };
 	};
-	[res, name, err]
+	[res, name, err, loose]
 };
 
 stop = { |c|
@@ -117,6 +139,14 @@ stop = { |c|
 	ch[\player] !? { ch[\player].stop };
 	ch[\synth] !? { ch[\synth].set(\tlgate, 0) };
 	ch[\player] = nil; ch[\synth] = nil;
+};
+
+// Sends a strip's clips through another channel, also while they play.
+route = { |c, to|
+	var ch = chans[c], bus = busOf.(to), group = chans[to][\src];
+	ch[\to] = to; ch[\env].use { ~group = group; ~bus = Bus(\audio, bus, 2, s) };
+	ch[\player] !? { ch[\player].event.put(\out, bus).put(\group, group) };
+	ch[\synth] !? { ch[\synth].set(\out, bus).moveToHead(group) };
 };
 
 // Starts a prepared clip on the given beat of its channel's own clock, in place of the old one.
@@ -130,13 +160,13 @@ start = { |c, row, made, beat|
 			if(res.isKindOf(Pattern)) {
 				ch[\synth] !? { ch[\synth].set(\tlgate, 0) }; ch[\synth] = nil;
 				player = EventStreamPlayer(Penvir(ch[\env], res).asStream,
-					Event.default.copy.put(\out, busOf.(c)).put(\group, ch[\src]));
+					Event.default.copy.put(\out, busOf.(dest.(c))).put(\group, chans[dest.(c)][\src]));
 				ch[\player] = player;
 				clock.schedAbs(beat, { if(ch[\player] === player) { player.play(clock, false, 0) }; nil });
 			} {
 				s.makeBundle(s.latency + (secs - thisThread.seconds), {
 					ch[\synth] !? { ch[\synth].set(\tlgate, 0) };
-					ch[\synth] = Synth.head(ch[\src], name, [\out, busOf.(c)]);
+					ch[\synth] = Synth.head(chans[dest.(c)][\src], name, [\out, busOf.(dest.(c))]);
 				});
 			};
 			tell.("playing", c, row);
@@ -171,7 +201,7 @@ cue = { |ep, c, row, beat, tries = 0|
 
 launch = { |c, row, code, armOnly = false|
 	var ch = chans[c], made = prepare.(c, code), beat;
-	if(made[2].notNil) { tell.("error", c, row, made[2]) } {   // a broken edit never stops what is playing
+	if(made[2].notNil) { if(made[3]) { stop.(c); ch[\want] = nil; tell.("loose", c, row) } { tell.("error", c, row, made[2]) } } {   // a broken edit never stops what is playing
 		ch[\want] = row; ch[\made] = made;
 		if(armOnly.not) {
 			beat = ch[\clock].beats + 0.05;
@@ -267,6 +297,7 @@ make = {
 		var c = m[0], row = m[1], code = File.readAllString(m[2].asString);
 		AppClock.sched(0, { var made = prepare.(c, code); if(made[2].notNil) { tell.("error", c, row, made[2]) } { chans[c][\cues][row] = made; tell.("cueready", c, row) }; nil });
 	});
+	receive.('/tl/route', { |m| route.(m[0], m[1]) });
 	receive.('/tl/cue', { |m| cue.(m[0], m[1], m[2], m[3]) });
 	receive.('/tl/stop', { |m|
 		var ch = chans[m[0]];
@@ -320,14 +351,18 @@ make = {
 		};
 		pool[name] = smp;
 	});
+	receive.('/tl/hush', { |m| s.bind { hush.(m[0], m[1] > 0) } });
 	receive.('/tl/quit', { 0.exit });
 
 	// Ctrl+. frees everything; put the groups back so the next clip works.
 	CmdPeriod.add({
+		hushes.do { |h| h.do { |x| x[2].free } }; hushes = [nil, nil];
 		chans.do { |ch, c| ch[\token] = ch[\token] + 1; ch[\gen] = ch[\gen] + 1; ch[\player] = nil; ch[\synth] = nil; ch[\fx] = nil; ch[\want] = nil; ch[\made] = nil };
 		AppClock.sched(0.1, { s.bind { makeGroups.value }; nil });
 		tell.("allstopped", 0, 0);
 	});
+	// Is a terminal playing patterns in time? Then the song starts on their next bar.
+	SystemClock.sched(0.2, { var now = (chans[master][\clock].queue.size > 1) and: { running.not }; if(now != busy) { busy = now; tell.("busy", 0, if(now) { 1 } { 0 }) }; 0.1 });
 	tell.("ready", 0, 0, Main.version);
 
 	// Every class and method by name, for the editors' suggestions. A little at a time, so that playing never waits for it.
@@ -366,6 +401,11 @@ s.doWhenBooted({
 			var sig = PlayBuf.ar(2, buf, rate * BufRateScale.kr(buf), 1, start);
 			var env = EnvGen.ar(Env([0, 1, 1, 0], [attack, (secs - attack - release).max(0), release]), doneAction: 2);
 			Out.ar(out, Balance2.ar(sig[0], sig[1], pan, amp) * env * EnvGen.kr(Env.asr(0, 1, 0.02), ccgate, doneAction: 2));
+		}).add;
+		SynthDef(\tl_keep, { |bus, to, open = 0| Out.ar(to, In.ar(bus, 2)); EnvGen.kr(Env([0, 0], [0.1]), open, doneAction: 2) }).add;
+		SynthDef(\tl_hush, { |bus, kept, open = 0|
+			var all = In.ar(bus, 2), pads = In.ar(kept, 2), g = EnvGen.kr(Env([1, 0, 1], [0.008, 0.008], \lin, 1), 1 - open, doneAction: 2);
+			ReplaceOut.ar(bus, pads + ((all - pads) * g));
 		}).add;
 		SynthDef(\cc_kick, { |out, amp = 0.5, pan = 0|
 			var env = EnvGen.kr(Env.perc(0.001, 0.25), doneAction: 2);

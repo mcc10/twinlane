@@ -60,6 +60,9 @@ const FxSpec& fxSpec (int type)
         { "Tune", { { "Key", 0, [] (float v) { return String (std::array { "C", "C#", "D", "D#", "E", "F", "F#", "G", "G#", "A", "A#", "B" }[(size_t) stepOf (v, 12)]); }, 12 }, { "Scale", 0, [] (float v) { return String (tuneScale (stepOf (v, kTuneScales)).name); }, kTuneScales },
                     { "Retune", 0.3f, [] (float v) { return v < 0.01f ? String ("Hard") : String (juce::roundToInt (5 * std::pow (100.0, (double) v))) + " ms"; } }, { "Amount", 1, pct }, { "Transpose", 0.5f, [] (float v) { const int k = stepOf (v, 25) - 12; return (k > 0 ? "+" : "") + String (k) + (std::abs (k) == 1 ? " semitone" : " semitones"); }, 25 },
                     { "Throat", 0.5f, [] (float v) { const int k = juce::roundToInt ((v - 0.5f) * 200); return k == 0 ? String ("Natural") : k > 0 ? "Smaller " + String (k) + "%" : "Bigger " + String (-k) + "%"; } }, { "Tuning", 0.5f, [] (float v) { return "A = " + String (440 * std::pow (2.0, (v - 0.5) / 12), 1); } } }, "Mix", 1 },
+        { "Limiter", { { "Input", 0, [] (float v) { return "+" + String (24 * v, 1) + " dB"; } }, { "Ceiling", 0.975f, [] (float v) { return String (-12 + 12 * v, 1) + " dB"; } }, { "Release", 0.5f, [] (float v) { return String (juce::roundToInt (5 * std::pow (200.0, (double) v))) + " ms"; } } }, "Mix", 1 },
+        { "Maximizer", { { "Loudness", 0.25f, [] (float v) { return "+" + String (24 * v, 1) + " dB"; } }, { "Ceiling", 0.975f, [] (float v) { return String (-12 + 12 * v, 1) + " dB"; } }, { "Rounding", 0.35f, pct }, { "Release", 0.45f, [] (float v) { return String (juce::roundToInt (10 * std::pow (60.0, (double) v))) + " ms"; } },
+                         { "Same level", 0, [] (float v) { return String (v >= 0.5f ? "On, to compare" : "Off"); }, 2 } }, "Mix", 1 },
     }};
     return specs[(size_t) juce::jlimit (0, kFxTypes - 1, type)];
 }
@@ -259,6 +262,7 @@ struct Compressor : Device
             const float g = std::pow (10.0f, (24 * v[4] - env) / 20);
             l[i] *= g; r[i] *= g;
         }
+        cut = std::pow (10.0f, -env / 20);
     }
 };
 
@@ -617,6 +621,7 @@ std::shared_ptr<Device> makeDevice (int type, double rate)
         case fxChorus: d = std::make_shared<Chorus>(); break;     case fxPhaser: d = std::make_shared<Phaser>(); break;
         case fxDelay: d = std::make_shared<Delay>(); break;       case fxReverb: d = std::make_shared<Reverb>(); break;
         case fxCab: d = std::make_shared<Cab>(); break;           case fxStereo: d = std::make_shared<Stereo>(); break;     case fxTune: d = makeTune(); break;
+        case fxLimit: d = makeLimiter(); break;                  case fxMax: d = makeMaximizer(); break;
         default: return nullptr; // Send and Return are handled by the engine
     }
     d->type = type; d->prepare (rate);

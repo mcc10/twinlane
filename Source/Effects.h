@@ -55,12 +55,13 @@ struct Device
     virtual void reset() = 0;
     virtual int late() const { return 0; } // samples between a sound going in and coming out. Such an effect mixes for itself, because its dry sound has to wait too
 
+    std::atomic<float> cut { 1 }; // how far it is turning down right now, for the meter
     int type = 0;
     float smooth[kFxKnobs] {}, mix = 0, on = 0; bool fresh = true, asleep = false; // used by runDevice
 };
 // Notes an autotuned voice may sing. shape: which of the twelve, from the key up.
 struct TuneScale { const char* name; int shape; }; constexpr int kTuneScales = 10; const TuneScale& tuneScale (int);
-std::shared_ptr<Device> makeTune();
+std::shared_ptr<Device> makeTune(); std::shared_ptr<Device> makeLimiter(); std::shared_ptr<Device> makeMaximizer();
 std::shared_ptr<Device> makeDevice (int type, double rate);
 
 // Handles on/off, mix and knob smoothing the same way for every effect.

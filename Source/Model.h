@@ -303,6 +303,22 @@ struct Rack
 };
 
 enum LoopMode { loopOff, loopForward, loopPingPong };
+// What an instrument does with keys that are held down. Repeat is for keys only; an arp can take the grid's notes as well.
+enum KeyMode { keysNormal, keysRepeat, keysArp };
+enum ArpOrder { arpUp, arpDown, arpUpDown, arpPlayed, arpRandom, arpTogether, kArpOrders };
+struct KeyPlay
+{
+    int mode = keysNormal, order = arpUp, octaves = 1, chord = 0; bool grid = false, latch = false, free = false; // free: a speed in notes a second, not in time
+    double steps = 1; float hz = 8, gate = 0.6f; // steps: from one note to the next, on the track's own clock. gate: how much of that it sounds
+    bool operator== (const KeyPlay&) const = default;
+};
+struct ArpChord { const char* name; std::array<int, 5> up; int count; }; // semitones added above every key
+inline const std::array<ArpChord, 14>& arpChords()
+{
+    static const std::array<ArpChord, 14> c { { { "Only the keys I hold", { 0 }, 1 }, { "Fifth", { 0, 7 }, 2 }, { "Major", { 0, 4, 7 }, 3 }, { "Minor", { 0, 3, 7 }, 3 }, { "Sus 2", { 0, 2, 7 }, 3 }, { "Sus 4", { 0, 5, 7 }, 3 }, { "Diminished", { 0, 3, 6 }, 3 },
+        { "Major 7", { 0, 4, 7, 11 }, 4 }, { "Minor 7", { 0, 3, 7, 10 }, 4 }, { "Dominant 7", { 0, 4, 7, 10 }, 4 }, { "Half diminished", { 0, 3, 6, 10 }, 4 }, { "Minor major 7", { 0, 3, 7, 11 }, 4 }, { "Major 9", { 0, 4, 7, 11, 14 }, 5 }, { "Minor 9", { 0, 3, 7, 10, 14 }, 5 } } };
+    return c;
+}
 struct Instrument
 {
     juce::String name;
@@ -314,6 +330,7 @@ struct Instrument
     std::shared_ptr<const Rack> rack;          // set: a drum rack
     std::shared_ptr<const std::vector<Zone>> zones; // set: a multisample
     int fromRack = -1;                         // made with a pad's Keys button: the rack to go back to
+    KeyPlay keys;
     bool piano = false;                        // the built-in piano: saved by name, not by its samples
     int root = 60, loop = loopOff;
     double start = 0, end = 1, loopStart = 0, loopEnd = 1; // fractions of the sample
@@ -326,7 +343,7 @@ struct Instrument
 using InstPtr = std::shared_ptr<const Instrument>;
 
 // ---- Effect chains: a lane has a main chain and two parallel paths; four returns are shared by all lanes.
-enum FxType { fxDrive, fxCrush, fxFilter, fxEq, fxComp, fxChop, fxChorus, fxPhaser, fxDelay, fxReverb, fxCab, fxSend, fxReturn, fxEq10, fxPlugin, fxStereo, fxTune, kFxTypes }; // saved by number, so add new ones at the end
+enum FxType { fxDrive, fxCrush, fxFilter, fxEq, fxComp, fxChop, fxChorus, fxPhaser, fxDelay, fxReverb, fxCab, fxSend, fxReturn, fxEq10, fxPlugin, fxStereo, fxTune, fxLimit, fxMax, kFxTypes }; // saved by number, so add new ones at the end
 // An effect has 8 settings, or up to 40; a big one takes several ids in a row so each setting keeps its own automation number.
 constexpr int kFxKnobs = 40, kEqBands = 10; inline int fxIds (int type) { return type == fxEq10 ? 5 : type == fxPlugin ? 2 : 1; }
 enum { eqOut = 0, eqLowType = 1, eqHighType = 2, eqGain = 8, eqFreq = 18, eqWidth = 28 }; // the 10-band EQ: each of the last three plus the band
@@ -370,7 +387,7 @@ enum Overflow { ovStay, ovWrap, ovSend }; // cut it off; bring it round to the s
 constexpr int kClips = 4, kCodeRows = kClips + 1, kFxRow = kClips;
 struct CodeCells
 {
-    std::array<juce::String, kCodeRows> text; int playing = -1; bool fx = false; // playing, fx: what runs whenever the song plays
+    std::array<juce::String, kCodeRows> text; int playing = -1; bool fx = false; int to = -1; /* the channel its clips play through; -1 = its own */ // playing, fx: what runs whenever the song plays
     bool any() const { for (auto& t : text) if (t.containsNonWhitespaceChars()) return true; return false; }
     bool runs (int row) const { return row == kFxRow ? fx : row == playing; }
     bool running() const { return playing >= 0 || fx; }
@@ -399,6 +416,24 @@ struct Track
     std::array<FxChain, kPaths> fx;
     double ratio (double masterBpm) const { return ownBpm ? bpm / masterBpm : (double) num / den; }
 };
+
+// How many note columns a track needs for what is written in it: up to the last one that holds anything, in any pattern.
+inline int columnsUsed (const std::vector<PatternPtr>& patterns, int track)
+{
+    int n = 1; for (auto& q : patterns) for (int l = 0; l < q->lines; ++l) for (int c = n; c < kCols; ++c) if (! q->tracks[(size_t) track].cell (l, c).empty()) n = c + 1; return n;
+}
+
+// Two clips changed places: the steps in the code lanes that play them follow. The master has no code lane, so its steps stay where they are.
+inline void moveClipSteps (std::vector<PatternPtr>& patterns, int c, int r, int c2, int r2)
+{
+    for (auto& ref : patterns)
+    {
+        auto p = std::make_shared<Pattern> (*ref); std::vector<CodeStep> there, back;
+        auto take = [&p] (int t, int clip, std::vector<CodeStep>& out) { auto& v = p->tracks[(size_t) t].code; for (auto& x : v) if (x.clip == clip) out.push_back (x); std::erase_if (v, [clip] (auto& x) { return x.clip == clip; }); };
+        if (c != kMaster && c2 != kMaster) { take (c, r, there); take (c2, r2, back); } if (there.empty() && back.empty()) continue;
+        for (auto& x : there) if (p->tracks[(size_t) c2].codeAt (x.line) == nullptr) p->tracks[(size_t) c2].setCode (x.line, r2); for (auto& x : back) if (p->tracks[(size_t) c].codeAt (x.line) == nullptr) p->tracks[(size_t) c].setCode (x.line, r); ref = p;
+    }
+}
 
 // Moves the notes that play one pad of a rack from wherever they are to another track, in every pattern. Returns how many.
 inline int movePadNotes (std::vector<PatternPtr>& patterns, std::array<Track, kTracks>& tracks, const std::vector<int>& layout, int slot, int note, int to)

@@ -1,11 +1,12 @@
 #include "Editor.h"
 using namespace tl; using juce::String; using juce::Rectangle; using juce::PopupMenu;
 
-static String lengthText (double steps, int lpb)
+String lengthText (double steps, int lpb);
+String lengthText (double steps, int lpb)
 {
     const double beats = steps / lpb, bars = beats / 4; auto is = [&] (double b) { return std::abs (beats - b) < 0.001; }; String note;
     if (bars > 0.999 && std::abs (bars - std::round (bars)) < 0.001) note = String ((int) std::round (bars)) + (bars < 1.5 ? " bar" : " bars");
-    else for (auto [b, n] : std::initializer_list<std::pair<double, const char*>> { { 0.125, "1/32" }, { 0.25, "1/16" }, { 1.0 / 6, "1/16 triplet" }, { 1.0 / 3, "1/8 triplet" }, { 0.375, "dotted 1/16" }, { 0.5, "1/8" }, { 2.0 / 3, "1/4 triplet" }, { 0.75, "dotted 1/8" }, { 1.0, "1/4, a beat" }, { 4.0 / 3, "1/2 triplet" }, { 1.5, "dotted 1/4" }, { 2.0, "1/2" }, { 3.0, "dotted 1/2" } }) if (is (b)) note = n;
+    else for (auto [b, n] : std::initializer_list<std::pair<double, const char*>> { { 1.0 / 16, "1/64" }, { 1.0 / 12, "1/32 triplet" }, { 0.125, "1/32" }, { 0.25, "1/16" }, { 1.0 / 6, "1/16 triplet" }, { 1.0 / 3, "1/8 triplet" }, { 0.375, "dotted 1/16" }, { 0.5, "1/8" }, { 2.0 / 3, "1/4 triplet" }, { 0.75, "dotted 1/8" }, { 1.0, "1/4, a beat" }, { 4.0 / 3, "1/2 triplet" }, { 1.5, "dotted 1/4" }, { 2.0, "1/2" }, { 3.0, "dotted 1/2" } }) if (is (b)) note = n;
     const String s = String (steps, std::abs (steps - std::round (steps)) < 0.001 ? 0 : 2) + (std::abs (steps - 1) < 0.001 ? " step" : " steps"); return note.isEmpty() ? s : note + "  (" + s + ")";
 }
 static juce::File shapeFolder() { return settings().getFile().getParentDirectory().getChildFile ("my-shapes"); }

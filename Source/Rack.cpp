@@ -68,7 +68,7 @@ void RackView::refresh()
         for (auto& x : chain()) { cards.push_back (std::make_unique<Card> (*this, x.id)); strip.addAndMakeVisible (*cards.back()); }
         repaint();
     }
-    for (auto& c : cards) { c->update(); const auto* s = p.song().slot (c->id); const float a = s && ! s->on ? 0.4f : 1.0f; for (auto& k : c->knobs) k->setAlpha (a); if (c->graph) c->graph->setAlpha (a); }
+    for (auto& c : cards) { if (const auto* q = p.song().slot (c->id); q && (q->type == fxComp || q->type == fxLimit || q->type == fxMax)) { const float now2 = p.engine.playing || c->shown < 0.99f ? p.engine.turnedDown (c->id) : 1.0f; if (std::abs (now2 - c->shown) > 0.003f) { c->shown = now2; c->repaint (0, 0, c->getWidth(), titleH); } } c->update(); const auto* s = p.song().slot (c->id); const float a = s && ! s->on ? 0.4f : 1.0f; for (auto& k : c->knobs) k->setAlpha (a); if (c->graph) c->graph->setAlpha (a); }
     { bool any = false; for (auto& x : chain()) any |= x.on; const bool have = ! chain().empty(); bypass.setEnabled (have); bypass.setToggleState (have && ! any, juce::dontSendNotification); bypass.setButtonText (have && ! any ? "All bypassed" : "Bypass all"); }
     const int want = cards.empty() ? 0 : cards.back()->getBottom(); if (now != laid || want != strip.getHeight() - 6) { laid = now; resized(); }
 }
@@ -131,6 +131,7 @@ void RackView::Card::paint (juce::Graphics& g)
     const auto c = colourOf (s->type); g.setColour (s->on ? c : col::line); g.fillRoundedRectangle (getLocalBounds().removeFromTop (titleH).toFloat(), 1.5f); const auto ink = s->on ? col::bg : col::text;
     g.setColour (ink.withAlpha (0.7f)); for (int q = 0; q < 6; ++q) g.fillRect (7 + (q % 2) * 5, 7 + (q / 2) * 5, 3, 3); // the grip
     const auto sw = switchBox(); g.setFont (sans (14, true)); g.setColour (ink); g.drawFittedText (s->plugin ? s->plugin->name : String (fxSpec (s->type).name), 23, 0, sw.getX() - 27, titleH, juce::Justification::centredLeft, 1, 0.8f);
+    if (shown < 0.995f && s->on) { const float cutDb = -juce::Decibels::gainToDecibels (shown); g.setFont (sans (12)); g.drawText ("-" + String (cutDb, 1) + " dB", 23, 0, sw.getX() - 31, titleH, juce::Justification::centredRight); g.fillRect (23.0f, titleH - 3.0f, (float) (sw.getX() - 31) * std::min (1.0f, cutDb / 18), 3.0f); } // how much it is turning down
     g.setColour (s->on ? col::bg : col::raised); g.fillRoundedRectangle (sw.toFloat(), 2); g.setFont (sans (12, true)); g.setColour (s->on ? c : col::text); g.drawText (s->on ? "On" : "Bypassed", sw, juce::Justification::centred);
     if (graph) { g.setFont (sans (14, true)); g.setColour (juce::Colours::white); const auto& v = graph->v; const double hz = eqHz (v[(size_t) (eqFreq + band)]); const int kind = eqKind (v.data(), band); String t = "Band " + String (band + 1) + "    " + (hz >= 1000 ? String (hz / 1000, 2) + " kHz" : String (juce::roundToInt (hz)) + " Hz"); if (kind <= eqHighShelf) { const float db = (v[(size_t) (eqGain + band)] - 0.5f) * 36; t << "    " << (db > 0.04f ? "+" : "") << String (std::abs (db) < 0.05f ? 0.0f : db, 1) << " dB"; } g.drawText (t, 8, titleH + 4 + graphH, getWidth() - 130, 30, juce::Justification::centredLeft); }
     g.setColour (ink); const float x = (float) getWidth() - 14, my = titleH / 2.0f; g.drawLine (x - 4, my - 4, x + 4, my + 4, 2); g.drawLine (x - 4, my + 4, x + 4, my - 4, 2);
@@ -265,7 +266,7 @@ void RackView::addMenu()
     PopupMenu m, dirt, tone, move, space, route, stacks;
     auto item = [this] (PopupMenu& to, int type, const char* hint) { to.addItem (String (fxSpec (type).name) + "   " + hint, [this, type] { p.addEffect (p.ui.track, sel, type); port.setViewPosition (0, strip.getHeight()); }); };
     item (dirt, fxDrive, "tube, hard clip, fuzz, fold"); item (dirt, fxCrush, "bits and sample rate"); item (dirt, fxCab, "guitar and bass cabinets, or your own file");
-    item (tone, fxFilter, "with an LFO in lines"); item (tone, fxEq10, "10 bands, on a graph"); item (tone, fxEq, "4 bands"); item (tone, fxComp, "level control"); item (tone, fxTune, "pitch correction for a voice");
+    item (tone, fxFilter, "with an LFO in lines"); item (tone, fxEq10, "10 bands, on a graph"); item (tone, fxEq, "4 bands"); item (tone, fxComp, "level control"); item (tone, fxLimit, "nothing gets louder than the ceiling"); item (tone, fxMax, "louder, without clipping"); item (tone, fxTune, "pitch correction for a voice");
     item (move, fxChop, "rhythmic gate on the lane's clock"); item (move, fxChorus, "chorus and flanger"); item (move, fxPhaser, "6 stages");
     item (space, fxDelay, "in lines, with ping-pong"); item (space, fxReverb, "with pre-delay"); item (space, fxStereo, "pan, width and surround");
     const bool canSend = sel < kPaths + kReturns - 1 || (sel >= kGroupChain && sel != kMasterChain); if (canSend) item (route, fxSend, "split to a path or a shared return"); if (sel < kPaths - 1) item (route, fxReturn, "bring a path back here");

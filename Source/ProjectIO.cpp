@@ -15,14 +15,14 @@ static const StepField stepFields[] = { { "pr", &Step::prob, 1 }, { "ln", &Step:
 
 static void saveCode (ValueTree& v, const CodeCells& c)
 {
-    if (! c.any()) return; ValueTree k ("CODE"); k.setProperty ("playing", c.playing, nullptr).setProperty ("fx", c.fx, nullptr);
+    if (! c.any() && c.to < 0) return; ValueTree k ("CODE"); if (c.to >= 0) k.setProperty ("to", c.to, nullptr); k.setProperty ("playing", c.playing, nullptr).setProperty ("fx", c.fx, nullptr);
     for (int i = 0; i < kCodeRows; ++i) if (c.text[(size_t) i].isNotEmpty()) k.setProperty (Identifier ("c" + String (i)), c.text[(size_t) i], nullptr);
     v.appendChild (k, nullptr);
 }
 static void loadCode (const ValueTree& v, CodeCells& c)
 {
     const auto k = v.getChildWithName ("CODE"); if (! k.isValid()) return;
-    c.playing = juce::jlimit (-1, kClips - 1, (int) k["playing"]); c.fx = k["fx"]; for (int i = 0; i < kCodeRows; ++i) c.text[(size_t) i] = k[Identifier ("c" + String (i))].toString();
+    c.playing = juce::jlimit (-1, kClips - 1, (int) k["playing"]); c.fx = k["fx"]; c.to = k.hasProperty ("to") ? juce::jlimit (-1, kMaster, (int) k["to"]) : -1; for (int i = 0; i < kCodeRows; ++i) c.text[(size_t) i] = k[Identifier ("c" + String (i))].toString();
 }
 
 // A library synth is kept by its name and its settings' names, so that the library can grow.
@@ -116,6 +116,7 @@ void saveSong (const Song& s, juce::OutputStream& out)
              .setProperty ("one", i->oneShot, nullptr).setProperty ("slices", sl.joinIntoString (","), nullptr);
             if (i->fromRack >= 0) v.setProperty ("fromRack", i->fromRack, nullptr);
             if (i->piano) v.setProperty ("piano", true, nullptr);
+            if (const auto& k = i->keys; ! (k == KeyPlay())) v.setProperty ("kMode", k.mode, nullptr).setProperty ("kOrder", k.order, nullptr).setProperty ("kOct", k.octaves, nullptr).setProperty ("kChord", k.chord, nullptr).setProperty ("kGrid", k.grid, nullptr).setProperty ("kLatch", k.latch, nullptr).setProperty ("kFree", k.free, nullptr).setProperty ("kSteps", k.steps, nullptr).setProperty ("kHz", k.hz, nullptr).setProperty ("kGate", k.gate, nullptr);
             if (i->lib) saveLib (v, *i->lib);
             if (i->plugin) { savePlug (v, *i->plugin); v.setProperty ("plugId", i->plugId, nullptr); for (int k = 0; k < kPlugKnobs; ++k) v.setProperty (Identifier ("pv" + String (k)), i->plugV[(size_t) k], nullptr); }
             if (i->rack)
@@ -254,6 +255,7 @@ std::shared_ptr<Song> loadSong (juce::InputStream& in)
             i->slices = ints (v["slices"].toString());
             i->plugin = loadPlug (v); if (i->plugin) { i->plugId = juce::jmax (0, (int) v["plugId"]); for (int k = 0; k < kPlugKnobs; ++k) i->plugV[(size_t) k] = juce::jlimit (0.0f, 1.0f, (float) v[Identifier ("pv" + String (k))]); s->nextFx = juce::jmax (s->nextFx, i->plugId + fxIds (fxPlugin)); }
             i->lib = loadLib (v); i->fromRack = juce::jlimit (-1, kMaxInst - 1, (int) v.getProperty ("fromRack", -1));
+            { KeyPlay k; auto num = [&] (const char* n, double d, double lo, double hi) { const double x = v.getProperty (n, d); return std::isfinite (x) ? juce::jlimit (lo, hi, x) : d; }; k.mode = (int) num ("kMode", 0, 0, 2); k.order = (int) num ("kOrder", 0, 0, kArpOrders - 1); k.octaves = (int) num ("kOct", 1, 1, 4); k.chord = (int) num ("kChord", 0, 0, (double) arpChords().size() - 1); k.grid = v["kGrid"]; k.latch = v["kLatch"]; k.free = v["kFree"]; k.steps = num ("kSteps", 1, 0.0625, 256); k.hz = (float) num ("kHz", 8, 0.25, 60); k.gate = (float) num ("kGate", 0.6, 0.05, 1); i->keys = k; }
             if (v["piano"]) { const auto q = makePiano(); i->piano = true; i->zones = q->zones; }
             if (v.hasProperty ("rack"))
             {

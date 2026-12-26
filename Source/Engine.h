@@ -114,6 +114,7 @@ public:
     std::array<std::atomic<bool>, kTracks> armed {}, monitor {}; // armed: recording goes to the twinlane, not the note lane
     std::array<std::atomic<int>, kTracks> touched {};  // bit per param: a hand is on the knob
 
+    std::atomic<bool> codeBusy { false }, waiting { false }; // codeBusy: code is playing in time, so Play waits for its next bar
     SongPlace whereNow() { const juce::SpinLock::ScopedLockType l (placeLock); return place; }
     std::array<std::atomic<float>, kLfos> lfoValue {}, lfoPlace {}; // each LFO now: its height, and how far through its cycle
     std::array<std::atomic<int>, 8> heldKeys {};       // effect knobs under a hand, by automation number
@@ -166,8 +167,16 @@ private:
     struct Split { juce::int64 time; double line; int pattern; };
     struct Tail { bool on = false, dying = false; Clip clip; double line = 0; float fade = 1; }; // a clip still sounding after its pattern ended
     static constexpr int kLibParams = 48; struct LibVoice { int id = 0, inst = -1, col = -1, note = 0, synth = 0; bool active = false, held = false; juce::int64 age = 0; double life = 0; std::array<float, kLibParams> v {}; int pad = -1, plugNote = 0; };
+    // Notes held for an arp or a repeat. Its notes sound in columns of their own, from kArpCol up, so they never meet the grid's.
+    struct Arp
+    {
+        struct Held { int note = 0, vol = 0, col = -1; double left = -1; Step step {}; }; // left: lines until its own length is over, or -1
+        bool on = false, live = true, pressed = false; int inst = -1, num = 0, down = 0, pos = 0, turn = 0, made = 0; double next = 0; KeyPlay was; std::array<Held, 16> held; std::array<int, 16> notes {}; std::array<double, 16> off; // off: until each of its columns is let go, or -1
+    };
+    static constexpr int kArps = 4, kArpCol = 100;
     struct TrackState
     {
+        std::array<Arp, kArps> arps;
         double local = 0, scan = 0, linc = 0; // the lane's own clock, in lines
         juce::uint32 pass = 0;
         std::array<Event, 512> events; int numEvents = 0;
@@ -176,7 +185,7 @@ private:
         StripFilter filter; Space space; bool used = false;
         double from = 0; float sendGain = 0; // position and fader at the start of this segment
         float gL = -1, gR = -1; // -1: jump straight to the first value, so an opening hit keeps its attack
-        double speed = 1; long speedLine = -1; double codeLines = 0; float codeGain = -1;
+        double speed = 1; long speedLine = -1; double codeLines = 0, codeShift = 0; float codeGain = -1;
         long skipLine = -1; std::bitset<128> skipNotes;
         Take* take = nullptr;
         bool recActive = false;
@@ -186,7 +195,7 @@ private:
 
     void locate (double absLines, int blockSize);
     double laneInc (int t) const;
-    void stopNow(); void followSpeed (int t); void runCode(); void startCode (bool now); void applyShape (Shape&, const float* l, const float* r, float* toL, float* toR, int n) const; static void setShape (Shape&, const Step&);
+    std::array<Event, 512> arpIn; void arpeggiate (int t, int n); void clearArps (bool alsoLive); void stopNow(); void followSpeed (int t); void runCode(); void startCode (bool now); void applyShape (Shape&, const float* l, const float* r, float* toL, float* toR, int n) const; static void setShape (Shape&, const Step&);
     void segment (juce::AudioBuffer<float>& out, const juce::AudioBuffer<float>& in, const juce::MidiBuffer&, int pos, int n, double endsAt);
     void renderTrack (int t, juce::AudioBuffer<float>& out, const juce::AudioBuffer<float>& in, int pos, int n, double endsAt);
     void collect (int t, const PatternTrack&, int len, double scanEnd, double linc, int n);
@@ -220,6 +229,9 @@ private:
     double rate = 44100;
     SongPtr song, latest; GraphPtr graph, pending;
     juce::CriticalSection buildLock; std::map<int, std::shared_ptr<Device>> devices;
+public:
+    float turnedDown (int slot) { const juce::ScopedLock sl (buildLock); const auto it = devices.find (slot); return it != devices.end() && it->second ? it->second->cut.load() : 1.0f; } // 1 = not at all
+private:
     std::vector<std::pair<SamplePtr, std::shared_ptr<const CabIR>>> irs; std::vector<std::shared_ptr<const SynthPlan>> plans;
     SamplePtr clip, nextClip; bool hasNextClip = false; double clipPos = 0;
     juce::AudioBuffer<float> post, sends[kReturns]; juce::AudioBuffer<float> groupBus[kGroups]; std::array<float, kGroups> groupGain { -1, -1, -1, -1, -1, -1, -1, -1 };

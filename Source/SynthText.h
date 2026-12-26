@@ -14,6 +14,8 @@ juce::String portSlug (const juce::String& name);
 juce::String sourcesText (const SynthPatch&, int to, int in);            // "env2 28% + lfo"
 bool setSources (SynthPatch&, int to, int in, const juce::String&, juce::String& error);
 juce::String patchText (const SynthPatch&);
-bool patchFromText (const SynthPatch& before, const juce::String&, SynthPatch& result, juce::String& error); // error names the line
+bool patchFromText (const SynthPatch& before, const juce::String&, SynthPatch& result, juce::String& error, juce::String* beyond = nullptr); // error names the line; beyond: a value past the end of its range, which plays at the end
+juce::String rangeText (const KnobSpec&);                                 // "0% to 100%", or "sine, triangle, saw"
+juce::String settingInfo (const juce::String& text, int caret);           // what the setting at the caret can be; empty between lines
 bool knobFromText (const KnobSpec&, const juce::String&, float now, float& value);
 } // namespace tl

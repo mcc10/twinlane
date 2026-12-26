@@ -393,7 +393,7 @@ juce::Array<File> CodeBridge::helpFolders()
 void CodeBridge::shutdown()
 {
     keepConfig(); engine.setCode (nullptr); if (session) { session->quitting = true; session->language.kill(); } session.reset(); sent.clear(); padCode.clear(); padErrors.clear(); if (folder != File()) folder.deleteRecursively(); folder = File();
-    state = off; for (auto& c : cells) c.fill (stopped);
+    state = off; loose.fill (false); for (auto& c : cells) c.fill (stopped);
 }
 File CodeBridge::write (const String& code) { auto f = folder.getChildFile ("c" + String (++fileCount % 64) + ".scd"); f.replaceWithText (code, false, false, "\n"); return f; }
 void CodeBridge::run (int c, int row, const String& code, bool armOnly)
@@ -407,6 +407,12 @@ void CodeBridge::makeReady (int c, int row, const String& code)
     if (state != ready) return; auto& was = readied[{ c, row }]; if (was == code) return; was = code; errors[(size_t) c][(size_t) row].clear();
     Osc m ("/tl/ready"); m << session->key << c << row << write (code).getFullPathName().replaceCharacter ('\\', '/'); session->send (m.message());
 }
+void CodeBridge::hush (bool clips, bool terminal)
+{
+    if (state != ready) { hushSent = 0; return; } const int want = (clips ? 1 : 0) | (terminal ? 2 : 0); if (want == hushSent || juce::Time::getMillisecondCounter() < hushAfter) return;
+    for (int k = 0; k < 2; ++k) if (((want ^ hushSent) >> k) & 1) { Osc m ("/tl/hush"); m << session->key << k << ((want >> k) & 1); session->send (m.message()); } hushSent = want;
+}
+void CodeBridge::route (int c, int to) { auto& was = routed[(size_t) c]; if (state != ready || was == to) return; was = to; Osc m ("/tl/route"); m << session->key << c << to; session->send (m.message()); }
 void CodeBridge::cue (juce::uint32 epoch, int c, int row, double beat) { if (state != ready) return; Osc m ("/tl/cue"); m << session->key << (int) epoch << c << row << beat; session->send (m.message()); }
 // "Synth(\mykick)" or just "\mykick" on a pad means: the SynthDef of that name.
 static String padText (const String& c) { String t; for (auto l : juce::StringArray::fromLines (c)) t << l.upToFirstOccurrenceOf ("//", false, false) << "\n"; t = t.trim().trimCharactersAtEnd ("; \n"); if (t.startsWith ("Synth")) { const auto r = t.substring (5).trimStart(); if (r.startsWithChar ('(')) t = r.substring (1).trimStart(); else return c; } if (! t.startsWithChar ('\\')) return c; const auto n = t.substring (1).initialSectionContainingOnly ("abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789_"); const auto rest = t.substring (1 + n.length()).trimStart(); return n.isNotEmpty() && (rest.isEmpty() || rest[0] == ')' || rest[0] == ',') ? "\\" + n : c; }
@@ -446,6 +452,7 @@ void CodeBridge::poll()
         if (! s.startsWith ("@tl ")) { line (s); if (s.contains ("not been compiled successfully") || s.contains ("error parsing") || s.contains ("duplicate class")) unusable = true; continue; }
         const auto w = juce::StringArray::fromTokens (s, " ", ""); const auto what = w[1]; const int c = juce::jlimit (0, kCodeChannels - 1, w[2].getIntValue()), row = juce::jlimit (0, kCodeRows - 1, w[3].getIntValue()); const auto text = w.joinIntoString (" ", 4);
         if (what == "def" || what == "deferror") { if (onDef) onDef (w[2].getIntValue(), what == "def", text); if (what == "deferror") line ("ERROR in one of your synths: " + text); changed = true; continue; }
+        if (what == "busy") { patterns = w[3].getIntValue() > 0; continue; }
         if (what == "names") { const auto names = File (text.trim()).loadFileAsString(); if (auto n = Symbols::read (names); n->classes.size() > 100) { Symbols::shared() = n; Symbols::cache().replaceWithText (names, false, false, "\n"); } changed = true; continue; }
         if (what == "padok" || what == "paderror") { const std::pair<int, int> at { w[2].getIntValue(), w[3].getIntValue() }; if (what == "padok") padErrors.erase (at); else { padErrors[at] = text; line ("ERROR in a pad: " + text); } changed = true; continue; }
         auto& cell = cells[(size_t) c]; changed = true;
@@ -455,8 +462,9 @@ void CodeBridge::poll()
         else if (what == "playing") { if (row < kClips) for (int r = 0; r < kClips; ++r) if (r != row && cell[(size_t) r] != broken) cell[(size_t) r] = stopped; cell[(size_t) row] = playing; }
         else if (what == "stopped") { if (w[3].getIntValue() < 0) { for (int r = 0; r < kClips; ++r) if (cell[(size_t) r] != broken) cell[(size_t) r] = stopped; } else cell[(size_t) row] = stopped; }
         else if (what == "cueready") { if (cell[(size_t) row] == broken) cell[(size_t) row] = stopped; }
-        else if (what == "allstopped") for (auto& x : cells) x.fill (stopped);
-        else if (what == "error") { cell[(size_t) row] = broken; errors[(size_t) c][(size_t) row] = text; line ("ERROR: " + text); }
+        else if (what == "loose") { loose[(size_t) c] = true; for (int r = 0; r < kClips; ++r) if (cell[(size_t) r] != broken) cell[(size_t) r] = stopped; cell[(size_t) row] = playing; line ("This code plays by itself, not as a clip on the beat. Stop ends it, and whatever a terminal is playing"); }
+        else if (what == "allstopped") { loose.fill (false); for (auto& x : cells) x.fill (stopped); hushSent = 0; hushAfter = juce::Time::getMillisecondCounter() + 300; }
+        else if (what == "error") { if (text.startsWith ("A clip must end")) loose[(size_t) c] = true; cell[(size_t) row] = broken; errors[(size_t) c][(size_t) row] = text; line ("ERROR: " + text); }
     }
     if ((session->gone || unusable) && state == starting && withPlugins && ! triedPlain) { triedPlain = true; withPlugins = false; line ("Starting again without the extra sound generators' classes"); const double r = rate; shutdown(); start (r); withPlugins = true; return; }
     if (session->gone && state != failed) { state = failed; triedPlain = false; problem = "SuperCollider stopped. The log below says more"; line (problem); changed = true; for (auto& x : cells) x.fill (stopped); }

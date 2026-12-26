@@ -76,6 +76,30 @@ bool knobFromText (const KnobSpec& k, const String& text, float now, float& valu
     value = juce::jlimit (0.0f, 1.0f, (float) ((edge (false) + edge (true)) / 2)); return true;
 }
 
+String rangeText (const KnobSpec& k)
+{
+    if (k.steps <= 0 || k.text (0).containsAnyOf ("0123456789")) return k.text (0).toLowerCase() + " to " + k.text (1).toLowerCase();
+    juce::StringArray all; for (int i = 0; i < k.steps; ++i) all.add (k.text (((float) i + 0.5f) / (float) k.steps).toLowerCase()); return all.joinIntoString (", ");
+}
+static bool passes (const KnobSpec& k, const String& text) // a number past either end
+{
+    if (k.steps > 0) return false; const auto want = plain (text); if (! want.containsAnyOf ("0123456789")) return false; double x = number (text); if (k.text (1).endsWith (" s") && want.containsOnly (".0123456789")) x *= 0.001;
+    const double lo = number (k.text (0)), hi = number (k.text (1)), slack = 1e-6 + 0.0005 * std::abs (hi); return x > hi + slack || (lo > -1.0e8 && x < lo - slack);
+}
+String settingInfo (const String& text, int caret)
+{
+    int from = caret; while (from > 0 && text[from - 1] != '\n') --from; int to = caret; while (to < text.length() && text[to] != '\n' && text[to] != '\r') ++to; const auto line = text.substring (from, to); const int at = caret - from, hash = line.indexOfChar ('#'); if (hash >= 0 && at > hash) return {};
+    const auto body = line.upToFirstOccurrenceOf ("#", false, false); const int eq = body.indexOfChar ('='), co = body.indexOfChar (':'); const auto left = body.substring (0, eq >= 0 && (co < 0 || eq < co) ? eq : co >= 0 ? co : body.length()).trim().toLowerCase(); if (left.isEmpty()) return {};
+    const auto base = left.upToFirstOccurrenceOf (".", false, false).trimCharactersAtEnd ("0123456789"); int type = -1; for (int t = 0; t < kModTypes; ++t) if (base == typeSlug[t]) type = t; if (type < 0) return {}; const auto& sp = modSpec (type);
+    if (eq >= 0 && (co < 0 || eq < co)) return left + " takes up to 4 sources joined with +, each at -100% to 100%";
+    if (co >= 0 && at > co)
+    {
+        int a = at; while (a > co + 1 && body[a - 1] != ',') --a; const auto word = portSlug (body.substring (a).upToFirstOccurrenceOf (",", false, false).trim().upToFirstOccurrenceOf (" ", false, false));
+        if (word.isNotEmpty()) for (auto& k : sp.knobs) if (portSlug (k.name) == word) return String (k.name) + ": " + rangeText (k) + ".  Starts at " + k.text (k.def).toLowerCase();
+    }
+    juce::StringArray all; for (auto& k : sp.knobs) all.add (String (k.name).toLowerCase() + " (" + rangeText (k) + ")"); return left + ", " + sp.hint + (all.isEmpty() ? String() : ": " + all.joinIntoString (", "));
+}
+
 String patchText (const SynthPatch& p)
 {
     String t;
@@ -88,9 +112,9 @@ String patchText (const SynthPatch& p)
     return t;
 }
 
-bool patchFromText (const SynthPatch& before, const String& text, SynthPatch& result, String& error)
+bool patchFromText (const SynthPatch& before, const String& text, SynthPatch& result, String& error, String* beyond)
 {
-    struct Line { int no; String left, right; bool input; }; std::vector<Line> lines; const auto raw = juce::StringArray::fromLines (text);
+    if (beyond) *beyond = {}; struct Line { int no; String left, right; bool input; }; std::vector<Line> lines; const auto raw = juce::StringArray::fromLines (text);
     auto fail = [&] (int no, const String& why) { error = "Line " + String (no) + ": " + why; return false; };
     for (int i = 0; i < raw.size(); ++i)
     {
@@ -112,7 +136,7 @@ bool patchFromText (const SynthPatch& before, const String& text, SynthPatch& re
         for (auto& k : knobs)
         {
             const auto name = portSlug (k.upToFirstOccurrenceOf (" ", false, false)), val = k.fromFirstOccurrenceOf (" ", false, false).trim(); bool found = false; juce::StringArray all;
-            for (size_t i = 0; i < sp.knobs.size(); ++i) { all.add (String (sp.knobs[i].name).toLowerCase()); if (portSlug (sp.knobs[i].name) != name) continue; found = true; if (! knobFromText (sp.knobs[i], val, m.v[i], m.v[i])) return fail (l.no, val.quoted() + " does not suit " + name); }
+            for (size_t i = 0; i < sp.knobs.size(); ++i) { all.add (String (sp.knobs[i].name).toLowerCase()); if (portSlug (sp.knobs[i].name) != name) continue; found = true; if (! knobFromText (sp.knobs[i], val, m.v[i], m.v[i])) return fail (l.no, (val.isEmpty() ? name + " needs a value" : val.quoted() + " does not suit " + name) + ". It can be " + rangeText (sp.knobs[i])); if (beyond && beyond->isEmpty() && passes (sp.knobs[i], val)) *beyond = "Line " + String (l.no) + ": " + name + " goes from " + rangeText (sp.knobs[i]) + ", so " + val + " plays as " + sp.knobs[i].text (m.v[i]).toLowerCase(); }
             if (! found) return fail (l.no, word + " has no " + name.quoted() + ". It has: " + all.joinIntoString (", "));
         }
         result.modules.push_back (m);

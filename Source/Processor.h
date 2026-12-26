@@ -45,7 +45,7 @@ public:
     const tl::Pattern& pattern() const { return *model.patterns[(size_t) patternIndex()]; }
 
     // ---- transport, controls ----
-    void togglePlay (double fromLine = 0); void stopSong(), stopAllCode (bool keepClips); void cueCode(); bool stepped (int track, int clip) const; double cued[tl::kTracks] {}; juce::uint32 cuedEpoch = 0; enum StopMode { stopGrid, stopCodeOnly, stopBoth }; static int stopMode(); static void setStopMode (int); void spaceBar (double fromLine); bool hushed = false; // stopMode: what Space stops. hushed: Space silenced the code while the grid goes on
+    void togglePlay (double fromLine = 0); void stopSong(); static bool clipsReset(); static void setClipsReset (bool); bool terminalOff = false; void setTerminalOff (bool); void cueCode(); bool stepped (int track, int clip) const; double cued[tl::kTracks] {}; juce::uint32 cuedEpoch = 0; enum StopMode { stopGrid, stopCodeOnly, stopBoth }; static int stopMode(); static void setStopMode (int); void spaceBar (double fromLine); void setHushed (bool); void applyHush() { code.hush (hushed, hushed || terminalOff); } bool hushed = false; // stopMode: what Space stops. hushed: Space silenced the code while the grid goes on
     void setRecording (bool);
     void setArmed (int track, bool);
     // `key` is an automation number: a strip knob or an effect knob (see fxKey in Model.h)
@@ -94,6 +94,8 @@ public:
     void stopCode (int channel, int row);
     void startCode();                            // starts SuperCollider if it is not running
     bool allowed (const juce::String& code) const; void allow (const juce::String& code); void feedPads(); bool padsDirty = true; int padState = -1;
+    int codeGoesTo (int channel) const { const int t = model.codeOf (channel).to; return t == tl::kMaster || (t >= 0 && model.has (t)) ? t : channel; } // the channel this strip's clips play through
+    void moveClip (int fromChannel, int fromRow, int toChannel, int toRow, bool copy);
     void setCodeText (int channel, int row, const juce::String&);
     bool codeRecording (int channel) const { return channel == kMasterTake ? rec.state != recIdle && rec.mix : engine.armed[(size_t) channel] && model.tracks[(size_t) channel].recordCode; }
     static constexpr int kMasterTake = tl::kMaster;

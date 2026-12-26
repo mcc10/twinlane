@@ -96,7 +96,7 @@ void Processor::editInstrument (int i, const std::function<void (Instrument&)>& 
 }
 void Processor::replaceSong (std::shared_ptr<Song> s)
 { ++songsOpened; if (plugins.enabled) { model = plugins.withStates (model); plugins.forget(); }
-    engine.stop(); codeTried = false; wanted.clear(); for (int c = 0; c < kCodeChannels; ++c) for (int r = 0; r < kCodeRows; ++r) if (code.cells[(size_t) c][(size_t) r] != CodeBridge::stopped) code.stop (c, r);
+    engine.stop(); setHushed (false); codeTried = false; wanted.clear(); for (int c = 0; c < kCodeChannels; ++c) for (int r = 0; r < kCodeRows; ++r) if (code.cells[(size_t) c][(size_t) r] != CodeBridge::stopped) code.stop (c, r);
     engine.seqPos = 0; engine.editPattern = 0; ui.line = 0;
     edit ([&] (Song& m) { m = *s; });
 }
@@ -115,27 +115,25 @@ int Processor::addInstrument (InstPtr p)
 }
 
 int Processor::stopMode() { return juce::jlimit (0, 2, settings().getIntValue ("stopMode", settings().getBoolValue ("stopLinked", false) ? stopBoth : stopGrid)); }
+void Processor::setHushed (bool on) { if (on == hushed) return; hushed = on; applyHush(); sendChangeMessage(); }
+void Processor::setTerminalOff (bool on) { terminalOff = on; applyHush(); sendChangeMessage(); }
+bool Processor::clipsReset() { return settings().getBoolValue ("clipsReset", false); }
+void Processor::setClipsReset (bool on) { settings().setValue ("clipsReset", on); }
 void Processor::setStopMode (int m) { settings().setValue ("stopMode", m); }
-// Space and the Play button stop what the Master strip says. With code alone the grid plays on, and the next press brings the clips back in.
+// Space and the Play button stop what the Master strip says. With code alone the grid plays on, and the next press brings the code back.
 void Processor::spaceBar (double from)
 {
-    if (! engine.playing || stopMode() != stopCodeOnly) return togglePlay (from);
-    if (! hushed) { hushed = true; stopAllCode (true); return; }
-    hushed = false; for (int c = 0; c < kCodeChannels; ++c) if (c == kMaster || model.has (c)) for (int r = 0; r < kClips; ++r) if (const auto& x = model.codeOf (c); x.runs (r) && allowed (x.text[(size_t) r])) code.run (c, r, x.text[(size_t) r]);
+    if (! engine.playing || stopMode() != stopCodeOnly) return togglePlay (from); setHushed (! hushed); // it runs on unheard, so it comes back in its place
 }
-void Processor::stopSong() { hushed = false; if (engine.playing) engine.stop(); }
-// The clips follow the song and stop with it anyway; this also silences what a terminal started. FX code is part of how a channel sounds,
-// so it comes back, and with keepClips the clips stand ready again for the next Play.
-void Processor::stopAllCode (bool keepClips)
+void Processor::stopSong()
 {
-    std::vector<std::pair<int, int>> back; for (int c = 0; c < kCodeChannels; ++c) if (c == kMaster || model.has (c)) for (int r = 0; r < kCodeRows; ++r) { if (! model.codeOf (c).runs (r)) continue; if (r == kFxRow || keepClips) back.push_back ({ c, r }); else stopCode (c, r); }
-    if (code.state != CodeBridge::ready) return; code.eval ("CmdPeriod.run"); if (back.empty()) return;
-    juce::Timer::callAfterDelay (300, [this, back, ok = std::weak_ptr<int> (living)] { if (ok.expired() || code.state != CodeBridge::ready) return; for (auto [c, r] : back) if ((c == kMaster || model.has (c)) && model.codeOf (c).runs (r) && allowed (model.codeOf (c).text[(size_t) r])) code.run (c, r, model.codeOf (c).text[(size_t) r], r != kFxRow && (hushed || ! engine.playing)); });
+    if (! engine.playing) return; engine.stop();
+    if (clipsReset()) for (int c = 0; c < kCodeChannels; ++c) if (c == kMaster || model.has (c)) for (int r = 0; r < kClips; ++r) if (model.codeOf (c).playing == r) stopCode (c, r);
 }
 void Processor::togglePlay (double from)
 {
-    if (engine.playing) { stopSong(); if (stopMode() == stopBoth) stopAllCode (true); return; }
-    hushed = false;
+    if (engine.playing) { stopSong(); setHushed (stopMode() == stopBoth); return; } // a terminal's code stays in its place and comes back with the song
+    if (engine.waiting) { engine.stop(); return; } setHushed (false);
     prepareTakes();
     configureStandalone();
     engine.play (from);
@@ -798,10 +796,20 @@ void Processor::feedPads()
 int Processor::unallowed() const { int n = 0; eachPadCode (model, [&] (int, int, const Pad& p) { n += ! allowed (p.code); }); for (int c = 0; c < kCodeChannels; ++c) if (c == kMaster || model.has (c)) for (int r = 0; r < kCodeRows; ++r) n += (model.codeOf (c).runs (r) || (c != kMaster && r < kClips && model.codeOf (c).text[(size_t) r].isNotEmpty() && stepped (c, r))) && ! allowed (model.codeOf (c).text[(size_t) r]); return n; }
 void Processor::startCode() { codeTried = true; code.start (rate()); }
 void Processor::setCodeText (int c, int r, const juce::String& t) { if (model.codeOf (c).text[(size_t) r] != t) edit ([&] (Song& s) { s.codeOf (c).text[(size_t) r] = t; }); }
+// Puts a clip in another cell. What was there takes its place. Steps in the code lane that play it go along.
+void Processor::moveClip (int c, int r, int c2, int r2, bool copy)
+{
+    if ((c == c2 && r == r2) || (r == kFxRow) != (r2 == kFxRow)) return; const bool on = model.codeOf (c).runs (r), on2 = model.codeOf (c2).runs (r2); if (on && ! copy) stopCode (c, r); if (on2) stopCode (c2, r2);
+    edit ([&] (Song& s)
+    {
+        auto& a = s.codeOf (c).text[(size_t) r]; auto& b = s.codeOf (c2).text[(size_t) r2]; if (copy) { b = a; return; } std::swap (a, b); if (r != kFxRow) moveClipSteps (s.patterns, c, r, c2, r2);
+    });
+    if (on && ! copy) launchCode (c2, r2); if (on2 && ! copy) launchCode (c, r);
+}
 void Processor::launchCode (int c, int r)
 {
     const auto text = model.codeOf (c).text[(size_t) r]; if (! text.containsNonWhitespaceChars()) return stopCode (c, r);
-    allow (text); hushed = false;
+    allow (text); setHushed (false);
     edit ([&] (Song& s) { auto& x = s.codeOf (c); if (r == kFxRow) x.fx = true; else x.playing = r; }, false);
     if (code.state == CodeBridge::ready) { code.run (c, r, text); return; }
     if (r < kClips) for (int k = 0; k < kClips; ++k) wanted.erase ({ c, k });
@@ -810,11 +818,17 @@ void Processor::launchCode (int c, int r)
 void Processor::stopCode (int c, int r)
 {
     wanted.erase ({ c, r }); if (r == kFxRow || model.codeOf (c).playing == r) edit ([&] (Song& s) { auto& x = s.codeOf (c); if (r == kFxRow) x.fx = false; else x.playing = -1; }, false);
+    if (r != kFxRow && code.loose[(size_t) c] && code.state == CodeBridge::ready) // sounds it started itself: stop everything, then bring back what should go on
+    {
+        code.loose.fill (false); code.eval ("CmdPeriod.run"); std::vector<std::pair<int, int>> others; for (int k = 0; k < kCodeChannels; ++k) for (int q = 0; q < kCodeRows; ++q) if ((k != c || q == kFxRow) && code.cells[(size_t) k][(size_t) q] == CodeBridge::playing) others.push_back ({ k, q });
+        juce::Timer::callAfterDelay (350, [this, others, ok = std::weak_ptr<int> (living)] { if (ok.expired() || code.state != CodeBridge::ready) return; for (auto [k, q] : others) if ((k == kMaster || model.has (k)) && model.codeOf (k).runs (q)) code.run (k, q, model.codeOf (k).text[(size_t) q]); });
+    }
     code.stop (c, r); sendChangeMessage();
 }
 // Code goes into the twinlane as it is made, before any effect, so the effects stay free to change afterwards.
 juce::String Processor::recordCode (int c, int row)
 {
+    if (const int to = codeGoesTo (c); to != c && ! codeRecording (c)) return "These clips play through " + (to == kMaster ? juce::String ("the master") : model.tracks[(size_t) to].name) + ", so record them there.";
     if (c == kMaster)
     {
         if (rec.state != recIdle) { finishRecording(); return {}; }
@@ -850,11 +864,12 @@ bool Processor::stepped (int t, int clip) const { for (auto& p : model.patterns)
 // The code lane. Clips it uses are read as soon as they are written, and started a little ahead of their step so that they land on it.
 void Processor::cueCode()
 {
+    engine.codeBusy = code.state == CodeBridge::ready && code.patterns; applyHush();
     if (code.state != CodeBridge::ready) { code.readied.clear(); return; }
     for (int t : model.layout) for (int r = 0; r < kClips; ++r) if (const auto& text = model.codeOf (t).text[(size_t) r]; text.containsNonWhitespaceChars() && allowed (text) && stepped (t, r)) code.makeReady (t, r, text);
     const auto at = engine.whereNow();
     if (at.epoch != cuedEpoch) { cuedEpoch = at.epoch; if (! at.running) { for (int t = 0; t < kCodeChannels; ++t) for (int r = 0; r < kClips; ++r) if (auto& c = code.cells[(size_t) t][(size_t) r]; c == CodeBridge::playing) c = model.codeOf (t).runs (r) ? CodeBridge::armed : CodeBridge::stopped; sendChangeMessage(); } std::fill (std::begin (cued), std::end (cued), -1.0e9); }
-    for (auto& c : cuesAhead (model, at, 0.45)) if (c.line > cued[c.track] + 0.3) { cued[c.track] = c.line; if (! hushed) if (c.clip < 0 || allowed (model.codeOf (c.track).text[(size_t) c.clip])) code.cue (at.epoch, c.track, c.clip, c.line / model.lpb); }
+    for (auto& c : cuesAhead (model, at, 0.45)) if (c.line > cued[c.track] + 0.3) { cued[c.track] = c.line; if (c.clip < 0 || allowed (model.codeOf (c.track).text[(size_t) c.clip])) code.cue (at.epoch, c.track, c.clip, c.line / model.lpb); }
 }
 void Processor::codeTick()
 {
@@ -863,6 +878,7 @@ void Processor::codeTick()
     if (code.state == CodeBridge::ready || code.state == CodeBridge::starting) { if (code.rate != rate()) { code.shutdown(); startCode(); } } // the server is built for one sample rate
     else if (! codeTried && code.state == CodeBridge::off) { bool any = false; for (int c = 0; c < kCodeChannels; ++c) if (c == kMaster || model.has (c)) for (int r = 0; r < kCodeRows; ++r) any |= (model.codeOf (c).runs (r) || (c != kMaster && r < kClips && stepped (c, r))) && allowed (model.codeOf (c).text[(size_t) r]); if (any) startCode(); }
     if (code.state == CodeBridge::ready && codeInsts != model.instruments) { codeInsts = model.instruments; code.sendSamples (model); }
+    if (code.state == CodeBridge::ready) { for (int c = 0; c < kCodeChannels; ++c) if (c == kMaster || model.has (c)) code.route (c, codeGoesTo (c)); } else for (int c = 0; c < kCodeChannels; ++c) code.routed[(size_t) c] = c;
     cueCode();
 }
 

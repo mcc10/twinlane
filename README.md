@@ -53,8 +53,11 @@ This needs SuperCollider installed (supercollider.github.io). Twinlane finds it 
 
 Press **Code**, or **code** on any track. Each track has four clips and an FX cell, and so does the master.
 
+- **Out**, at the top of each strip, chooses the track its clips play through: they get that track's FX cell, effects and volume, and keep their own strip's clock. It can be changed while they play.
+- **Drag a clip** to another cell to move it, or onto another clip to swap them. Hold Ctrl to copy. Steps in the code lane that play it go along.
 - **A clip** ends in a pattern, `Pbind(...)`, or a sound, `{ SinOsc.ar(220, 0, 0.1) }`. One clip plays per track. It starts on the next bar of that track's own clock, so a track at 3:2 plays its code at 3:2.
 - **The FX cell** holds `{ |in| ... }` and changes the track's whole sound: notes, twinlane and clips together. On the master it changes everything.
+- **Code that plays by itself**, such as a patch that makes its own synths, runs too, but not on the beat. **Stop** ends it by stopping everything and then bringing the other clips back; what a terminal was playing has to be run again.
 - **Ctrl+Enter** runs the cell. **Shift+Enter** runs just the selection, block or line. **Ctrl+.** stops all code. A mistake never stops what is already playing.
 - **Scenes** launch a whole row. **Examples** has clips to start from, and one made for each of your samples.
 - Clips that are on start and stop with Play and Stop, and are saved with the song. **Code level** on the Channel tab sets how loud they are, and can be automated.
@@ -164,6 +167,18 @@ A module you do not mention is removed, and a new name makes one. Names are keys
 - Up to 24 modules in a patch, two of them Strings. Each track can hold 8 notes at once.
 - The Guitar presets play your live input for as long as a note is held, so put a long note in the track.
 
+In the Text view, put the cursor on a setting to see what it can be: its lowest and highest value, or the list of choices. A value past the end plays at the end and says so, and a wrong one tells you the range.
+
+## Arp and repeat
+
+Every instrument has three ways to answer the keys, chosen above its settings:
+
+- **Keys: normal.**
+- **Repeat:** a held note plays over and over at the speed you pick, in steps of the track's clock or at a free speed. On a drum rack it rolls the pad you hold.
+- **Arp:** held notes play one after another: up, down, both ways, as played or at random, over up to four octaves. A single key can stand for a chord. **Grid notes too** lets it work on notes in the pattern as well as the ones you play. **Latch** keeps it going after you let go, and **Length** sets how long each note lasts.
+
+The speed follows the track, so an arp on a track at 3:2 runs at 3:2.
+
 ## Drum rack
 
 **Sound > New > Drum rack.** 64 pads in four banks, laid out like an MPD226: pad 1 is at the bottom left.
@@ -240,6 +255,17 @@ Five built-in speaker cabinets with mic position and distance, or your own impul
 
 For guitar, put Drive before Cab, choose **In 1** or **In 2** under the instrument list, and turn on **hear in** for the track.
 
+## Mixer
+
+**Mixer** on the master channel, or Tab + M, puts a fader for every track, group, return and the master side by side, with meters, pan, mute, solo and a button to the effects. Shift drags in fine steps, double-click goes to 0 dB, and double-clicking the number lets you type it. A move while recording is written as automation, and right-click opens the automation menu, as on any other control.
+
+## Limiter and Maximizer
+
+Both are under + Add effect > Tone, level and pitch, and look 1.5 ms ahead, so nothing gets past the ceiling, not even between the samples. The bar on the effect's title shows how far it is turning down, on the compressor too.
+
+- **Limiter:** Input pushes the sound into the ceiling. Use it last on the master to stop clipping.
+- **Maximizer:** makes it louder. Lows are held separately, so a kick does not duck everything else. **Rounding** shaves peaks off softly instead of turning down, which keeps drums punchy and adds warmth. **Same level** turns the output down by as much as you turned it up, so you can hear what it does without being fooled by the volume.
+
 ## Tune and Stereo
 
 **Tune** (Effects > Add > Tone, level and pitch) corrects the pitch of a voice. Pick a **Key** and **Scale**, and each note goes to the nearest one in it.
@@ -256,6 +282,7 @@ For guitar, put Drive before Cab, choose **In 1** or **In 2** under the instrume
 A track with code clips has a third lane, to the right of its twinlane, that starts and stops them as the song plays.
 
 - Click an empty step and choose a clip or **Stop the clip**. Shift-click repeats the last choice, right-click clears.
+- Or type: with the cursor in the lane, **1** to **4** start that clip, **0** stops, and the cursor moves on by the edit step.
 - Click a filled step to pick it. Then drag it up or down, or move it with the up and down keys; with Shift they go a beat at a time. Click it again or press Enter to change it, Delete to remove it, Esc to let go. It never lands on another step.
 - A line runs down from a clip for as long as it plays; red means the clip is empty, broken, or came with the file and has not been run here yet.
 - Clips start on the beat of their own track's clock, so they follow its tempo and ratio. A new clip takes over from the one before it.
@@ -263,9 +290,13 @@ A track with code clips has a third lane, to the right of its twinlane, that sta
 
 **Stopping:** the Master strip has three states, and the space bar and the Play button at the top left both follow the one that is lit.
 
-- **Grid:** starts and stops the song. The clips follow it; code run from the SuperCollider terminal goes on.
-- **Code:** while the song plays, silences the code and the grid goes on. Once more brings the clips back. The button reads *Code off* and *Code on*. To stop the song itself, switch to Grid or Both.
-- **Both:** stops the song and all code, the terminal's too. Once more starts the song and its clips.
+- **Grid:** starts and stops the song. The clips follow it; code run from the SuperCollider terminal goes on. When you start the song again while such code is playing patterns, it waits for their next bar (the button reads *Waits*), so the two stay together.
+- **Code:** while the song plays, silences the code, from clips and terminal alike, and the grid goes on. The code keeps running unheard, so once more brings it back exactly in its place. The button reads *Code off* and *Code on*. To stop the song itself, switch to Grid or Both.
+- **Both:** stops the song and silences all code, the terminal's too. Once more brings all of it back, on the same bar.
+
+**Terminal on/off**, on the Master strip and in the terminal's own window, silences what you ran there and leaves the clips alone. It keeps running unheard and comes back in its place. To end it for good use **Stop all** in the terminal.
+
+**After Stop**, in the code clips area, decides about the clips that were on when the song stopped: **come back** starts the same ones again with Play, **reset** switches them all off. Clips started by steps in the code lane are not affected; the steps start them again.
 
 **Run** in the terminal runs the selection, the ( block ) or the whole statement at the cursor. On a comment or an empty line it runs the next code below. What ran lights up for a moment.
 
@@ -313,7 +344,7 @@ Press **Record** on the Sound tab.
 
 ## Recording
 
-**Notes at the same moment** each get a column, side by side, and the track adds columns as it needs them, up to eight. A track with more than one column shows only the note and velocity in each, with a star where more is set; the settings under the grid show the rest. **... > Note columns** has *Show every setting in each column*, and *Only as many as are used* to drop empty ones. A pad with a track of its own (its **Out** button) is written on that track. For notes recorded earlier, choose **Move its notes there** under Out.
+**Notes at the same moment** each get a column, side by side, and the track adds columns as it needs them, up to eight. A track with more than one column shows only the note and velocity in each, with a star where more is set; the settings under the grid show the rest. The **+** and **−** on the track's header add and remove note columns, for putting in chords step by step; right-click **−** to remove every empty one. **... > Note columns** has *Show every setting in each column*, and *Only as many as are used* to drop empty ones. A pad with a track of its own (its **Out** button) is written on that track. For notes recorded earlier, choose **Move its notes there** under Out.
 
 **Chord** is for putting notes in while the song is stopped. On: whatever you hold down together goes on one line, and the cursor moves on when you let go. Off: every note goes on a line of its own.
 
@@ -333,6 +364,11 @@ Press **Record** on the Sound tab.
 
 | Key | Does |
 | --- | --- |
+| Tab + 1 to 5 | Channel, Sound, Effects, Files, LFO |
+| Tab + 6, 7, 8, 9, 0 | Code clips, terminal, sample editor, sheet music, SuperCollider help |
+| Tab + M | Mixer, and back to the grid |
+| Alt + number | The same views, also while typing code |
+| F1 | The list of keys |
 | Space / Shift+Space | Play or stop / play from the cursor |
 | Esc or / | Rec on or off |
 | Z row, Q row | Notes, two octaves |
