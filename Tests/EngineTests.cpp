@@ -9,6 +9,7 @@
 #include "../Source/SampleEdit.h"
 #include "../Source/DrumGizmo.h"
 #include "../Source/SynthLibrary.h"
+#include <thread>
 #include <chrono>
 #include <iostream>
 using namespace tl;
@@ -459,12 +460,57 @@ static int playDemo (int k, const juce::File& to, double seconds, bool withCode)
     e.play(); std::array<double, kTracks> sent; sent.fill (-1.0e9); int cues = 0; for (long at = 0; at + 256 <= total; at += 256) { juce::AudioBuffer<float> o (all.getArrayOfWritePointers(), 2, (int) at, 256); if (withCode) { const auto now = e.whereNow(); for (auto& c : cuesAhead (*s, now, 0.45)) if (c.line > sent[(size_t) c.track] + 0.3) { sent[(size_t) c.track] = c.line; b.cue (now.epoch, c.track, c.clip, c.line / s->lpb); ++cues; } } step (o); }
     for (int i = 0; i < (int) seconds; i += 4) { const int n = std::min (4 * 48000, (int) total - i * 48000); std::cout << i << " s: " << juce::Decibels::gainToDecibels (all.getRMSLevel (0, i * 48000, n)) << " dB, peak " << all.getMagnitude (i * 48000, n) << "\n"; } writeWav (to, all, sr); if (withCode) std::cout << cues << " code steps\n" << b.log << "\n"; return b.log.contains ("ERROR");
 }
+#include "../Source/Patch.h"
+juce::AudioProcessorEditor* tl::PatchPlug::createEditor() { return nullptr; } // its window is not in the tests
+static void check (bool ok, const juce::String& what) { if (! ok) { ++failures; std::cout << "  FAIL  " << what << "\n"; } }
+struct Beat : juce::AudioPlayHead { double bpm = 120, beat = 0; bool on = true; juce::Optional<PositionInfo> getPosition() const override { PositionInfo i; i.setBpm (bpm); i.setPpqPosition (beat); i.setIsPlaying (on); return i; } };
+struct Heard { float peak = 0, rms = 0, late = 0; double load = 0; bool bad = false; };
+static Heard hear (tl::PatchPlug& p, double secs, double rate, int note = 48, juce::AudioBuffer<float>* keep = nullptr) // a note held for the first 60%, or a sawtooth and noise bursts for effects
+{
+    Beat b; p.setPlayHead (&b); Heard h; juce::Random r (5); juce::AudioBuffer<float> x (2, 64); double e = 0; int n = 0; float ph = 0; const auto t0 = juce::Time::getHighResolutionTicks(); const int total = (int) (secs * rate / 64); const bool ins = p.getPluginDescription().isInstrument; if (keep) keep->setSize (2, total * 64);
+    for (int k = 0; k < total; ++k)
+    {
+        juce::MidiBuffer m; if (ins && k == 2) m.addEvent (juce::MidiMessage::noteOn (1, note, (juce::uint8) 100), 0); if (ins && k == (int) (total * 0.6)) m.addEvent (juce::MidiMessage::noteOff (1, note), 0);
+        for (int i = 0; i < 64; ++i) { float v = 0; if (! ins && k < total * 0.6) { ph += 110.0f / (float) rate; ph -= std::floor (ph); const double s = std::fmod ((k * 64 + i) / rate, 0.5); v = (ph * 2 - 1) * 0.3f + (s < 0.05 ? (r.nextFloat() - 0.5f) * 0.6f : 0.0f); } x.setSample (0, i, v); x.setSample (1, i, v * 0.9f); }
+        b.beat = k * 64 / rate * b.bpm / 60; p.processBlock (x, m); for (int c = 0; c < 2; ++c) for (int i = 0; i < 64; ++i) { const float v = x.getSample (c, i); h.bad |= ! std::isfinite (v); h.peak = std::max (h.peak, std::abs (v)); e += v * v; ++n; if (k > total * 0.97) h.late = std::max (h.late, std::abs (v)); } if (keep) for (int c = 0; c < 2; ++c) keep->copyFrom (c, k * 64, x, c, 0, 64);
+    }
+    h.load = juce::Time::highResolutionTicksToSeconds (juce::Time::getHighResolutionTicks() - t0) / secs; h.rms = (float) std::sqrt (e / std::max (1, n)); p.setPlayHead (nullptr); return h;
+}
+static void testPatches (bool list)
+{
+    {
+        const auto& pd = *tl::patchLanguage ("pd"); juce::String err; const auto dir = juce::File::createTempFile (""); dir.createDirectory();
+        dir.getChildFile ("mine.pd").replaceWithText ("#N canvas 0 0 400 300 12;\n#X obj 20 20 voice-mine;\n#X obj 20 60 dac~;\n#X obj 200 20 hsl 128 15 100 900 0 0 empty pitch Pitch -2 -8 0 10 #fff #000 #000 0 1;\n#X connect 0 0 1 0;\n#X connect 0 0 1 1;\n");
+        dir.getChildFile ("voice-mine.pd").replaceWithText ("#N canvas 0 0 400 300 12;\n#X obj 20 20 r pitch;\n#X obj 20 60 osc~;\n#X obj 20 90 *~ 0.3;\n#X obj 20 120 outlet~;\n#X obj 120 20 tl-knob level 0 1 0.3;\n#X connect 0 0 1 0;\n#X connect 1 0 2 0;\n#X connect 2 0 3 0;\n#X connect 4 0 2 1;\n");
+        const auto f = dir.getChildFile ("mine.pd"); auto p = tl::PatchPlug::create (tl::PatchPlug::describe (pd, "mine", f.getFullPathName(), true), 48000, err); check (p->problem().isEmpty(), "a patch with another beside it opens " + p->problem()); check (p->knobCount() == 2 && p->knob (0).id == "pitch" && p->knob (0).lo == 100 && p->knob (0).hi == 900, "a slider with a receive name is a knob"); check (hear (*p, 0.5, 48000).peak > 0.2f, "it plays");
+        p->setKnob (1, 0.5f); juce::MemoryBlock m; p->getStateInformation (m); dir.getChildFile ("voice-mine.pd").replaceWithText (dir.getChildFile ("voice-mine.pd").loadFileAsString().replace ("level 0 1 0.3", "loud 0 1 0.9")); juce::Thread::sleep (20); dir.getChildFile ("voice-mine.pd").setLastModificationTime (juce::Time::getCurrentTime() + juce::RelativeTime::seconds (5)); check (p->checkFile() && p->knob (1).id == "tl-loud" && p->knobsChanged, "saving the other file reloads the patch and its knobs"); check (! p->checkFile(), "and only once");
+        dir.deleteRecursively(); auto q = tl::PatchPlug::create (tl::PatchPlug::describe (pd, "mine", f.getFullPathName(), true), 48000, err); q->setStateInformation (m.getData(), (int) m.getSize()); check (q->problem().isEmpty() && q->knobCount() == 2 && std::abs (q->knobValue (1) - 0.5f) < 0.01f && hear (*q, 0.5, 48000).peak > 0.4f, "the song holds all of it, without the files");
+        q->load ("#N canvas 0 0 400 300 12;\n#X obj 20 20 nothing-like-this~ 4;\n#X obj 20 60 osc~ 440;\n#X obj 20 90 dac~;\n#X connect 1 0 2 0;\n", "broken", {}, false); check (q->problem().contains ("nothing-like-this~"), "a missing object is named: " + q->problem()); check (hear (*q, 0.3, 48000).peak > 0.5f, "and the rest still plays");
+        std::vector<std::unique_ptr<tl::PatchPlug>> many; for (int i = 0; i < 12; ++i) many.push_back (tl::PatchPlug::create (tl::PatchPlug::describe (pd, "Bells", "Bells", true), 48000, err)); std::atomic<bool> stop { false }; std::thread audio ([&] { while (! stop) hear (*many[0], 0.1, 48000); }); for (int i = 0; i < 60; ++i) many[1 + (size_t) (i % 11)] = tl::PatchPlug::create (tl::PatchPlug::describe (pd, "Bells", "Bells", true), 48000, err); stop = true; audio.join(); check (hear (*many[0], 0.5, 48000).peak > 0.05f, "others can come and go while one plays");
+    }
+    for (auto& l : tl::patchLanguages()) for (auto& e : l.examples())
+    {
+        juce::String err; auto p = tl::PatchPlug::create (tl::PatchPlug::describe (l, e.name, e.name, e.instrument), 48000, err); check (p != nullptr && p->problem().isEmpty(), e.name + ": opens  " + (p ? p->problem() : err)); if (! p) continue; const auto h = hear (*p, 4, 48000, e.name == "Drum machine" ? 36 : 48);
+        if (list) std::cout << e.name.paddedRight (' ', 20) << e.group.paddedRight (' ', 20) << " knobs " << p->knobCount() << "  peak " << juce::String (h.peak, 2) << "  rms " << juce::String (h.rms, 3) << "  end " << juce::String (h.late, 3) << "  load " << juce::String (h.load * 100, 1) << "%\n";
+        check (h.peak > 0.05f && h.rms > 0.005f, e.name + ": can be heard"); check (h.peak < 1.6f, e.name + ": is not too loud (" + juce::String (h.peak, 2) + ")"); check (p->knobCount() > 0 && p->knobCount() <= tl::kPlugKnobs, e.name + ": has knobs");
+        for (int turn = 0; turn < 2; ++turn) { for (int k = 0; k < p->knobCount(); ++k) p->setKnob (k, turn ? 1.0f : 0.0f); const auto w = hear (*p, 1.5, 48000); check (! w.bad && w.peak < 8, e.name + ": stays in hand with every knob at its " + (turn ? "highest" : "lowest") + " (" + juce::String (w.peak, 2) + ")"); }
+    }
+}
+
 int main (int argc, char** argv)
 {
     if (argc > 4 && juce::String (argv[1]) == "--demo") return playDemo (juce::String (argv[2]).getIntValue(), juce::File (argv[3]), juce::String (argv[4]).getDoubleValue(), argc > 5);
     if (argc > 2 && juce::String (argv[1]) == "--demomix") { demoMix (juce::String (argv[2]).getIntValue()); return 0; }
     if (argc > 3 && juce::String (argv[1]) == "--demoscore") { juce::StringArray notes; const int n = exportScore (*demoSong (juce::String (argv[2]).getIntValue()), juce::File (argv[3]), true, true, true, notes); std::cout << n << " files\n" << notes.joinIntoString ("\n") << "\n"; return n == 0; }
     if (argc > 2 && juce::String (argv[1]) == "--score") { juce::StringArray notes; const int n = exportScore (*scoreSong(), juce::File (argv[2]), true, true, true, notes); std::cout << n << " files\n" << notes.joinIntoString ("\n") << "\n"; return n == 0; }
+    if (argc > 1 && juce::String (argv[1]) == "--patches") { juce::ScopedJuceInitialiser_GUI gui; testPatches (true); std::cout << failures << " failures\n"; return failures; }
+    if (argc > 4 && juce::String (argv[1]) == "--hear") // --hear "Example or file" note file.wav [knob=value ...]
+    {
+        juce::ScopedJuceInitialiser_GUI gui; const juce::String n (argv[2]); juce::PluginDescription d; for (auto& l : tl::patchLanguages()) for (auto& e : l.examples()) if (e.name == n) d = tl::PatchPlug::describe (l, n, n, e.instrument);
+        if (juce::File::isAbsolutePath (n)) for (auto& l : tl::patchLanguages()) if (n.endsWith (l.extension)) d = tl::PatchPlug::describe (l, juce::File (n).getFileNameWithoutExtension(), n, l.isInstrument (juce::File (n).loadFileAsString()));
+        juce::String e; auto p = tl::PatchPlug::create (d, 48000, e); if (! p) { std::cout << e << "\n"; return 1; } std::cout << "problem: " << p->problem() << "\n"; for (int i = 5; i < argc; ++i) for (int k = 0; k < p->knobCount(); ++k) if (juce::String (argv[i]).upToFirstOccurrenceOf ("=", false, false) == p->knob (k).id) p->setKnob (k, p->knob (k).knob (juce::String (argv[i]).fromFirstOccurrenceOf ("=", false, false).getFloatValue()));
+        for (int k = 0; k < p->knobCount(); ++k) std::cout << p->knob (k).id << " = " << p->knob (k).value (p->knobValue (k)) << "\n"; juce::AudioBuffer<float> b; const auto h = hear (*p, 4, 48000, juce::String (argv[3]).getIntValue(), &b); std::cout << "peak " << h.peak << " rms " << h.rms << "\n"; juce::File o (argv[4]); o.deleteFile(); juce::WavAudioFormat w; if (auto s = o.createOutputStream()) if (auto* wr = w.createWriterFor (s.release(), 48000, 2, 16, {}, 0)) { wr->writeFromAudioSampleBuffer (b, 0, b.getNumSamples()); delete wr; } return 0;
+    }
     if (argc > 1 && juce::String (argv[1]) == "--plugins") { testPlugins(); return failures; }
     if (argc > 3 && juce::String (argv[1]) == "--probe") return probe (argv[2], argv[3]);
     if (argc > 1 && juce::String (argv[1]) == "--measure") return measureLibrary (argc > 2 ? juce::String (argv[2]).getIntValue() : 0, argc > 3 ? juce::String (argv[3]).getIntValue() : 9999);
@@ -993,6 +1039,7 @@ int main (int argc, char** argv)
         Clip n = a; n.startLine = 2; n.length = 2000; pt.overlay (n);
         CHECK (pt.clips.size() == 3 && pt.clips[0].length == 2000 && pt.clips[1].startLine == 4.0 && pt.clips[1].offset == 4000 && pt.clips[1].length == 4000);
     }
+    testPatches (false);
     std::cout << (failures ? "FAILURES: " : "All passed") << (failures ? juce::String (failures) : juce::String()) << "\n";
     return failures;
 }

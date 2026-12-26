@@ -1,0 +1,13 @@
+#N canvas 300 200 520 300 12;
+#X obj 40 40 loadbang;
+#X obj 40 80 f \$4;
+#X obj 160 80 r tl-\$1;
+#X obj 40 200 outlet~;
+#X obj 160 120 pack f 20;
+#X obj 40 160 line~;
+#X text 220 40 The same as tl-knob but as a signal that glides for 20 ms so turning it makes no steps.;
+#X connect 0 0 1 0;
+#X connect 1 0 5 0;
+#X connect 2 0 4 0;
+#X connect 4 0 5 0;
+#X connect 5 0 3 0;

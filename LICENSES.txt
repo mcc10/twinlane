@@ -4,6 +4,8 @@ Twinlane contains:
 
 JUCE 8 (AGPLv3)                          https://github.com/juce-framework/JUCE
 SuperCollider 3.14.1, server and UGens   https://github.com/supercollider/supercollider   (GPL-3.0-or-later)
+Pure Data 0.56 (BSD-3-Clause)              https://github.com/pure-data/pure-data   by Miller Puckette and others
+libpd (BSD-3-Clause)                      https://github.com/libpd/libpd   by Peter Brinkmann and others
 libsndfile 1.2.2 (LGPL-2.1-or-later)     https://github.com/libsndfile/libsndfile
 Boost (Boost Software License)           https://www.boost.org
 sc3-plugins 3.13.0 (GPL-2.0-or-later)    https://github.com/supercollider/sc3-plugins      (by many authors, named in each folder)

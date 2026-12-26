@@ -1,5 +1,6 @@
 #pragma once
 #include "Processor.h"
+#include "Patch.h"
 #include <map>
 
 // Red, green and blue, each with one job. Blue: chosen or switched on. Green: playing or sounding. Red: recording, muted, wrong, or an effect command.

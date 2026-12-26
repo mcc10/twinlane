@@ -113,7 +113,7 @@ void RackView::Card::update()
 shape.setButtonText ("Type: " + String (eqKindName (eqKind (graph->v.data(), band)))); shape.setTooltip ("The kind of filter on the selected band. Right-click a band and drag to change its width");
         repaint (0, 28 + graphH - 4, getWidth(), 34);
     }
-    else if (s->plugin) { const auto bad = p.plugins.problem (id); target.setButtonText (! p.plugins.enabled ? "Plays in the Twinlane program only" : bad.isEmpty() ? "Open its window" : bad + ". Try again"); target.setColour (Btn::textColourOffId, bad.isEmpty() ? col::text : col::rec); }
+    else if (s->plugin) { const auto bad = p.plugins.problem (id); target.setButtonText (bad.isEmpty() ? "Open its window" : bad + ". Try again"); target.setColour (Btn::textColourOffId, bad.isEmpty() ? col::text : col::rec); }
     else if (s->type == fxCab) target.setButtonText (s->ir ? s->ir->name : "Load file...");
     else if (s->type == fxSend) target.setButtonText ("to " + chainName (s->target));
     else
@@ -272,7 +272,8 @@ void RackView::addMenu()
     const bool canSend = sel < kPaths + kReturns - 1 || (sel >= kGroupChain && sel != kMasterChain); if (canSend) item (route, fxSend, "split to a path or a shared return"); if (sel < kPaths - 1) item (route, fxReturn, "bring a path back here");
     if (sel == 0) { stacks.addItem ("Guitar: drive, cabinet, delay, reverb", [this] { stack (0); }); stacks.addItem ("Parallel crush: dry plus a smashed copy", [this] { stack (1); }); stacks.addItem ("Two-band split: clean lows, driven highs", [this] { stack (2); }); }
     m.addSubMenu ("Dirt and cabinet", dirt); m.addSubMenu ("Tone, level and pitch", tone); m.addSubMenu ("Movement", move); m.addSubMenu ("Space and stereo", space); m.addSubMenu ("Send and return", route, canSend);
-    if (p.plugins.enabled) { m.addSeparator(); m.addSubMenu ("VST3 plug-ins", p.plugins.menu (false, [this] (juce::PluginDescription d) { p.addPluginEffect (d, p.ui.track, sel); port.setViewPosition (0, strip.getHeight()); })); }
+    m.addSeparator(); { juce::PopupMenu portal; auto put = [this] (juce::PluginDescription d) { p.addPluginEffect (d, p.ui.track, sel); port.setViewPosition (0, strip.getHeight()); }; for (auto& l : patchLanguages()) portal.addSubMenu (l.name, patchMenu (l, false, put)); m.addSubMenu ("Portal", portal); }
+    if (p.plugins.vst) { m.addSubMenu ("VST3 plug-ins", p.plugins.menu (false, [this] (juce::PluginDescription d) { p.addPluginEffect (d, p.ui.track, sel); port.setViewPosition (0, strip.getHeight()); })); }
     if (sel == 0) { m.addSeparator(); m.addSubMenu ("Ready-made stacks", stacks); }
     m.showMenuAsync (PopupMenu::Options().withTargetComponent (add));
 }

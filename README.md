@@ -413,6 +413,16 @@ Right-click a trigger lane for "Type pattern as text" (`x..xX.or`), bounce to au
 
 **File > Export MIDI** makes one file for each track, one file with everything, or files for the selected tracks. The names match the WAV stems.
 
+## Pure Data, and Portal
+Pure Data's engine is inside Twinlane, so patches play without installing anything. To edit them, install Pd from https://puredata.info (free).
+
+- **Instruments:** Sound > New > Pure Data instrument. **Effects:** Add effect > **Portal** > Pure Data, in any chain.
+- The window lists 51 examples and **My patches**. Pick one and it loads. **Back** returns to the one before. **Save as new** keeps yours; folders you make there become groups in the list.
+- **Open in Pd** makes a copy of your own if it is an example. Each time you save in Pd, the patch changes in Twinlane.
+- **Knobs:** put `tl-knob cutoff 50 8000 800 log Hz` in a patch: name, lowest, highest, start. Add `log` for frequencies and times, `int` for whole numbers. `tl-knob~` gives a smooth signal. Sliders, number boxes, toggles and radios with a receive name become knobs too. The first 15 can be automated and moved by an LFO.
+- **Notes** arrive at `notein`, sound leaves at `dac~`, and an effect gets its sound from `adc~`. The song's clock is at `r tl-bpm`, `r tl-beat` and `r tl-playing`; `tl-clock 4` counts sixteenths.
+- The song holds the whole patch, and any abstractions beside it. Objects from Pd's add-on libraries (externals) do not work; the window names the first one that is missing.
+
 ## VST3 plug-ins
 The Twinlane program can use VST3 plug-ins from other makers. (Twinlane as a plug-in cannot; there the host does that.)
 

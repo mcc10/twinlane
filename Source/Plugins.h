@@ -13,14 +13,14 @@ class PluginHost : public PluginShelf
 {
 public:
     PluginHost(); ~PluginHost() override;
-    bool enabled = false; double rate = 44100;                          // only the program hosts plug-ins, not Twinlane as a plug-in
+    bool enabled = false, vst = false; double rate = 44100;                          // vst: only the program opens other plug-ins, not Twinlane as a plug-in. Patches run in both
     std::shared_ptr<PluginBox> box (int id) override;
     void sync (Song&);                                                  // makes what the song needs, puts away what it does not
     void forget();                                                      // another song is coming: its numbers mean other plug-ins
     void prepare (double newRate);                                      // the audio is stopped while this runs
     Song withStates (const Song&) const;                                // for saving
     std::shared_ptr<PluginShelf> copies (const Song&, double rate);     // for an export; any thread
-    bool poll (Song&);                                                  // true: a plug-in's own window changed a knob, or its delay changed
+    std::set<int> relearn; juce::uint32 nextLook = 0; void learn (Song&, int id, bool& any); bool poll (Song&);                                                  // true: a plug-in's own window changed a knob, or its delay changed
 
     std::shared_ptr<const PluginRef> make (const juce::PluginDescription&, int id, std::array<float, kPlugKnobs>& knobs, juce::String& error);
     juce::String problem (int id) const { const auto i = problems.find (id); return i == problems.end() ? juce::String() : i->second; } void retry (int id) { problems.erase (id); blocked.clear(); }

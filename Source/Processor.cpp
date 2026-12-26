@@ -13,7 +13,8 @@ Processor::Processor()
     ui.curve.fill (-1); ui.groupCurve.fill (-1); if (const auto f = settings().getValue ("sclang"); f.isNotEmpty()) CodeBridge::chosenLanguage() = juce::File (f);
     keys.reset (44100);
     userSynthFolder() = settings().getValue ("synthFolder"); code.onDef = [this] (int id, bool ok, juce::String t) { mySynths.heard (id, ok, t); }; loadPadMap(); model = *starterSong (false);
-    if (wrapperType == wrapperType_Standalone) { plugins.enabled = true; engine.setShelf (&plugins); offlineShelf() = [this] (const Song& s, double r) { return plugins.copies (s, r); }; plugins.scan (false); crashed = runningMark().existsAsFile() && recoveryFile().existsAsFile(); if (crashed) recoveryFile().moveFileTo (recoveryFile().getSiblingFile ("recovered.twinlane")); runningMark().replaceWithText ("1"); }
+    plugins.enabled = true; engine.setShelf (&plugins); offlineShelf() = [this] (const Song& s, double r) { return plugins.copies (s, r); };
+    if (wrapperType == wrapperType_Standalone) { plugins.vst = true; plugins.scan (false); crashed = runningMark().existsAsFile() && recoveryFile().existsAsFile(); if (crashed) recoveryFile().moveFileTo (recoveryFile().getSiblingFile ("recovered.twinlane")); runningMark().replaceWithText ("1"); }
     publish();
     startTimerHz (60);
 }
@@ -33,7 +34,7 @@ juce::File Processor::runningMark() { return settings().getFile().getSiblingFile
 // A plug-in can take the whole program down, so the song is kept on disk every minute that it changed. Quitting normally removes it.
 void Processor::keepRecovery()
 {
-    const auto now = juce::Time::getMillisecondCounter(); if (! plugins.enabled || now < nextKeep || published == recovered) return; nextKeep = now + 60000; if (recovered == nullptr) { recovered = published; return; } recovered = published;
+    const auto now = juce::Time::getMillisecondCounter(); if (! plugins.vst || now < nextKeep || published == recovered) return; nextKeep = now + 60000; if (recovered == nullptr) { recovered = published; return; } recovered = published;
     auto s = std::make_shared<Song> (songToSave()); juce::Thread::launch ([s, f = recoveryFile()] { juce::TemporaryFile t (f); bool ok = false; if (auto o = t.getFile().createOutputStream()) { saveSong (*s, *o); o->flush(); ok = o->getStatus().wasOk(); } if (ok) t.overwriteTargetFileWithTemporary(); });
 }
 void Processor::addPlugin (const juce::PluginDescription& d, int slot)
@@ -64,6 +65,7 @@ void Processor::changePlugin (int id, const std::function<void (PluginRef&, std:
 void Processor::publish()
 {
     if (! model.has (ui.track)) { ui.track = model.layout.front(); engine.midiTrack = ui.track; ui.sub = 0; } // it was deleted, or undo took it away
+    if (! plugins.vst) offlineShelf() = [this] (const Song& s, double r) { return plugins.copies (s, r); }; /* in a DAW there can be several of us: the one in use exports */
     plugins.sync (model); auto s = std::make_shared<const Song> (model);
     padsDirty = true; feedLibrary(); engine.setSong (s); routeKeyboards();
     { const juce::ScopedLock sl (stateLock); published = s; }
@@ -160,7 +162,7 @@ void Processor::prepareTakes()
 
 Processor::~Processor()
 {
-    stopTimer(); if (plugins.enabled) { offlineShelf() = nullptr; plugins.closeAll(); runningMark().deleteFile(); recoveryFile().deleteFile(); } plugged.reset(); if (auto* d = boardsOn ? devices() : nullptr) for (auto& b : boards) if (b.id.isNotEmpty()) d->removeMidiInputDeviceCallback (b.id, &b);
+    stopTimer(); offlineShelf() = nullptr; plugins.closeAll(); if (plugins.vst) { runningMark().deleteFile(); recoveryFile().deleteFile(); } plugged.reset(); if (auto* d = boardsOn ? devices() : nullptr) for (auto& b : boards) if (b.id.isNotEmpty()) d->removeMidiInputDeviceCallback (b.id, &b);
     code.shutdown();
 }
 // Each keyboard is heard on its own, so that two of them can play different tracks at once.

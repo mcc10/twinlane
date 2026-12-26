@@ -1,5 +1,6 @@
 #include "Plugins.h"
 #include "Processor.h"
+#include "Patch.h"
 namespace tl
 {
 using juce::String; using juce::File;
@@ -108,6 +109,11 @@ std::shared_ptr<PluginBox> PluginHost::box (int id) { const auto i = live.find (
 std::shared_ptr<PluginHost::Live> PluginHost::create (const PluginRef& ref, const String& state, double r, bool isLive, String& error)
 {
     juce::PluginDescription d; const auto x = juce::parseXML (ref.xml); if (x == nullptr || ! d.loadFromXml (*x)) { error = "Its description is damaged"; return nullptr; }
+    if (d.pluginFormatName == PatchPlug::kFormat)
+    {
+        auto p = PatchPlug::create (d, r, error); if (p == nullptr) return nullptr; if (state.isNotEmpty()) { juce::MemoryBlock m; if (m.fromBase64Encoding (state)) p->setStateInformation (m.getData(), (int) m.getSize()); } auto l = std::make_shared<Live>(); p->knobsChanged = p->another = false; l->plug = std::move (p); l->plug->setNonRealtime (! isLive); l->start (r); l->plug->addListener (l.get()); return l;
+    }
+    if (! vst) { error = "Plays in the Twinlane program only"; return nullptr; }
     if (! File (d.fileOrIdentifier).exists()) { bool moved = false; for (auto& k : list.getTypes()) if (k.uniqueId == d.uniqueId && k.name == d.name && File (k.fileOrIdentifier).exists()) { d = k; moved = true; break; } if (! moved) { error = "Not installed on this computer"; return nullptr; } } // the same plug-in, somewhere else
     const auto mark = file ("opening.txt"); static bool looked = false; if (! looked) { looked = true; if (mark.existsAsFile()) { blocked.insert (mark.loadFileAsString().trim()); mark.deleteFile(); } } if (blocked.count (d.fileOrIdentifier)) { error = "It closed Twinlane last time, so it was not opened"; return nullptr; }
     mark.replaceWithText (d.fileOrIdentifier); auto p = formats.createPluginInstance (d, r, PluginBox::kBlock, error); if (p == nullptr) { mark.deleteFile(); if (error.isEmpty()) error = "It could not be opened"; return nullptr; }
@@ -121,7 +127,7 @@ void PluginHost::sync (Song& s)
     for (auto& [id, ref] : need)
     {
         if (auto i = live.find (id); i != live.end() && i->second->ref->xml != ref->xml) { windows.erase (id); live.erase (i); }
-        if (auto i = live.find (id); i != live.end()) { if (i->second->ref != ref) i->second->map (ref); continue; } if (problems.count (id)) continue;
+        if (auto i = live.find (id); i != live.end()) { if (i->second->ref != ref) { i->second->map (ref); if (dynamic_cast<PatchPlug*> (i->second->plug.get())) relearn.insert (id); } continue; } if (problems.count (id)) continue;
         String state = ref->state; if (const auto q = parked.find (id); q != parked.end()) state = q->second; else for (auto& [k, l] : live) if (l->ref == ref) { state = l->state(); break; }
         String error; if (auto l = create (*ref, state, rate, true, error)) { l->map (ref); live[id] = l; } else problems[id] = error;
     }
@@ -141,6 +147,19 @@ std::shared_ptr<PluginShelf> PluginHost::copies (const Song& s, double r)
     if (juce::MessageManager::existsAndIsCurrentThread()) fill(); else { std::function<void()> f = fill; juce::MessageManager::getInstance()->callFunctionOnMessageThread ([] (void* p) -> void* { (*static_cast<std::function<void()>*> (p))(); return nullptr; }, &f); }
     return std::shared_ptr<PluginShelf> (c, [] (PluginShelf* p) { if (juce::MessageManager::existsAndIsCurrentThread()) delete p; else juce::MessageManager::callAsync ([p] { delete p; }); }); // plug-ins are taken down where they were made
 }
+// A patch was changed, so its knobs may be others. Those it still has keep their place, and with it their automation.
+void PluginHost::learn (Song& s, int id, bool& any)
+{
+    const auto i = live.find (id); if (i == live.end()) return; auto* p = dynamic_cast<PatchPlug*> (i->second->plug.get()); if (p == nullptr) return; const auto was = i->second->ref; auto n = std::make_shared<PluginRef> (*was); n->name = p->title; if (p->another.exchange (false)) n->knobs.clear(); std::vector<int> fresh; const int have = p->knobCount();
+    auto find = [&] (const String& k) { for (int q = 0; q < have; ++q) if (p->knob (q).id == k) return q; return -1; }; for (int q = 0; q < have; ++q) { bool on = false; for (auto& k : n->knobs) on |= k.id == p->knob (q).id; if (! on) fresh.push_back (q); }
+    size_t at = 0; for (auto& k : n->knobs) if (find (k.id) < 0 && at < fresh.size()) { const auto& q = p->knob (fresh[at++]); k = { q.id, q.name }; }
+    while (at < fresh.size() && (int) n->knobs.size() < kPlugKnobs) { const auto& q = p->knob (fresh[at++]); n->knobs.push_back ({ q.id, q.name }); } while (! n->knobs.empty() && find (n->knobs.back().id) < 0) n->knobs.pop_back();
+    bool same = n->name == was->name && n->knobs.size() == was->knobs.size(); for (size_t k = 0; same && k < n->knobs.size(); ++k) same = n->knobs[k].id == was->knobs[k].id;
+    auto put = [&] (auto&& set) { for (size_t k = 0; k < n->knobs.size(); ++k) if (const int q = find (n->knobs[k].id); q >= 0) set ((int) k, p->knobValue (q)); }; any = true;
+    if (auto* x = s.slot (id); x && x->plugin) { if (! same) x->plugin = n; put ([&] (int k, float v) { x->v[(size_t) plugSlot (k)] = v; }); }
+    else for (auto& y : s.instruments) if (y && y->plugin && y->plugId == id) { auto m = std::make_shared<Instrument> (*y); if (! same) { if (m->name == was->name) m->name = n->name; m->plugin = n; } put ([&] (int k, float v) { m->plugV[(size_t) k] = v; }); y = m; }
+    if (! same) i->second->map (n);
+}
 bool PluginHost::poll (Song& s)
 {
     if (scanner && scanner->done) { for (auto& d : scanner->found) { for (auto& k : list.getTypes()) if (k.isDuplicateOf (d)) list.removeType (k); list.addType (d); } failed = scanner->nowFailed; scanner.reset(); saveList(); if (onScanned) onScanned(); }
@@ -149,12 +168,16 @@ bool PluginHost::poll (Song& s)
         any |= l->changed.exchange (false); const unsigned m = l->moved.exchange (0); if (m == 0) continue; any = true;
         for (int k = 0; k < kPlugKnobs; ++k) if (m & (1u << k)) { const float v = l->own[(size_t) k]; if (auto* x = s.slot (id); x && x->plugin) x->v[(size_t) plugSlot (k)] = v; else for (auto& i : s.instruments) if (i && i->plugin && i->plugId == id) { auto n = std::make_shared<Instrument> (*i); n->plugV[(size_t) k] = v; i = n; } }
     }
+    if (const auto now = juce::Time::getMillisecondCounter(); now >= nextLook) { nextLook = now + 400; for (auto& [id, l] : live) if (auto* p = dynamic_cast<PatchPlug*> (l->plug.get())) p->checkFile(); } // saved in its own editor
+    std::vector<int> again; for (auto& [id, l] : live) if (auto* p = dynamic_cast<PatchPlug*> (l->plug.get()); p != nullptr && p->knobsChanged.exchange (false)) again.push_back (id);
+    for (int id : relearn) if (const auto i = live.find (id); i != live.end()) { auto* p = static_cast<PatchPlug*> (i->second->plug.get()); bool gone = false; for (auto& k : i->second->ref->knobs) { bool on = false; for (int q = 0; q < p->knobCount(); ++q) on |= p->knob (q).id == k.id; gone |= ! on; } if (gone) again.push_back (id); }
+    relearn.clear(); for (int id : again) learn (s, id, any); // undo can bring back knobs of the patch before
     return any;
 }
 std::shared_ptr<const PluginRef> PluginHost::make (const juce::PluginDescription& d, int id, std::array<float, kPlugKnobs>& v, String& error)
 {
     auto r = std::make_shared<PluginRef>(); r->name = d.name; r->maker = d.manufacturerName; r->xml = d.createXml()->toString (juce::XmlElement::TextFormat().singleLine().withoutHeader()); blocked.erase (d.fileOrIdentifier); auto l = create (*r, {}, rate, true, error); if (! l) return nullptr;
-    for (auto* p : l->plug->getParameters()) { const auto n = p->getName (40); if (r->knobs.size() >= 8) break; if (! p->isAutomatable() || n.isEmpty() || n.containsIgnoreCase ("MIDI CC") || n.containsIgnoreCase ("bypass")) continue; v[r->knobs.size()] = p->getValue(); r->knobs.push_back ({ Live::idOf (p), n }); }
+    for (auto* p : l->plug->getParameters()) { const auto n = p->getName (40); if (r->knobs.size() >= (d.pluginFormatName == PatchPlug::kFormat ? (size_t) kPlugKnobs : 8)) break; if (! p->isAutomatable() || n.isEmpty() || n.containsIgnoreCase ("MIDI CC") || n.containsIgnoreCase ("bypass")) continue; v[r->knobs.size()] = p->getValue(); r->knobs.push_back ({ Live::idOf (p), n }); }
     l->map (r); live[id] = l; problems.erase (id); return r;
 }
 juce::StringArray PluginHost::params (int id) const { juce::StringArray o; if (const auto i = live.find (id); i != live.end()) for (auto* p : i->second->plug->getParameters()) o.add (p->isAutomatable() ? p->getName (60) : String()); return o; }

@@ -1,0 +1,9 @@
+#N canvas 300 200 520 300 12;
+#X obj 40 40 loadbang;
+#X obj 40 80 f \$4;
+#X obj 120 80 r tl-\$1;
+#X obj 40 200 outlet;
+#X text 170 40 [tl-knob name lowest highest start log] is a knob in Twinlane. Its value comes out here. Opened in Pd itself it gives the start value.;
+#X connect 0 0 1 0;
+#X connect 1 0 3 0;
+#X connect 2 0 3 0;
