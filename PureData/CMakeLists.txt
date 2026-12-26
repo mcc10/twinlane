@@ -27,7 +27,7 @@ target_compile_definitions (twinlane_pd PUBLIC PD=1 PDINSTANCE=1 PDTHREADS=1 PRI
 set_target_properties (twinlane_pd PROPERTIES POSITION_INDEPENDENT_CODE ON UNITY_BUILD OFF)
 if (MSVC)
   target_include_directories (twinlane_pd PRIVATE win)
-  target_compile_definitions (twinlane_pd PRIVATE HAVE_STRUCT_TIMESPEC _CRT_SECURE_NO_WARNINGS _CRT_NONSTDC_NO_DEPRECATE PUBLIC "PD_LONGINTTYPE=long long")
+  target_compile_definitions (twinlane_pd PRIVATE WIN32_LEAN_AND_MEAN HAVE_STRUCT_TIMESPEC _CRT_SECURE_NO_WARNINGS _CRT_NONSTDC_NO_DEPRECATE PUBLIC "PD_LONGINTTYPE=long long")
   target_compile_options (twinlane_pd PRIVATE /w /experimental:c11atomics /std:c11)
   target_link_libraries (twinlane_pd PUBLIC ws2_32)
 else()
