@@ -12,6 +12,8 @@ struct Played { double at, end; int note, vel, inst; };             // in beats 
 std::vector<Played> playedNotes (const Song&, int track);          // what the song plays on a track, block after block
 enum MidiFiles { midiPerTrack, midiTogether }; int exportMidi (const Song&, const juce::File& folder, int how = midiPerTrack, std::vector<int> only = {}); // returns files written
 int exportStems (const Song&, const juce::File& folder, double rate); // mix + one .wav per track
+struct ExportJob { std::vector<int> tracks, patterns; bool mix = true, stems = true, split = false, each = false, dry = false, midi = false; }; // empty: all tracks, the whole song. split: grid and twinlane apart. each: every pattern by itself
+int exportFiles (const Song&, const juce::File& folder, double rate, const ExportJob&, const std::function<void (juce::String)>& progress = {});
 InstPtr makeInstrument (SamplePtr);
 std::shared_ptr<Song> starterSong (bool withDemoPattern);
 const juce::StringArray& demoNames(); std::shared_ptr<Song> demoSong (int); // see Demos.cpp

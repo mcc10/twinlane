@@ -116,6 +116,7 @@ public:
     juce::AudioProcessLoadMeasurer load;          // how much of the time available the audio uses, SuperCollider included
     tl::CodeBridge code { engine };
     tl::UserSynths mySynths; bool synthsStarted = false; void feedSynths(); void takeSynths (const juce::StringArray& names);
+    void useControllers (bool); bool controllersDirect() const { return ownMidi != nullptr; } bool inHost() const { return wrapperType != wrapperType_Standalone; } static juce::String hostName(); // in a DAW: opens the MIDI controllers itself, instead of waiting for the track to pass their notes on
     tl::PluginHost plugins; bool crashed = false;                 // crashed: the last session did not end properly, and its song was kept
     void addPlugin (const juce::PluginDescription&, int slot); void addPluginEffect (const juce::PluginDescription&, int track, int chain); const tl::PluginRef* pluginOf (int key, int& id, int& knob) const; void changePlugin (int id, const std::function<void (tl::PluginRef&, std::array<float, tl::kPlugKnobs>&)>&); tl::Song songToSave() const { return plugins.enabled ? plugins.withStates (model) : model; } juce::File recovery() const { return recoveryFile(); }
     juce::MidiMessageCollector keys;             // notes from the computer keyboard and pads
@@ -123,7 +124,7 @@ public:
     // ---- AudioProcessor ----
     void prepareToPlay (double, int) override;
     void releaseResources() override {}
-    bool isBusesLayoutSupported (const BusesLayout&) const override;
+    bool isBusesLayoutSupported (const BusesLayout&) const override; static BusesProperties allBuses();
     void processBlock (juce::AudioBuffer<float>&, juce::MidiBuffer&) override;
     juce::AudioProcessorEditor* createEditor() override;
     bool hasEditor() const override { return true; }
@@ -141,7 +142,7 @@ public:
 
 private:
     struct Keyboard : juce::MidiInputCallback { juce::String id, name; std::atomic<int> track { -1 }, inst { -1 }; std::atomic<bool> mapped { true }; std::atomic<int> note { -1 }; std::atomic<juce::uint32> at { 0 }; juce::MidiMessageCollector collector; juce::MidiBuffer buffer; void handleIncomingMidiMessage (juce::MidiInput*, const juce::MidiMessage& m) override { if (m.isNoteOn()) { note = m.getNoteNumber(); at = juce::Time::getMillisecondCounter(); } collector.addMessageToQueue (m); } };
-    std::array<Keyboard, 8> boards; bool boardsOn = false; juce::MidiDeviceListConnection plugged; void findKeyboards(); void routeKeyboards(); juce::AudioDeviceManager* devices() const;
+    std::array<Keyboard, 8> boards; bool boardsOn = false; std::unique_ptr<juce::AudioDeviceManager> ownMidi; std::atomic<juce::uint32> hostMidiAt { 0 }; std::atomic<int> hostNote { -1 }; juce::MidiDeviceListConnection plugged; void findKeyboards(); void routeKeyboards(); juce::AudioDeviceManager* devices() const;
     void timerCallback() override;
     void publish();
     void commitTakes(); void pollRecorder(); void finishRecording(); void eraseCurves (tl::Song&, const std::function<bool (int)>&);

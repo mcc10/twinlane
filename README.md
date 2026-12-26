@@ -418,6 +418,16 @@ Right-click a trigger lane for "Type pattern as text" (`x..xX.or`), bounce to au
 
 **File > Export MIDI** makes one file for each track, one file with everything, or files for the selected tracks. The names match the WAV stems.
 
+## Inside Reaper and other DAWs
+- **Sound:** Twinlane follows the DAW's Play, Stop and tempo. Its first output pair is the mix. Each of the first 16 tracks also has a pair of its own, after its fader and effects: track 1 is on 3/4, track 2 on 5/6, and so on.
+- **A Reaper track for every Twinlane track:** in the FX window, press the **+** menu (or right-click the plug-in) and choose **Build multichannel routing for output of selected FX**. Arm the new tracks to record them, or render them.
+- A track with its own output is still in the mix. To take it out, use its **...** menu > **Only on ... output**.
+- **MIDI:** arm the track, choose the controller as its MIDI input and turn monitoring on. Or use Sound > **Controllers** > **Open my controllers directly**: then each controller can play its own instrument, as in the program. The controller has to be switched off in the DAW's own MIDI settings, because Windows usually lends it to one program at a time.
+- The line at the bottom right says what MIDI last arrived.
+
+## Exporting files
+**File > Export WAV mix and tracks** asks which tracks, the whole song or some patterns, and whether a track's grid and twinlane go in one file or two. It can leave out the effects and write MIDI files of the same parts. Live code is not included: record it into a twinlane first.
+
 ## Pure Data, and Portal
 Pure Data's engine is inside Twinlane, so patches play without installing anything. To edit them, install Pd from https://puredata.info (free).
 

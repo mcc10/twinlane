@@ -7,8 +7,12 @@
 #endif
 using namespace tl;
 
+juce::AudioProcessor::BusesProperties Processor::allBuses() // a DAW also gets each track by itself
+{
+    auto b = juce::AudioProcessor::BusesProperties().withInput ("Input", juce::AudioChannelSet::stereo(), true).withOutput ("Mix", juce::AudioChannelSet::stereo(), true); if (juce::PluginHostType::getPluginLoadedAs() != juce::AudioProcessor::wrapperType_Standalone) for (int k = 0; k < Engine::kDirect; ++k) b = b.withOutput ("Track " + juce::String (k + 1), juce::AudioChannelSet::stereo(), true); return b;
+}
 Processor::Processor()
-    : AudioProcessor (BusesProperties().withInput ("Input", juce::AudioChannelSet::stereo(), true).withOutput ("Output", juce::AudioChannelSet::stereo(), true))
+    : AudioProcessor (allBuses())
 {
     ui.curve.fill (-1); ui.groupCurve.fill (-1); if (const auto f = settings().getValue ("sclang"); f.isNotEmpty()) CodeBridge::chosenLanguage() = juce::File (f);
     keys.reset (44100);
@@ -16,7 +20,7 @@ Processor::Processor()
     plugins.enabled = true; engine.setShelf (&plugins); offlineShelf() = [this] (const Song& s, double r) { return plugins.copies (s, r); };
     if (wrapperType == wrapperType_Standalone) { plugins.vst = true; plugins.scan (false); crashed = runningMark().existsAsFile() && recoveryFile().existsAsFile(); if (crashed) recoveryFile().moveFileTo (recoveryFile().getSiblingFile ("recovered.twinlane")); runningMark().replaceWithText ("1"); }
     publish();
-    startTimerHz (60);
+    startTimerHz (60); if (inHost() && settings().getBoolValue ("directMidi")) juce::MessageManager::callAsync ([this, ok = std::weak_ptr<int> (living)] { if (! ok.expired()) useControllers (true); });
 }
 
 void Processor::loadPadMap()
@@ -171,7 +175,14 @@ juce::AudioDeviceManager* Processor::devices() const
    #if JucePlugin_Build_Standalone
     if (wrapperType == wrapperType_Standalone) if (auto* h = juce::StandalonePluginHolder::getInstance()) return &h->deviceManager;
    #endif
-    return nullptr;
+    return ownMidi.get();
+}
+juce::String Processor::hostName() { const juce::String n (juce::PluginHostType().getHostDescription()); return n.isEmpty() || n == "Unknown" ? juce::String ("your DAW") : n; }
+void Processor::useControllers (bool on)
+{
+    if (! inHost() || on == controllersDirect()) return; settings().setValue ("directMidi", on);
+    if (on) { for (auto& b : boards) b.collector.reset (rate()); ownMidi = std::make_unique<juce::AudioDeviceManager>(); findKeyboards(); boardsOn = true; plugged = juce::MidiDeviceListConnection::make ([this] { findKeyboards(); sendChangeMessage(); }); }
+    else { boardsOn = false; plugged.reset(); for (auto& b : boards) if (b.id.isNotEmpty()) { ownMidi->removeMidiInputDeviceCallback (b.id, &b); b.id.clear(); b.name.clear(); } ownMidi.reset(); busyMidi.clear(); } sendChangeMessage();
 }
 void Processor::findKeyboards()
 {
@@ -182,11 +193,12 @@ void Processor::findKeyboards()
     }
     for (auto& x : now)
     {
-        if (! seen.contains (x.identifier)) { d->setMidiInputDeviceEnabled (x.identifier, true); if (d->isMidiInputDeviceEnabled (x.identifier)) seen.add (x.identifier); else busyMidi.addIfNotAlreadyThere (deviceName (x.name)); } // new ones are switched on; Options > Audio/MIDI Settings turns them off for good
+        if (inHost()) { d->setMidiInputDeviceEnabled (x.identifier, true); if (! d->isMidiInputDeviceEnabled (x.identifier)) { busyMidi.addIfNotAlreadyThere (deviceName (x.name)); continue; } }
+        else if (! seen.contains (x.identifier)) { d->setMidiInputDeviceEnabled (x.identifier, true); if (d->isMidiInputDeviceEnabled (x.identifier)) seen.add (x.identifier); else busyMidi.addIfNotAlreadyThere (deviceName (x.name)); } // new ones are switched on; Options > Audio/MIDI Settings turns them off for good
         if (std::any_of (boards.begin(), boards.end(), [&] (auto& b) { return b.id == x.identifier; })) continue;
         for (auto& b : boards) if (b.id.isEmpty()) { b.id = x.identifier; b.name = deviceName (x.name); d->addMidiInputDeviceCallback (b.id, &b); break; }
     }
-    seen.removeEmptyStrings(); settings().setValue ("midiSeen", seen.joinIntoString ("\n")); routeKeyboards();
+    seen.removeEmptyStrings(); if (! inHost()) settings().setValue ("midiSeen", seen.joinIntoString ("\n")); routeKeyboards();
 }
 void Processor::routeKeyboards()
 {
@@ -195,6 +207,11 @@ void Processor::routeKeyboards()
 // What the last note from outside was, and where it went.
 juce::String Processor::midiText()
 {
+    if (inHost() && ! controllersDirect())
+    {
+        if (hostNote < 0) return "nothing from " + hostName() + " yet. Arm this track, pick your controller as its MIDI input, and turn on monitoring"; midiLit = juce::Time::getMillisecondCounter() - hostMidiAt < 200; const int i = ui.inst; const bool have = i < (int) model.instruments.size() && model.instruments[(size_t) i];
+        return "from " + hostName() + "  " + juce::MidiMessage::getMidiNoteName (hostNote, true, true, 4) + " > " + (have ? model.instruments[(size_t) i]->name : juce::String ("empty slot")) + " on " + juce::String (model.posOf (ui.track) + 1);
+    }
     if (! busyMidi.isEmpty()) return busyMidi.joinIntoString (", ") + " is in use by another program"; juce::uint32 last = 0; const Keyboard* b = nullptr; for (auto& x : boards) if (x.name.isNotEmpty() && x.at > last) { last = x.at; b = &x; } if (b == nullptr) return {};
     const int t = b->track >= 0 ? b->track.load() : ui.track, i = b->track >= 0 && b->inst >= 0 ? b->inst.load() : ui.inst; const bool have = i < (int) model.instruments.size() && model.instruments[(size_t) i]; midiLit = juce::Time::getMillisecondCounter() - last < 200;
     return b->name + " " + juce::MidiMessage::getMidiNoteName (b->note, true, true, 4) + " > " + (have ? model.instruments[(size_t) i]->name : juce::String ("empty slot")) + " on " + juce::String (model.posOf (t) + 1) + (b->track >= 0 ? "  (kept there: Sound > Controllers)" : "");
@@ -727,7 +744,7 @@ void Processor::prepareToPlay (double r, int block)
 
 bool Processor::isBusesLayoutSupported (const BusesLayout& l) const
 {
-    const auto in = l.getMainInputChannelSet();
+    const auto in = l.getMainInputChannelSet(); for (int k = 1; k < l.outputBuses.size(); ++k) if (! l.outputBuses[k].isDisabled() && l.outputBuses[k] != juce::AudioChannelSet::stereo()) return false;
     return (l.getMainOutputChannelSet() == juce::AudioChannelSet::stereo() || l.getMainOutputChannelSet() == juce::AudioChannelSet::create5point1())
         && (in.isDisabled() || in == juce::AudioChannelSet::mono() || in == juce::AudioChannelSet::stereo());
 }
@@ -737,13 +754,15 @@ void Processor::processBlock (juce::AudioBuffer<float>& buffer, juce::MidiBuffer
     const int n = buffer.getNumSamples();
     if (n == 0) return;
     const juce::AudioProcessLoadMeasurer::ScopedTimer timing (load, n);
-    if (! boardsOn) engine.mapPads (midi, -1, -1, true); keys.removeNextBlockOfMessages (midi, n);
+    if (inHost()) for (const auto m : midi) if (m.numBytes == 3 && (m.data[0] & 0xf0) == 0x90 && m.data[2] > 0) { hostNote = m.data[1]; hostMidiAt = juce::Time::getMillisecondCounter(); }
+    if (inHost() || ! boardsOn) engine.mapPads (midi, -1, -1, true); keys.removeNextBlockOfMessages (midi, n);
     const int ins = std::min (2, getMainBusNumInputChannels());
     if (inputCopy.getNumSamples() < n) inputCopy.setSize (2, n);
     for (int c = 0; c < ins; ++c) inputCopy.copyFrom (c, 0, buffer, c, 0, n);
     if (const int mode = inputMode; ins == 2 && mode > 0) inputCopy.copyFrom (mode == 1 ? 1 : 0, 0, inputCopy, mode == 1 ? 0 : 1, 0, n); // a guitar in one socket, on both sides
     juce::AudioBuffer<float> in (inputCopy.getArrayOfWritePointers(), ins, n), out (buffer.getArrayOfWritePointers(), getMainBusNumOutputChannels() >= 6 ? 6 : 2, n);
 
+    engine.direct = {}; for (int k = 1; k < getBusCount (false) && k <= Engine::kDirect; ++k) if (getChannelCountOfBus (false, k) == 2) { const int at = getChannelIndexInProcessBlockBuffer (false, k, 0); if (at + 1 < buffer.getNumChannels()) { buffer.clear (at, 0, n); buffer.clear (at + 1, 0, n); engine.direct[(size_t) k - 1] = { buffer.getWritePointer (at), buffer.getWritePointer (at + 1) }; } }
     HostInfo h;
     if (wrapperType != wrapperType_Standalone)
         if (auto* ph = getPlayHead())

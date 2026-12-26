@@ -358,6 +358,7 @@ private:
 };
 
 constexpr int helpWindow = 5, scoreWindow = 6, sampleWindow = 7, keysWindow = 8; juce::Component* makeKeysView(); juce::Component* makeSampleView (Processor&); juce::Component* makeTerminal (Processor&); void editSample (Processor&, int layer = 0); juce::Component* makeScoreView (Processor&); juce::Component* makeHelpView (Processor&); void showHelp (Processor&, const juce::String& word); juce::StringArray codeNames (Processor&);
+void showExport (Processor&); std::unique_ptr<juce::DocumentWindow>& exportWindow(); // which tracks and patterns to write as files
 juce::DocumentWindow* openWindow (Processor&, int which); // see windowNames()
 const juce::StringArray& windowNames(); void closeWindows (Processor&); bool windowIsOpen (Processor&, int which);
 

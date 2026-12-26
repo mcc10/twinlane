@@ -110,7 +110,7 @@ struct Pop : juce::DocumentWindow
     void closeButtonPressed() override { juce::MessageManager::callAsync ([k = key] { windowsOpen.erase (k); }); } Key key;
 };
 bool windowIsOpen (Processor& p, int i) { return windowsOpen.count ({ &p, i }) > 0; }
-void closeWindows (Processor& p) { std::erase_if (windowsOpen, [&] (auto& x) { return x.first.first == &p; }); }
+void closeWindows (Processor& p) { exportWindow().reset(); std::erase_if (windowsOpen, [&] (auto& x) { return x.first.first == &p; }); }
 juce::DocumentWindow* openWindow (Processor& p, int i)
 {
     auto& w = windowsOpen[{ &p, i }]; if (w) { w->toFront (true); return w.get(); }

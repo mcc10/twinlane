@@ -1207,7 +1207,9 @@ void Engine::renderTrack (int t, juce::AudioBuffer<float>& out, const juce::Audi
     for (int k = 0; k < kParams; ++k) live[(size_t) t][(size_t) k] = p[k];
     level[(size_t) t] = std::max (level[(size_t) t] * 0.92f, peak);
 
-    if (bus) { bus->addFrom (0, pos, wl, n); bus->addFrom (1, pos, wr, n); }
+    bool apart = false; if (const int k = song->posOf (t); k >= 0 && k < kDirect && direct[(size_t) k][0] != nullptr) { apart = tr.direct; juce::FloatVectorOperations::add (direct[(size_t) k][0] + pos, wl, n); juce::FloatVectorOperations::add (direct[(size_t) k][1] + pos, wr, n); }
+    if (apart) {} // it left by its own output only
+    else if (bus) { bus->addFrom (0, pos, wl, n); bus->addFrom (1, pos, wr, n); }
     else { out.addFrom (0, pos, wl, n); if (out.getNumChannels() > 1) out.addFrom (1, pos, wr, n); }
 
     if (run) { ts.local = localEnd; ts.scan = scanEnd; }

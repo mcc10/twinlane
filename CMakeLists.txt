@@ -1,5 +1,5 @@
 cmake_minimum_required(VERSION 3.22)
-project(Twinlane VERSION 0.16.0 LANGUAGES C CXX)
+project(Twinlane VERSION 0.17.0 LANGUAGES C CXX)
 # Build the Microsoft runtime in, so the program runs without installing it separately.
 set(CMAKE_MSVC_RUNTIME_LIBRARY "MultiThreaded$<$<CONFIG:Debug>:Debug>")
 set(CMAKE_CXX_STANDARD 20)
@@ -39,7 +39,7 @@ juce_add_plugin(Twinlane
   EDITOR_WANTS_KEYBOARD_FOCUS TRUE
   COPY_PLUGIN_AFTER_BUILD FALSE)
 
-target_sources(Twinlane PRIVATE Source/Engine.cpp Source/Effects.cpp Source/Tune.cpp Source/Limiter.cpp Source/Synth.cpp Source/SynthText.cpp Source/ProjectIO.cpp Source/Demos.cpp Source/Score.cpp Source/Lfo.cpp Source/Processor.cpp Source/Editor.cpp Source/Rack.cpp Source/SynthView.cpp Source/Browser.cpp Source/Code.cpp Source/CodeView.cpp Source/Scopes.cpp Source/Kits.cpp Source/DrumGizmo.cpp Source/Pads.cpp Source/SongBar.cpp Source/SynthLibrary.cpp Source/UserSynths.cpp Source/Help.cpp Source/LibraryView.cpp Source/HelpView.cpp Source/Plugins.cpp Source/PluginView.cpp Source/Patch.cpp Source/PdPatch.cpp Source/PatchView.cpp Source/RecorderView.cpp Source/ScoreView.cpp Source/LfoView.cpp Source/SampleEdit.cpp Source/SampleView.cpp Source/Terminal.cpp Source/KeysView.cpp Source/KeysHelp.cpp Source/MixerView.cpp)
+target_sources(Twinlane PRIVATE Source/Engine.cpp Source/Effects.cpp Source/Tune.cpp Source/Limiter.cpp Source/Synth.cpp Source/SynthText.cpp Source/ProjectIO.cpp Source/Demos.cpp Source/Score.cpp Source/Lfo.cpp Source/Processor.cpp Source/Editor.cpp Source/Rack.cpp Source/SynthView.cpp Source/Browser.cpp Source/Code.cpp Source/CodeView.cpp Source/Scopes.cpp Source/Kits.cpp Source/DrumGizmo.cpp Source/Pads.cpp Source/SongBar.cpp Source/SynthLibrary.cpp Source/UserSynths.cpp Source/Help.cpp Source/LibraryView.cpp Source/HelpView.cpp Source/Plugins.cpp Source/PluginView.cpp Source/Patch.cpp Source/PdPatch.cpp Source/PatchView.cpp Source/RecorderView.cpp Source/ScoreView.cpp Source/LfoView.cpp Source/SampleEdit.cpp Source/SampleView.cpp Source/Terminal.cpp Source/KeysView.cpp Source/KeysHelp.cpp Source/MixerView.cpp Source/ExportView.cpp)
 target_compile_definitions(Twinlane PUBLIC
   JUCE_WEB_BROWSER=0 JUCE_USE_CURL=0 JUCE_VST3_CAN_REPLACE_VST2=0 JUCE_PLUGINHOST_VST3=1 JUCE_DISPLAY_SPLASH_SCREEN=0)
 target_link_libraries(Twinlane

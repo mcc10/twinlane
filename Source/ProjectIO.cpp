@@ -100,7 +100,7 @@ void saveSong (const Song& s, juce::OutputStream& out)
         ValueTree v ("TRACK");
         v.setProperty ("name", t.name, nullptr).setProperty ("num", t.num, nullptr).setProperty ("den", t.den, nullptr).setProperty ("cols", t.cols, nullptr).setProperty ("wide", t.wide, nullptr).setProperty ("codeColumn", t.codeColumn, nullptr)
          .setProperty ("mute", t.mute, nullptr).setProperty ("solo", t.solo, nullptr).setProperty ("trig", t.triggers, nullptr)
-         .setProperty ("audio", t.audio, nullptr).setProperty ("own", t.recordOwnOutput, nullptr).setProperty ("ownCode", t.recordCode, nullptr)
+         .setProperty ("audio", t.audio, nullptr).setProperty ("own", t.recordOwnOutput, nullptr).setProperty ("ownCode", t.recordCode, nullptr).setProperty ("direct", t.direct, nullptr)
          .setProperty ("ownBpm", t.ownBpm, nullptr).setProperty ("bpm", t.bpm, nullptr).setProperty ("sync", t.sync, nullptr)
          .setProperty ("over", t.overflow, nullptr).setProperty ("overTo", t.sendTo, nullptr).setProperty ("overEnd", t.sendToEnd, nullptr).setProperty ("group", t.group, nullptr);
         if (t.part.as != 0 || t.part.tuning != 0 || t.part.strings.isNotEmpty()) v.setProperty ("partAs", t.part.as, nullptr).setProperty ("partTuning", t.part.tuning, nullptr).setProperty ("partStrings", t.part.strings, nullptr);
@@ -219,7 +219,7 @@ std::shared_ptr<Song> loadSong (juce::InputStream& in)
         {
             auto& t = s->tracks[(size_t) ti++];
             t.name = v["name"].toString(); t.num = juce::jlimit (1, 64, (int) v["num"]); t.den = juce::jlimit (1, 64, (int) v["den"]); t.cols = juce::jlimit (1, kCols, (int) v["cols"]); t.wide = v["wide"]; t.codeColumn = v["codeColumn"];
-            t.mute = v["mute"]; t.solo = v["solo"]; t.triggers = v["trig"]; t.audio = v["audio"]; t.recordOwnOutput = v["own"]; t.recordCode = v["ownCode"];
+            t.mute = v["mute"]; t.solo = v["solo"]; t.triggers = v["trig"]; t.audio = v["audio"]; t.recordOwnOutput = v["own"]; t.recordCode = v["ownCode"]; t.direct = v["direct"];
             t.ownBpm = v["ownBpm"]; t.bpm = juce::jlimit (5.0, 999.0, (double) v["bpm"]); t.sync = v["sync"];
             t.overflow = juce::jlimit (0, 2, (int) v["over"]); t.sendTo = juce::jmax (0, (int) v["overTo"]); t.sendToEnd = v["overEnd"]; t.group = juce::jlimit (-1, kGroups - 1, (int) v.getProperty ("group", -1));
             for (int p = 0; p < kParams; ++p) t.params[(size_t) p] = juce::jlimit (0.0f, 1.0f, (float) v.getProperty (Identifier ("p" + String (p)), paramDefault (p)));
@@ -505,32 +505,32 @@ static juce::int64 overhang (const Song& s, double rate)
     return (juce::int64) std::min (most, rate * 600);
 }
 
-int exportStems (const Song& s, const juce::File& folder, double rate)
+int exportFiles (const Song& whole, const juce::File& folder, double rate, const ExportJob& job, const std::function<void (String)>& progress)
 {
-    folder.createDirectory();
-    const auto frames = (juce::int64) (songLines (s) * samplesPerLine (s, rate));
-    // Let echoes and reverb ring out past the end, then trim the silence.
-    auto render = [&] (std::shared_ptr<Song> song, int channels = 2)
+    folder.createDirectory(); int written = 0; auto want = [&job] (int t) { return job.tracks.empty() || std::find (job.tracks.begin(), job.tracks.end(), t) != job.tracks.end(); }; bool all = true; for (int t : whole.layout) all &= want (t);
+    std::vector<std::pair<String, std::vector<int>>> parts; if (job.patterns.empty()) parts.push_back ({ {}, whole.order }); else if (job.each) for (int k : job.patterns) parts.push_back ({ " - Pattern " + String (k + 1), { k } }); else parts.push_back ({ {}, job.patterns });
+    for (auto& [suffix, order] : parts)
     {
-        auto b = renderOffline (song, rate, true, 0, frames, usesTails (*song) ? (juce::int64) (rate * 12) + overhang (*song, rate) : 0, channels);
-        int end = b.getNumSamples();
-        while (end - 1024 > (int) frames && b.getMagnitude (end - 1024, 1024) < 1.0e-4f) end -= 1024;
-        b.setSize (channels, end, true);
-        return b;
-    };
-    int written = 0;
-    if (writeWav (folder.getChildFile ("00 Mix.wav"), render (std::make_shared<Song> (s)), rate)) ++written;
-    bool behind = false; for (int t : s.layout) { behind |= s.tracks[(size_t) t].params[pSurround] > 0; for (auto& p : s.patterns) for (auto& q : p->tracks[(size_t) t].curves[pSurround]) behind |= q.v > 0; }
-    if (behind && writeWav (folder.getChildFile ("00 Mix 5.1.wav"), render (std::make_shared<Song> (s), 6), rate)) ++written; // six channels: left, right, centre, sub, left and right surround
-    for (int t : s.layout)
-    {
-        auto c = std::make_shared<Song> (s);
-        for (int k = 0; k < kTracks; ++k) { c->tracks[(size_t) k].solo = false; if (k != t) c->tracks[(size_t) k].mute = true; } for (auto& g : c->groups) g.solo = false;
-        auto b = render (c);
-        if (b.getMagnitude (0, b.getNumSamples()) > 1.0e-5f && writeWav (folder.getChildFile (safeName (s.posOf (t), s.tracks[(size_t) t].name) + ".wav"), b, rate)) ++written;
+        Song s (whole); s.order = order; const auto frames = (juce::int64) (songLines (s) * samplesPerLine (s, rate)); auto say = [&] (const String& n) { if (progress) progress ("Writing " + n + suffix); };
+        auto render = [&] (std::shared_ptr<Song> song, int channels = 2) // echoes and reverb ring out past the end, then the silence is cut
+        {
+            auto b = renderOffline (song, rate, true, 0, frames, usesTails (*song) ? (juce::int64) (rate * 12) + overhang (*song, rate) : 0, channels); int end = b.getNumSamples(); while (end - 1024 > (int) frames && b.getMagnitude (end - 1024, 1024) < 1.0e-4f) end -= 1024; b.setSize (channels, end, true); return b;
+        };
+        if (job.mix)
+        {
+            auto m = std::make_shared<Song> (s); if (! all) for (int t = 0; t < kTracks; ++t) if (! want (t)) m->tracks[(size_t) t].mute = true; say ("the mix"); if (writeWav (folder.getChildFile ("00 Mix" + suffix + ".wav"), render (m), rate)) ++written;
+            bool behind = false; for (int t : s.layout) if (want (t)) { behind |= s.tracks[(size_t) t].params[pSurround] > 0; for (auto& p : s.patterns) for (auto& q : p->tracks[(size_t) t].curves[pSurround]) behind |= q.v > 0; } if (behind && writeWav (folder.getChildFile ("00 Mix 5.1" + suffix + ".wav"), render (m, 6), rate)) ++written; // left, right, centre, sub, left and right surround
+        }
+        if (job.stems) for (int t : s.layout) if (want (t)) for (int half = job.split ? 0 : -1; half < (job.split ? 2 : 0); ++half)
+        {
+            auto c = std::make_shared<Song> (s); for (int k = 0; k < kTracks; ++k) { c->tracks[(size_t) k].solo = false; if (k != t) c->tracks[(size_t) k].mute = true; } for (auto& g : c->groups) g.solo = false; auto& tr = c->tracks[(size_t) t]; if (half == 0) tr.audio = false; if (half == 1) tr.triggers = false; if (! job.tracks.empty()) tr.mute = false; // you asked for it by name
+            if (job.dry) { for (auto& x : tr.fx) x.clear(); tr.group = -1; c->master.fx.clear(); } const auto name = safeName (s.posOf (t), s.tracks[(size_t) t].name) + (half == 0 ? " grid" : half == 1 ? " twinlane" : ""); say (name); auto b = render (c); if (b.getMagnitude (0, b.getNumSamples()) > 1.0e-5f && writeWav (folder.getChildFile (name + suffix + ".wav"), b, rate)) ++written;
+        }
+        if (job.midi) { say ("MIDI"); if (suffix.isEmpty()) written += exportMidi (s, folder, midiPerTrack, job.tracks); else written += exportMidi (s, folder.getChildFile ("MIDI" + suffix), midiPerTrack, job.tracks); }
     }
     return written;
 }
+int exportStems (const Song& s, const juce::File& folder, double rate) { return exportFiles (s, folder, rate, {}); }
 
 InstPtr makeInstrument (SamplePtr s)
 {

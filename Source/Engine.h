@@ -95,6 +95,7 @@ public:
     void setSong (SongPtr);                       // message thread
     void process (juce::AudioBuffer<float>& out, const juce::AudioBuffer<float>& in,
                   const juce::MidiBuffer& midi, const HostInfo& host);
+    static constexpr int kDirect = 16; std::array<std::array<float*, 2>, kDirect> direct {}; // in a DAW: an output for each of the first tracks, by place, after its fader and effects. Set before process()
     // More keyboards, each with its own place to play: set these before process().
     // Which pad of a rack each key of the controller plays: by channel * 128 + note, -1 for none. It belongs to the controller, not to a rack,
     // so a rack's patterns stay as they are when it changes.
