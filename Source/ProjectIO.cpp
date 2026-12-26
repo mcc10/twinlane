@@ -92,7 +92,7 @@ void saveSong (const Song& s, juce::OutputStream& out)
     for (auto& t : s.tracks)
     {
         ValueTree v ("TRACK");
-        v.setProperty ("name", t.name, nullptr).setProperty ("num", t.num, nullptr).setProperty ("den", t.den, nullptr).setProperty ("cols", t.cols, nullptr).setProperty ("wide", t.wide, nullptr)
+        v.setProperty ("name", t.name, nullptr).setProperty ("num", t.num, nullptr).setProperty ("den", t.den, nullptr).setProperty ("cols", t.cols, nullptr).setProperty ("wide", t.wide, nullptr).setProperty ("codeColumn", t.codeColumn, nullptr)
          .setProperty ("mute", t.mute, nullptr).setProperty ("solo", t.solo, nullptr).setProperty ("trig", t.triggers, nullptr)
          .setProperty ("audio", t.audio, nullptr).setProperty ("own", t.recordOwnOutput, nullptr).setProperty ("ownCode", t.recordCode, nullptr)
          .setProperty ("ownBpm", t.ownBpm, nullptr).setProperty ("bpm", t.bpm, nullptr).setProperty ("sync", t.sync, nullptr)
@@ -212,7 +212,7 @@ std::shared_ptr<Song> loadSong (juce::InputStream& in)
         if (v.hasType ("TRACK") && ti < kTracks)
         {
             auto& t = s->tracks[(size_t) ti++];
-            t.name = v["name"].toString(); t.num = juce::jlimit (1, 64, (int) v["num"]); t.den = juce::jlimit (1, 64, (int) v["den"]); t.cols = juce::jlimit (1, kCols, (int) v["cols"]); t.wide = v["wide"];
+            t.name = v["name"].toString(); t.num = juce::jlimit (1, 64, (int) v["num"]); t.den = juce::jlimit (1, 64, (int) v["den"]); t.cols = juce::jlimit (1, kCols, (int) v["cols"]); t.wide = v["wide"]; t.codeColumn = v["codeColumn"];
             t.mute = v["mute"]; t.solo = v["solo"]; t.triggers = v["trig"]; t.audio = v["audio"]; t.recordOwnOutput = v["own"]; t.recordCode = v["ownCode"];
             t.ownBpm = v["ownBpm"]; t.bpm = juce::jlimit (5.0, 999.0, (double) v["bpm"]); t.sync = v["sync"];
             t.overflow = juce::jlimit (0, 2, (int) v["over"]); t.sendTo = juce::jmax (0, (int) v["overTo"]); t.sendToEnd = v["overEnd"]; t.group = juce::jlimit (-1, kGroups - 1, (int) v.getProperty ("group", -1));

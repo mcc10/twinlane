@@ -279,6 +279,8 @@ Both are under + Add effect > Tone, level and pitch, and look 1.5 ms ahead, so n
 
 ## Code lane
 
+(The lane shows by itself on tracks that have clips. To see it on others, or on every track, use the track's **...** menu > **Code column**.)
+
 A track with code clips has a third lane, to the right of its twinlane, that starts and stops them as the song plays.
 
 - Click an empty step and choose a clip or **Stop the clip**. Shift-click repeats the last choice, right-click clears.

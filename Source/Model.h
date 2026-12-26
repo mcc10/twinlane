@@ -400,7 +400,7 @@ struct Track
     CodeCells code;
     // The lane's clock. Ratio mode follows the master BPM; otherwise it runs at its own BPM.
     // `sync` restarts the lane with the master pattern; without it the lane drifts freely.
-    int num = 1, den = 1, cols = 1; bool wide = false; // wide: show every setting even with several note columns
+    int num = 1, den = 1, cols = 1; bool wide = false, codeColumn = false; /* show the code column even without clips */ // wide: show every setting even with several note columns
     bool compact() const { return cols > 1 && ! wide; } int stride() const { return compact() ? 8 : 18; } // characters across a note column: note and velocity, or everything
     static int settle (int s) { return s < 3 ? 0 : s < 5 ? s : 4; } // the nearest setting that a compact column shows
     bool ownBpm = false, sync = true;

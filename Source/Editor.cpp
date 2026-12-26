@@ -127,7 +127,7 @@ int PatternView::walk (int track, int group, Lay& out) const
     for (size_t i = 0; i < o.size(); ++i)
     {
         const auto& tr = s.tracks[(size_t) o[i]]; const auto* g = s.groupOf (o[i]);
-        Lay l { x, (int) ((tr.stride() * tr.cols + 3) * cw) + 8, 74, p.ui.curve[(size_t) o[i]] >= 0 ? 70 : 0, 0, false }; if (tr.code.any() || ! p.pattern().tracks[(size_t) o[i]].code.empty()) l.code = 50; l.w = l.trig + l.audio + l.code + l.curve + 6;
+        Lay l { x, (int) ((tr.stride() * tr.cols + 3) * cw) + 8, 74, p.ui.curve[(size_t) o[i]] >= 0 ? 70 : 0, 0, false }; if (everyCode || tr.codeColumn || tr.code.any() || ! p.pattern().tracks[(size_t) o[i]].code.empty()) l.code = 50; l.w = l.trig + l.audio + l.code + l.curve + 6;
         if (g && g->folded) { l.folded = true; l.trig = l.audio = l.code = l.curve = l.w = 0; } // only the group's lane is left
         if (o[i] == track) { out = l; return x; } x += l.w;
         if (g && (i + 1 == o.size() || s.tracks[(size_t) o[i + 1]].group != tr.group)) { Lay q { x, 124, 0, p.ui.groupCurve[(size_t) tr.group] >= 0 ? 70 : 0, 0, g->folded }; q.w = q.trig + q.curve + 6; if (tr.group == group) { out = q; return x; } x += q.w; }
@@ -306,6 +306,7 @@ void PatternView::trackMenu (int t)
     if (sel.getWidth() > 1) grp.addItem ("New group from the " + String (sel.getWidth()) + " selected tracks", free >= 0, false, [this, sel, free] { const auto lay2 = p.song().layout; for (int k = sel.getX(); k < sel.getRight(); ++k) p.setGroup (lay2[(size_t) k], free); anchorLine = -1; });
     grp.addItem ("New group", free >= 0, false, [this, t, free] { p.setGroup (t, free); });
     for (int k = 0; k < kGroups; ++k) if (s.groups[(size_t) k].used) grp.addItem (s.groups[(size_t) k].name, true, g == k, [this, t, k, g] { p.setGroup (t, g == k ? -1 : k); });
+    { const auto& x = s.tracks[(size_t) t]; const bool has = x.code.any() || ! p.pattern().tracks[(size_t) t].code.empty(); PopupMenu c; c.addItem ("On this track", ! everyCode && ! has, everyCode || has || x.codeColumn, [this, t] { p.edit ([t] (Song& q) { auto& w = q.tracks[(size_t) t].codeColumn; w = ! w; }); resized(); repaint(); }); c.addItem ("On every track", true, everyCode, [this] { everyCode = ! everyCode; settings().setValue ("codeColumns", everyCode); resized(); repaint(); }); m.addSubMenu ("Code column", c); }
     m.addItem ("Add track to the right", room, false, [this, at] { p.addTrack (at + 1); showCursor(); }); m.addItem ("Duplicate", room, false, [this, t] { p.duplicateTrack (t); showCursor(); });
     m.addItem ("Move left", at > 0, false, [this, t] { p.moveTrack (t, -1); showCursor(); }); m.addItem ("Move right", at + 1 < (int) s.layout.size(), false, [this, t] { p.moveTrack (t, 1); showCursor(); });
     m.addSubMenu (g >= 0 ? "Group: " + s.groups[(size_t) g].name : String ("Group"), grp); if (g >= 0) m.addItem ("Take out of " + s.groups[(size_t) g].name, [this, t] { p.setGroup (t, -1); resized(); }); m.addItem ("Rename...", [this, t] { ask ("Track name", {}, p.song().tracks[(size_t) t].name, [this, t] (String n) { p.edit ([&] (Song& x) { x.tracks[(size_t) t].name = n; }); }); });
@@ -454,7 +455,7 @@ void PatternView::codeSteps (juce::Graphics& g, int t, Lay l)
 void PatternView::codeStepMenu (int t, int line)
 {
     PopupMenu m; const auto& texts = p.song().codeOf (t).text; const auto* c = p.pattern().tracks[(size_t) t].codeAt (line); m.addSectionHeader (p.song().tracks[(size_t) t].name + ", step " + String (line)); auto put = [this, t, line] (int clip) { return [this, t, line, clip] { lastClip = clip; p.editTrack (t, [&] (PatternTrack& x, int) { x.setCode (line, clip); }); codeTrack = t; codeAt = line; if (auto* ed = getParentComponent()) ed->grabKeyboardFocus(); repaint(); }; };
-    for (int k = 0; k < kClips; ++k) m.addItem ("Start " + clipLabel (texts[(size_t) k], k).replaceSection (0, 1, "c"), texts[(size_t) k].containsNonWhitespaceChars(), c && c->clip == k, put (k)); m.addItem ("Stop the clip", true, c && c->clip < 0, put (-1));
+    for (int k = 0; k < kClips; ++k) m.addItem ("Start " + clipLabel (texts[(size_t) k], k).replaceSection (0, 1, "c"), texts[(size_t) k].containsNonWhitespaceChars(), c && c->clip == k, put (k)); m.addItem ("Stop the clip", true, c && c->clip < 0, put (-1)); if (! p.song().codeOf (t).any()) { m.addSeparator(); m.addItem ("Write a clip for this track first...", [this, t] { if (onCode) onCode (t); }); }
     m.addSeparator(); m.addItem ("Clear this step", c != nullptr, false, [this, t, line] { p.editTrack (t, [&] (PatternTrack& x, int) { x.clearCode (line); }); repaint(); }); m.addItem ("Clear the code lane in this pattern", ! p.pattern().tracks[(size_t) t].code.empty(), false, [this, t] { p.editTrack (t, [] (PatternTrack& x, int) { x.code.clear(); }); repaint(); }); m.addItem ("Edit this channel's clips", [this, t] { if (onCode) onCode (t); }); m.showMenuAsync (PopupMenu::Options());
 }
 
