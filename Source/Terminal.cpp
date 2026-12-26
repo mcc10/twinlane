@@ -4,13 +4,13 @@ using namespace tl; using juce::String; using juce::PopupMenu; using juce::Recta
 
 // The main SuperCollider terminal, playing into the master channel. Its documents are tabs, as in the SuperCollider IDE.
 // They are kept in the song. One that came from a file, or was saved to one, also belongs to that file.
-static const char* const kHello = "// A full SuperCollider terminal. Everything here plays into the master channel.\n// Ctrl+Enter runs the selection, the ( block ) around the cursor, or the line.\n// On a comment or an empty line it runs the next code below.\n// Ctrl+.  stops all code.   SoundIn.ar([0, 1]) is your audio input.\n// Ctrl+N makes a new document, Ctrl+O opens a file, Ctrl+S saves.\n\n{ SinOsc.ar([220, 221], 0, 0.1) }.play;\n\n(\nPbind(\n\t\\instrument, \\cc_bass, \\scale, Scale.minor, \\octave, 3,\n\t\\degree, Pseq([0, 3, 4, 7], inf), \\dur, 0.5\n).play;\n)\n";
+static const char* const kHello = "// A full SuperCollider terminal. It plays into the master channel, or the one you choose under To.\n// Ctrl+Enter runs the selection, the ( block ) around the cursor, or the line.\n// On a comment or an empty line it runs the next code below.\n// Ctrl+.  stops all code.   SoundIn.ar([0, 1]) is your audio input.\n// Ctrl+N makes a new document, Ctrl+O opens a file, Ctrl+S saves.\n\n{ SinOsc.ar([220, 221], 0, 0.1) }.play;\n\n(\nPbind(\n\t\\instrument, \\cc_bass, \\scale, Scale.minor, \\octave, 3,\n\t\\degree, Pseq([0, 3, 4, 7], inf), \\dur, 0.5\n).play;\n)\n";
 
 struct Terminal : juce::Component, juce::Timer, juce::KeyListener
 {
     struct Doc // an open document
     {
-        String name, file, onDisk; juce::Time stamp; CodeBox box; bool changed() const { return file.isNotEmpty() && box.doc.getAllContent() != onDisk; }
+        String name, file, onDisk; int channel = -1; juce::Time stamp; CodeBox box; bool changed() const { return file.isNotEmpty() && box.doc.getAllContent() != onDisk; }
         String title() const { return file.isNotEmpty() ? juce::File (file).getFileName() : name; }
     };
     struct Tabs : juce::Component, juce::SettableTooltipClient
@@ -46,8 +46,9 @@ struct Terminal : juce::Component, juce::Timer, juce::KeyListener
 
     explicit Terminal (Processor& q) : p (q)
     {
-        for (juce::Component* c : { (juce::Component*) &tabs, (juce::Component*) &log, (juce::Component*) &run, (juce::Component*) &all, (juce::Component*) &stop, (juce::Component*) &sound, (juce::Component*) &clear, (juce::Component*) &open, (juce::Component*) &saveB, (juce::Component*) &synths, (juce::Component*) &power, (juce::Component*) &help }) addAndMakeVisible (c);
+        for (juce::Component* c : { (juce::Component*) &tabs, (juce::Component*) &log, (juce::Component*) &run, (juce::Component*) &all, (juce::Component*) &stop, (juce::Component*) &sound, (juce::Component*) &clear, (juce::Component*) &open, (juce::Component*) &saveB, (juce::Component*) &synths, (juce::Component*) &power, (juce::Component*) &help, (juce::Component*) &to }) addAndMakeVisible (c);
         sound.setTooltip ("Silences what this terminal plays. It runs on unheard and comes back in its place. Clips are not touched"); sound.onClick = [this] { p.setTerminalOff (! p.terminalOff); }; help.setTooltip ("Or put the cursor on a word and press Ctrl+D"); help.onClick = [this] { showHelp (p, {}); }; open.setTooltip ("Opens files, each in its own tab  (Ctrl+O)"); saveB.setTooltip ("Saves this document as a file  (Ctrl+S, or Ctrl+Shift+S for a new name). All documents are also kept in the song");
+        to.setTooltip ("The channel this document plays into: through its fader and effects, and in its tempo. Each document has its own. What plays already stays where it is"); to.onClick = [this] { toMenu(); };
         run.onClick = [this] { go (box().block()); }; all.onClick = [this] { go (box().doc.getAllContent()); }; stop.onClick = [this] { p.code.eval ("CmdPeriod.run"); }; clear.onClick = [this] { p.code.log.clear(); ++p.code.logCount; };
         synths.setTooltip ("Opens the synth workstation: instruments with sliders, presets, morphing and a step sequencer. It is a SuperCollider file, workstation.scd, so you can change it");
         synths.onClick = [this]
@@ -73,7 +74,7 @@ struct Terminal : juce::Component, juce::Timer, juce::KeyListener
         for (auto& x : m.docs)
         {
             const juce::File f = juce::File::isAbsolutePath (x.file) ? juce::File (x.file) : juce::File(); const bool there = f.existsAsFile() && f.hasFileExtension ("scd;sc;txt"); const auto disk = there ? read (f) : String();
-            const bool clean = x.text.hashCode64() == x.saved; auto* d = make (x.name, there && clean ? disk : x.text, there ? x.file : String()); if (there) d->onDisk = disk; else if (x.file.isNotEmpty()) d->name = f.getFileName(); // a file that is gone: its text is still in the song
+            const bool clean = x.text.hashCode64() == x.saved; auto* d = make (x.name, there && clean ? disk : x.text, there ? x.file : String()); d->channel = x.channel; if (there) d->onDisk = disk; else if (x.file.isNotEmpty()) d->name = f.getFileName(); // a file that is gone: its text is still in the song
         }
         if (docs.isEmpty()) make ("Main", m.notebook.isNotEmpty() ? m.notebook : String::fromUTF8 (kHello)); now = -1; pick (juce::jlimit (0, docs.size() - 1, m.doc));
     }
@@ -118,11 +119,17 @@ struct Terminal : juce::Component, juce::Timer, juce::KeyListener
     }
     void keep() // into the song
     {
-        if (songWas != p.songsOpened) return; std::vector<Song::CodeText> v; for (auto* d : docs) { Song::CodeText x; x.name = d->name; x.file = d->file; x.text = d->box.doc.getAllContent(); x.saved = d->file.isNotEmpty() ? d->onDisk.hashCode64() : 0; v.push_back (x); }
+        if (songWas != p.songsOpened) return; std::vector<Song::CodeText> v; for (auto* d : docs) { Song::CodeText x; x.name = d->name; x.channel = d->channel; x.file = d->file; x.text = d->box.doc.getAllContent(); x.saved = d->file.isNotEmpty() ? d->onDisk.hashCode64() : 0; v.push_back (x); }
         const auto& m = p.song().master; if (v != m.docs || now != m.doc) p.edit ([&] (Song& s) { s.master.docs = v; s.master.doc = now; s.master.notebook = {}; }, false);
     }
 
-    void go (const String& c) { if (! c.containsNonWhitespaceChars()) return; if (p.code.state != CodeBridge::ready) { waiting = c; if (p.code.state != CodeBridge::starting) p.startCode(); return; } waiting = {}; keep(); p.code.eval (c); }
+    void go (const String& c) { if (! c.containsNonWhitespaceChars()) return; if (p.code.state != CodeBridge::ready) { waiting = c; if (p.code.state != CodeBridge::starting) p.startCode(); return; } waiting = {}; keep(); const int ch = channel(); if (ch < 0) p.code.eval (c); else p.code.eval (c, ch); }
+    int channel() const { const int c = now >= 0 && now < docs.size() ? docs[now]->channel : -1; return c >= 0 && p.song().has (c) ? c : -1; } // a track that is gone: the master
+    String channelText (int c) const { return c < 0 ? String ("Master") : String (p.song().posOf (c) + 1) + "  " + p.song().tracks[(size_t) c].name; }
+    void toMenu()
+    {
+        PopupMenu m; const int is = channel(); auto put = [me = juce::Component::SafePointer<Terminal> (this)] (int c) { if (me) { me->docs[me->now]->channel = c; me->keep(); } }; m.addSectionHeader ("Play this document into"); m.addItem ("Master", true, is < 0, [put] { put (-1); }); m.addSeparator(); for (int t : p.song().layout) m.addItem (channelText (t), true, is == t, [put, t] { put (t); }); m.showMenuAsync (PopupMenu::Options().withTargetComponent (to));
+    }
     bool keyPressed (const juce::KeyPress& k, juce::Component*) override
     {
         const auto m = k.getModifiers(); if (! m.isCommandDown()) return false; const int c = k.getKeyCode() >= 'a' && k.getKeyCode() <= 'z' ? k.getKeyCode() - 32 : k.getKeyCode();
@@ -131,10 +138,10 @@ struct Terminal : juce::Component, juce::Timer, juce::KeyListener
     void timerCallback() override
     {
         if (songWas != p.songsOpened) fetch(); log.show (p); sound.setButtonText (p.terminalOff ? "Off" : "On"); sound.setToggleState (! p.terminalOff, juce::dontSendNotification); const auto s = p.code.state; if (s == CodeBridge::ready && waiting.isNotEmpty()) go (waiting); else if (s == CodeBridge::missing || s == CodeBridge::failed) waiting = {};
-        run.setButtonText (waiting.isNotEmpty() ? "Runs when ready" : "Run  (Ctrl+Enter)"); power.setVisible (s != CodeBridge::ready); power.setEnabled (s != CodeBridge::starting); power.setButtonText (s == CodeBridge::starting ? "Starting..." : s == CodeBridge::missing ? "SuperCollider was not found. Look again" : "Start SuperCollider"); if (++n % 45 == 0) { refreshFiles(); keep(); }
+        to.setButtonText ("To: " + channelText (channel())); to.setColour (Btn::textColourOffId, channel() < 0 ? col::text : col::inst); run.setButtonText (waiting.isNotEmpty() ? "Runs when ready" : "Run  (Ctrl+Enter)"); if (power.isVisible() != (s != CodeBridge::ready)) { power.setVisible (s != CodeBridge::ready); resized(); } power.setEnabled (s != CodeBridge::starting); power.setButtonText (s == CodeBridge::starting ? "Starting..." : s == CodeBridge::missing ? "SuperCollider was not found. Look again" : "Start SuperCollider"); if (++n % 45 == 0) { refreshFiles(); keep(); }
     }
-    void resized() override { auto r = getLocalBounds().reduced (8); auto t = r.removeFromTop (32).withTrimmedBottom (6); auto put = [&] (juce::Component& c, int w) { c.setBounds (t.removeFromLeft (w)); t.removeFromLeft (4); }; put (run, 130); put (all, 70); put (sound, 44); put (stop, 130); put (clear, 80); put (open, 60); put (saveB, 60); put (synths, 110); put (help, 60); power.setBounds (t); tabs.setBounds (r.removeFromTop (26)); auto l = r.removeFromBottom (r.getHeight() * 2 / 5); r.removeFromBottom (6); if (now >= 0 && now < docs.size()) box().setBounds (r); log.setBounds (l); }
+    void resized() override { auto r = getLocalBounds().reduced (8); auto t = r.removeFromTop (32).withTrimmedBottom (6); auto put = [&] (juce::Component& c, int w) { c.setBounds (t.removeFromLeft (w)); t.removeFromLeft (4); }; put (run, 124); put (all, 62); put (to, 130); put (sound, 40); put (stop, 118); put (clear, 72); put (open, 52); put (saveB, 52); put (synths, 92); put (help, 52); auto tr = r.removeFromTop (26); if (power.isVisible()) power.setBounds (tr.removeFromRight (290).withTrimmedBottom (2)); tabs.setBounds (tr); auto l = r.removeFromBottom (r.getHeight() * 2 / 5); r.removeFromBottom (6); if (now >= 0 && now < docs.size()) box().setBounds (r); log.setBounds (l); }
     void paint (juce::Graphics& g) override { g.fillAll (col::panel); }
-    Processor& p; juce::OwnedArray<Doc> docs; int now = 0, songWas = 0; Tabs tabs { *this }; LogBox log; Btn run { "Run  (Ctrl+Enter)", col::code }, all { "Run all" }, stop { "Stop all  (Ctrl+.)" }, sound { "On", col::code }, clear { "Clear log" }, open { "Open" }, saveB { "Save" }, synths { "Workstation" }, help { "Help" }, power { "" }; std::unique_ptr<juce::FileChooser> chooser; int n = 0; String waiting; // pressed before SuperCollider was up
+    Processor& p; juce::OwnedArray<Doc> docs; int now = 0, songWas = 0; Tabs tabs { *this }; LogBox log; Btn run { "Run  (Ctrl+Enter)", col::code }, all { "Run all" }, stop { "Stop all  (Ctrl+.)" }, sound { "On", col::code }, clear { "Clear log" }, open { "Open" }, saveB { "Save" }, synths { "Workstation" }, help { "Help" }, power { "" }, to { "" }; std::unique_ptr<juce::FileChooser> chooser; int n = 0; String waiting; // pressed before SuperCollider was up
 };
 juce::Component* makeTerminal (Processor& p) { return new Terminal (p); }

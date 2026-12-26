@@ -2,11 +2,37 @@
 using namespace tl; using juce::String; using juce::PopupMenu; using juce::Rectangle; using juce::Colour;
 
 // ---------------------------------------------------------------- editor and log
-juce::CPlusPlusCodeTokeniser& CodeBox::words() { static juce::CPlusPlusCodeTokeniser t; return t; }
+// SuperCollider's words and their colours.
+struct ScWords : juce::CodeTokeniser
+{
+    enum Kind { plain, comment, keyword, className, method, argument, environment, symbol, text, number, op, bracket, kinds };
+    static bool letter (juce::juce_wchar c) { return juce::CharacterFunctions::isLetterOrDigit (c) || c == '_'; }
+    int readNextToken (juce::CodeDocument::Iterator& i) override
+    {
+        const bool after = i.peekPreviousChar() == '.'; i.skipWhitespace(); const auto c = i.nextChar(); if (c == 0) return plain;
+        if (c == '/' && i.peekNextChar() == '/') { i.skipToEndOfLine(); return comment; }
+        if (c == '/' && i.peekNextChar() == '*') { i.skip(); for (int deep = 1; deep > 0 && ! i.isEOF();) { const auto d = i.nextChar(); if (d == '*' && i.peekNextChar() == '/') { i.skip(); --deep; } else if (d == '/' && i.peekNextChar() == '*') { i.skip(); ++deep; } } return comment; } // they can hold each other
+        if (c == '"' || c == '\'') { while (! i.isEOF()) { const auto d = i.nextChar(); if (d == '\\') i.skip(); else if (d == c) break; } return c == '"' ? text : symbol; }
+        if (c == '\\') { while (letter (i.peekNextChar())) i.skip(); return symbol; } if (c == '$') { if (i.nextChar() == '\\') i.skip(); return text; }
+        if (c == '~' && letter (i.peekNextChar())) { while (letter (i.peekNextChar())) i.skip(); return environment; }
+        if (juce::CharacterFunctions::isDigit (c)) { bool dot = false; for (;;) { const auto d = i.peekNextChar(); if (letter (d)) { i.skip(); continue; } if (d == '.' && ! dot) { auto ahead = i; ahead.skip(); if (juce::CharacterFunctions::isDigit (ahead.peekNextChar())) { dot = true; i.skip(); continue; } } if ((d == '-' || d == '+') && (i.peekPreviousChar() == 'e' || i.peekPreviousChar() == 'E')) { i.skip(); continue; } break; } return number; }
+        if (letter (c))
+        {
+            String w = String::charToString (c); while (letter (i.peekNextChar())) w << i.nextChar(); static const juce::StringArray keys { "var", "arg", "classvar", "const", "this", "super", "thisProcess", "thisThread", "thisFunction", "thisFunctionDef", "thisMethod", "currentEnvironment", "topEnvironment", "true", "false", "nil", "inf", "pi", "if", "while", "do", "case", "switch", "for", "forBy", "loop", "fork" };
+            if (juce::CharacterFunctions::isUpperCase (c)) return className; if (i.peekNextChar() == ':' ) { auto ahead = i; ahead.skip(); if (ahead.peekNextChar() != ':') return argument; } if (after) return method; return keys.contains (w) ? keyword : plain;
+        }
+        return String ("()[]{}").containsChar (c) ? bracket : op;
+    }
+    juce::CodeEditorComponent::ColourScheme getDefaultColourScheme() override
+    {
+        juce::CodeEditorComponent::ColourScheme s; const std::pair<const char*, juce::uint32> set[] = { { "Plain", 0xffeeeeee }, { "Comment", 0xff83868c }, { "Keyword", 0xff4d8dff }, { "Class", 0xff8fbcff }, { "Method", 0xffc3d6f7 }, { "Argument", 0xffa8e6b4 }, { "Environment", 0xffff8f93 }, { "Symbol", 0xff62d272 }, { "String", 0xffffb0b2 }, { "Number", 0xff4fe070 }, { "Operator", 0xffb9bcc2 }, { "Bracket", 0xff6d9dff } }; for (auto& [n, v] : set) s.set (n, Colour (v)); return s;
+    }
+};
+juce::CodeTokeniser& CodeBox::words() { static ScWords t; return t; }
 CodeBox::CodeBox() : juce::CodeEditorComponent (doc, &words())
 {
     setFont (juce::Font (juce::FontOptions (juce::Font::getDefaultMonospacedFontName(), 16.0f, juce::Font::plain))); setTabSize (4, false); setColour (backgroundColourId, Colour (0xff141414)); setColour (defaultTextColourId, col::text); setColour (lineNumberBackgroundId, col::panel); setColour (lineNumberTextId, col::dim); setColour (highlightColourId, col::cursor.withAlpha (0.45f)); setColour (juce::CaretComponent::caretColourId, col::cursor);
-    juce::CodeEditorComponent::ColourScheme c; const std::pair<const char*, juce::uint32> set[] = { { "Error", 0xffeeeeee }, { "Comment", 0xff8a8a8a }, { "Keyword", 0xff7db4ff }, { "Operator", 0xffcfcfcf }, { "Identifier", 0xffeeeeee }, { "Integer", 0xff62d272 }, { "Float", 0xff62d272 }, { "String", 0xffff8a8e }, { "Bracket", 0xff4d8dff }, { "Punctuation", 0xffcfcfcf }, { "Preprocessor Text", 0xffeeeeee } }; for (auto& [n, v] : set) c.set (n, Colour (v)); setColourScheme (c);
+    setColourScheme (words().getDefaultColourScheme());
 }
 bool CodeBox::keyPressed (const juce::KeyPress& k)
 {

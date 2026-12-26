@@ -6,7 +6,7 @@ var channels = 33, master = 32, clips = 4, fxRow = 4, beatsPerBar = 4;
 var outs = channels * 2, ins = outs + 2;                 // the first pair of inputs is the audio input
 var chans, shared = Environment.new, pool = IdentityDictionary.new, defCount = 0;
 var epoch = -1, running = false, quantBars = 1, masterGroup, options, tell, evalCode, make, prepare, start, launch;
-var setClock, dest, route, stop, applyFx, busOf, dryOf, makeGroups, regionOf, receive, cue, hush, hushes, busy = false;
+var setClock, dest, route, stop, applyFx, busOf, dryOf, makeGroups, regionOf, receive, cue, hush, hushes, busy = false, terms = IdentityDictionary.new, termGroup, evalIn, termsOff = 0;
 
 // Channel 32 is the master and sits on outputs 0 and 1, so a plain { }.play goes there.
 dest = { |c| chans[c][\to] ? c };                         // the channel a strip's clips play through
@@ -67,7 +67,28 @@ Event.addEventType(\pad, { |server|
 });
 
 // ---------- channels ----------
+// What the main terminal plays into a channel: its sounds have a group of their own, and whatever that group adds to outputs 0 and 1 is moved
+// to the channel. TwinlaneRoute, a class of ours, makes that group the default one for code on the channel's clock, also for what it starts later.
+termGroup = { |c|
+	var kept, before = chans[0][\group];
+	if(terms[c].isNil) {
+		kept = Bus.audio(s, 2);
+		Synth(\tl_keep, [\bus, 0, \to, kept], before, \addBefore);
+		terms[c] = [Group.before(before), Synth(\tl_move, [\bus, 0, \kept, kept, \to, busOf.(c), \open, 1 - termsOff], before, \addBefore), kept];
+		\TwinlaneRoute.asClass.groups[chans[c][\clock]] = terms[c][0];
+	};
+	terms[c][0]
+};
+evalIn = { |c, code|
+	var route = \TwinlaneRoute.asClass, was = TempoClock.default;
+	if(c == master or: { route.isNil }) { code.interpretPrint } {
+		route.now = termGroup.(c); TempoClock.default = chans[c][\clock];
+		{ code.interpretPrint }.protect { route.now = nil; TempoClock.default = was };
+	};
+};
+
 makeGroups = {
+	var used = terms.keys.asArray; terms.do { |x| x[2].free }; terms.clear;
 	masterGroup = Group.tail(s.defaultGroup);
 	chans.do { |ch, c|
 		ch[\group] = if(c == master) { masterGroup } { Group.before(masterGroup) };
@@ -78,6 +99,7 @@ makeGroups = {
 	};
 	chans.do { |ch, c| if(ch[\to].notNil) { ch[\env].use { ~group = chans[ch[\to]][\src] } };
 	};
+	used.do { |c| termGroup.(c) };
 };
 
 // Silences the clips (0) or what a terminal plays (1) and lets it run on underneath, so that it comes back in its place. What drum pads
@@ -88,6 +110,7 @@ hush = { |which, on|
 		var kept = Bus.audio(s, 2), a = Synth(\tl_keep, [\bus, bus, \to, kept], before, \addBefore);
 		[a, if(atEnd) { Synth(\tl_hush, [\bus, bus, \kept, kept], after, \addAfter) } { Synth(\tl_hush, [\bus, bus, \kept, kept], after, \addBefore) }, kept]
 	};
+	if(which == 1) { termsOff = if(on) { 1 } { 0 }; terms.do { |x| x[1].set(\open, 1 - termsOff) } };
 	if(on and: { hushes[which].isNil }) {
 		hushes[which] = if(which == 0) { chans.collect { |ch, c| put.(busOf.(c), ch[\src], ch[\src], true) } } { [put.(busOf.(master), s.defaultGroup, chans[0][\group], false)] };
 	};
@@ -265,6 +288,7 @@ make = {
 	};
 	chans.do { |ch| ch[\env].use { ~master = chans[master][\clock] } };
 	TempoClock.default = chans[master][\clock];
+	\TwinlaneRoute.asClass !? { |r| r.server = s; r.groups = IdentityDictionary.new };
 	makeGroups.value;
 
 	// The song's clocks. `time` is exactly when this beat is heard; code works s.latency ahead of that.
@@ -307,7 +331,7 @@ make = {
 	});
 	receive.('/tl/eval', { |m|                          // the big terminal: a line, a selection or a ( block )
 		var code = File.readAllString(m[0].asString);
-		AppClock.sched(0, { code.interpretPrint; nil });
+		AppClock.sched(0, { evalIn.(m[1] ? master, code); nil });
 	});
 	receive.('/tl/pad', { |m|                           // a drum pad's own code: { |freq, amp| ... } or a SynthDef, made ready so that a hit is instant
 		var slot = m[0], pad = m[1], name = ("tl_pad_" ++ slot ++ "_" ++ pad).asSymbol, func, made, err;
@@ -362,7 +386,7 @@ make = {
 		tell.("allstopped", 0, 0);
 	});
 	// Is a terminal playing patterns in time? Then the song starts on their next bar.
-	SystemClock.sched(0.2, { var now = (chans[master][\clock].queue.size > 1) and: { running.not }; if(now != busy) { busy = now; tell.("busy", 0, if(now) { 1 } { 0 }) }; 0.1 });
+	SystemClock.sched(0.2, { var now = (([master] ++ terms.keys.asArray).any { |c| chans[c][\clock].queue.size > 1 }) and: { running.not }; if(now != busy) { busy = now; tell.("busy", 0, if(now) { 1 } { 0 }) }; 0.1 });
 	tell.("ready", 0, 0, Main.version);
 
 	// Every class and method by name, for the editors' suggestions. A little at a time, so that playing never waits for it.
@@ -406,6 +430,10 @@ s.doWhenBooted({
 		SynthDef(\tl_hush, { |bus, kept, open = 0|
 			var all = In.ar(bus, 2), pads = In.ar(kept, 2), g = EnvGen.kr(Env([1, 0, 1], [0.008, 0.008], \lin, 1), 1 - open, doneAction: 2);
 			ReplaceOut.ar(bus, pads + ((all - pads) * g));
+		}).add;
+		SynthDef(\tl_move, { |bus, kept, to, open = 1|
+			var all = In.ar(bus, 2), pads = In.ar(kept, 2);
+			ReplaceOut.ar(bus, pads); Out.ar(to, (all - pads) * Lag.kr(open, 0.01));
 		}).add;
 		SynthDef(\cc_kick, { |out, amp = 0.5, pan = 0|
 			var env = EnvGen.kr(Env.perc(0.001, 0.25), doneAction: 2);

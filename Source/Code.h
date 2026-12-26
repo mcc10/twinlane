@@ -38,7 +38,7 @@ public:
     void makeReady (int c, int row, const juce::String& code), cue (juce::uint32 epoch, int c, int row, double beat); // for clips that steps start: read ahead, then started on a beat; row -1 stops
     std::map<std::pair<int, int>, juce::String> readied;
     void stop (int channel, int row);
-    void eval (const juce::String& code);
+    void eval (const juce::String& code, int channel = kCodeChannels - 1); // channel: where its sound goes; the last one is the master
     void compileDef (int id, const juce::String& code, const juce::File& out); std::function<void (int id, bool ok, juce::String text)> onDef;
     void sendPad (int slot, int pad, const juce::String& code); // makes a pad's code ready to be hit
     std::map<std::pair<int, int>, juce::String> padCode, padErrors; // what each pad was last given; and what was wrong with it

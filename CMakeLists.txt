@@ -1,5 +1,5 @@
 cmake_minimum_required(VERSION 3.22)
-project(Twinlane VERSION 0.15.0 LANGUAGES C CXX)
+project(Twinlane VERSION 0.15.1 LANGUAGES C CXX)
 # Build the Microsoft runtime in, so the program runs without installing it separately.
 set(CMAKE_MSVC_RUNTIME_LIBRARY "MultiThreaded$<$<CONFIG:Debug>:Debug>")
 set(CMAKE_CXX_STANDARD 20)
@@ -23,7 +23,7 @@ if(NOT NOTES EQUAL 30)
   message(FATAL_ERROR "The Piano folder should hold 30 samples, and has ${NOTES}")
 endif()
 file(GLOB PATCHES CONFIGURE_DEPENDS ${CMAKE_CURRENT_SOURCE_DIR}/PureData/lib/*.pd ${CMAKE_CURRENT_SOURCE_DIR}/PureData/examples/*.pd)
-juce_add_binary_data(TwinlaneData SOURCES ${PATCHES} SuperCollider/twinlane.scd SuperCollider/workstation.scd SuperCollider/library/library.zip SuperCollider/library/plugins.zip ${PIANO})
+juce_add_binary_data(TwinlaneData SOURCES ${PATCHES} SuperCollider/twinlane.scd SuperCollider/TwinlaneRoute.sc SuperCollider/workstation.scd SuperCollider/library/library.zip SuperCollider/library/plugins.zip ${PIANO})
 set_target_properties(TwinlaneData PROPERTIES POSITION_INDEPENDENT_CODE ON)
 
 juce_add_plugin(Twinlane

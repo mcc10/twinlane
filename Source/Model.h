@@ -482,7 +482,7 @@ struct Song
     struct Sheet { juce::String title, composer; int beats = 4, unit = 4, key = 99; bool minor = false, swing = false; } sheet; // key: sharps, minus flats, 99 = work it out
     int nextFx = 1; int newFx (int type) { const int id = nextFx; nextFx += fxIds (type); return id; }
     // Everything goes through the master channel last.
-    struct CodeText { juce::String name, text, file; juce::int64 saved = 0; bool operator== (const CodeText& o) const { return name == o.name && text == o.text && file == o.file && saved == o.saved; } bool operator!= (const CodeText& o) const { return ! (*this == o); } }; // a document in the main terminal; saved: what its file held when it was last saved
+    struct CodeText { juce::String name, text, file; juce::int64 saved = 0; int channel = -1; /* the track it plays into; -1 the master */ bool operator== (const CodeText& o) const { return name == o.name && text == o.text && file == o.file && saved == o.saved && channel == o.channel; } bool operator!= (const CodeText& o) const { return ! (*this == o); } }; // a document in the main terminal; saved: what its file held when it was last saved
     struct Master { std::vector<CodeText> docs; int doc = 0; FxChain fx; float level = 0.8f, codeLevel = 0.8f; bool mute = false; CodeCells code; juce::String notebook; } master; // notebook: the terminal's text in songs from before it had several documents
     CodeCells& codeOf (int t) { return t == kMaster ? master.code : tracks[(size_t) t].code; }
     const CodeCells& codeOf (int t) const { return t == kMaster ? master.code : tracks[(size_t) t].code; }

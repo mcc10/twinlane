@@ -146,7 +146,7 @@ private:
 struct CodeDoc { juce::CodeDocument doc; };
 struct CodeBox : CodeDoc, juce::CodeEditorComponent // a code editor that knows what Ctrl+Enter means
 {
-    CodeBox(); static juce::CPlusPlusCodeTokeniser& words(); std::function<void()> onRun, onEval, onLeave, onPanic; juce::String block(); void paintOverChildren (juce::Graphics&) override;
+    CodeBox(); static juce::CodeTokeniser& words(); std::function<void()> onRun, onEval, onLeave, onPanic; juce::String block(); void paintOverChildren (juce::Graphics&) override;
     bool keyPressed (const juce::KeyPress&) override; void caretPositionMoved() override; void focusLost (FocusChangeType) override; ~CodeBox() override;
     std::function<void (const juce::String& word)> onHelp; std::function<juce::StringArray()> names; juce::String wordAtCaret(); void takeSuggestion(); // see HelpView.cpp
 private:
@@ -282,8 +282,9 @@ class RackView : public juce::Component
 public:
     RackView (Processor&, std::function<void (int key)> automate);
     void showGroup() { sel = tl::kGroupChain; } void showTrack() { if (sel >= tl::kGroupChain) sel = 0; } void showChain (int c) { sel = c; } void addMenu();
-    void paint (juce::Graphics&) override; void resized() override; void refresh();
+    void paint (juce::Graphics&) override; void resized() override; void refresh(); void mouseDown (const juce::MouseEvent&) override;
 private:
+    juce::Rectangle<int> who;
     struct Card : juce::Component
     {
         float shown = 1; Card (RackView&, int id); void paint (juce::Graphics&) override; void resized() override; void update(); void menu(); int height() const;

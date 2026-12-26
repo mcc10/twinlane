@@ -32,6 +32,11 @@ bool& RackView::busMute (Song& s) const { return sel == kMasterChain ? s.master.
 void RackView::paint (juce::Graphics& g)
 {
     g.fillAll (col::panel); g.setColour (col::bg); g.fillRect (port.getBounds());
+    { // whose effects these are
+        const auto& s = p.song(); const int t = p.ui.track, grp = s.tracks[(size_t) t].group; auto tint = grp >= 0 ? PatternView::groupColour (s.groups[(size_t) grp].colour) : col::play; String name = String (s.posOf (t) + 1) + "  " + s.tracks[(size_t) t].name, what = sel == 0 ? "main chain" : chainName (sel);
+        if (sel == kMasterChain) { name = "Master"; what = "everything"; tint = col::play; } else if (sel >= kGroupChain) { name = grp >= 0 ? s.groups[(size_t) grp].name : String ("Group"); what = "the whole group"; } else if (sel >= kPaths) { name = chainName (sel); what = "shared by every track"; tint = col::inst; }
+        const auto ch = chain(); int on = 0; for (auto& x : ch) on += x.on; what << (ch.empty() ? String (",  empty") : ",  " + String (on) + " of " + String (ch.size()) + " on"); g.setColour (tint.withAlpha (0.22f)); g.fillRect (who); g.setColour (tint); g.fillRect (who.withWidth (5)); auto r = who.withTrimmedLeft (14).withTrimmedRight (10); g.setFont (sans (13)); g.setColour (col::text.withAlpha (0.75f)); g.drawText (what, r, juce::Justification::centredRight); g.setFont (sans (17, true)); g.setColour (col::text); g.drawText (name, r.withTrimmedRight (juce::GlyphArrangement::getStringWidthInt (sans (13), what) + 10), juce::Justification::centredLeft);
+    }
     if (chain().empty())
     {
         g.setColour (col::dim); g.setFont (sans (14));
@@ -45,7 +50,7 @@ void RackView::paint (juce::Graphics& g)
 }
 void RackView::resized()
 {
-    auto r = getLocalBounds().reduced (8, 4); auto a = r.removeFromTop (24), b = r.removeFromTop (27).withTrimmedTop (3);
+    auto r = getLocalBounds().reduced (8, 4); who = r.removeFromTop (30); r.removeFromTop (5); auto a = r.removeFromTop (24), b = r.removeFromTop (27).withTrimmedTop (3);
     const int w = (a.getWidth() - 12) / 5; for (int c : { 0, 1, 2, (int) kGroupChain, (int) kGroupChain + 1 }) { tabs[c]->setBounds (a.removeFromLeft (w)); a.removeFromLeft (3); }
     const int w2 = (b.getWidth() - 9) / 4; for (int c = kPaths; c < kGroupChain; ++c) { tabs[c]->setBounds (b.removeFromLeft (w2)); b.removeFromLeft (3); }
     r.removeFromTop (6); auto top = r.removeFromTop (sel >= kPaths ? kRow : 26); add.setBounds (top.removeFromLeft (96).withHeight (26)); top.removeFromLeft (4); bypass.setBounds (top.removeFromLeft (84).withHeight (26)); if (sel >= kPaths) { top.removeFromLeft (8); mute.setBounds (top.removeFromRight (54).withHeight (26)); top.removeFromRight (8); level.setBounds (top); }
@@ -54,8 +59,14 @@ void RackView::resized()
     strip.setSize (cw, std::max (y, 1));
 }
 int RackView::Card::height() const { if (graph) return titleH + 6 + graphH + 30 + 3 * kRow + 8; return titleH + 6 + (int) knobs.size() * kRow + (target.isVisible() ? 26 : 0) + 4; }
+void RackView::mouseDown (const juce::MouseEvent& e) // the name at the top: go to another track
+{
+    if (! who.contains (e.getPosition())) return; juce::PopupMenu m; const auto& s = p.song(); for (int t : s.layout) { int n = 0; for (int c = 0; c < kPaths; ++c) n += (int) s.chain (t, c).size(); m.addItem (String (s.posOf (t) + 1) + "  " + s.tracks[(size_t) t].name + (n > 0 ? "   (" + String (n) + ")" : String()), true, sel < kPaths && t == p.ui.track, [this, t] { p.ui.master = false; p.ui.track = t; p.engine.midiTrack = t; sel = 0; p.sendChangeMessage(); refresh(); resized(); repaint(); }); }
+    m.addSeparator(); m.addItem ("Master", true, sel == kMasterChain, [this] { p.selectMaster(); }); m.showMenuAsync (juce::PopupMenu::Options().withTargetScreenArea (localAreaToGlobal (who)));
+}
 void RackView::refresh()
 {
+    repaint (who);
     const int grp = p.song().tracks[(size_t) p.ui.track].group; if (p.ui.master) sel = kMasterChain; else if (sel >= kGroupChain) { sel = grp < 0 || sel == kMasterChain ? 0 : kGroupChain + grp; } tabs[kGroupChain]->setVisible (grp >= 0);
     String now; now << p.ui.track << "/" << sel << ":"; for (auto& x : chain()) { now << x.id << "." << x.type << " "; if (x.plugin) for (auto& k : x.plugin->knobs) now << k.id << ","; }
     if (sel >= kPaths) now = now.fromFirstOccurrenceOf ("/", false, false); // returns are the same from every track
