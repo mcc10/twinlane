@@ -51,15 +51,20 @@ Velocity, chance, length, cutoff, decay, pan, bend, speed and late by, for one n
 
 This needs SuperCollider installed (supercollider.github.io). Twinlane finds it by itself; its sound engine is built in, so no second audio device opens.
 
-Press **Code**, or **code** on any track. Each track has four clips and an FX cell, and so does the master.
+Press **Code**, or **code** on any track. Each track is a stack of blocks that you build yourself, and so is the master.
 
-- **Out**, at the top of each strip, chooses the track its clips play through: they get that track's FX cell, effects and volume, and keep their own strip's clock. It can be changed while they play.
+- **+ Block** adds an **instrument**, which makes sound, or an **effect**, which changes the channel's sound. A channel holds up to 12 instruments and 8 effects.
+- One instrument plays at a time. Any number of effects can be on: the sound goes through them from the top down.
+- Drag a block to move it, in its own stack or to another channel. Hold Ctrl to copy it. Right-click for more. The x on the chosen block deletes it, and Undo brings it back.
+- An instrument keeps its number wherever it stands. That number starts it from the grid's code column.
+
+- **Out**, at the top of each strip, chooses the track its clips play through: they get that track's effect blocks, effects and volume, and keep their own strip's clock. It can be changed while they play.
 - **Drag a clip** to another cell to move it, or onto another clip to swap them. Hold Ctrl to copy. Steps in the code lane that play it go along.
 - **A clip** ends in a pattern, `Pbind(...)`, or a sound, `{ SinOsc.ar(220, 0, 0.1) }`. One clip plays per track. It starts on the next bar of that track's own clock, so a track at 3:2 plays its code at 3:2.
-- **The FX cell** holds `{ |in| ... }` and changes the track's whole sound: notes, twinlane and clips together. On the master it changes everything.
+- **An effect block** holds `{ |in| ... }` and changes the track's whole sound: notes, twinlane and clips together. On the master it changes everything.
 - **Code that plays by itself**, such as a patch that makes its own synths, runs too, but not on the beat. **Stop** ends it by stopping everything and then bringing the other clips back; what a terminal was playing has to be run again.
 - **Ctrl+Enter** runs the cell. **Shift+Enter** runs just the selection, block or line. **Ctrl+.** stops all code. A mistake never stops what is already playing.
-- **Scenes** launch a whole row. **Examples** has clips to start from, and one made for each of your samples.
+- **Scenes** start the first, second or third instrument of every channel together. **Examples** has clips to start from, and one made for each of your samples.
 - Clips that are on start and stop with Play and Stop, and are saved with the song. **Code level** on the Channel tab sets how loud they are, and can be automated.
 - `~track`, `~bus`, `~clock`, `~master` and `~song` work as in codeclips.scd. So do `cc_kick`, `cc_snare`, `cc_hat`, `cc_bass` and `cc_pad`.
 - Your sample instruments are there by name: `Pbind(\type, \sample, \sample, \amen, \slice, Pseq((0..7), inf), \dur, 0.5)`, with `\loopBeats`, `\rate`, `\pitch`, `\offset`, `\cut`, `\amp` and `\pan`.
@@ -288,7 +293,7 @@ A track with code clips has a third lane, to the right of its twinlane, that sta
 - Click a filled step to pick it. Then drag it up or down, or move it with the up and down keys; with Shift they go a beat at a time. Click it again or press Enter to change it, Delete to remove it, Esc to let go. It never lands on another step.
 - A line runs down from a clip for as long as it plays; red means the clip is empty, broken, or came with the file and has not been run here yet.
 - Clips start on the beat of their own track's clock, so they follow its tempo and ratio. A new clip takes over from the one before it.
-- Starting the song in the middle does not start a clip whose step is already past. The lane starts the four clips of its own track; the master's clips and FX code have no steps.
+- Starting the song in the middle does not start a clip whose step is already past. The lane starts the instruments of its own track; the master's blocks and effect blocks have no steps.
 
 **Stopping:** the Master strip has three states, and the space bar and the Play button at the top left both follow the one that is lit.
 
@@ -416,7 +421,7 @@ Right-click a trigger lane for "Type pattern as text" (`x..xX.or`), bounce to au
 ## Pure Data, and Portal
 Pure Data's engine is inside Twinlane, so patches play without installing anything. To edit them, install Pd from https://puredata.info (free).
 
-- **Instruments:** Sound > New > Pure Data instrument. **Effects:** Add effect > **Portal** > Pure Data, in any chain.
+- **Instruments:** Sound > New > Pure Data instrument. **Effects:** **Add effect**, then type its name. It is a **Portal** there, next to the built-in effects, ready-made stacks and VST3 plug-ins, in any chain.
 - The window lists 51 examples and **My patches**. Pick one and it loads. **Back** returns to the one before. **Save as new** keeps yours; folders you make there become groups in the list.
 - **Open in Pd** makes a copy of your own if it is an example. Each time you save in Pd, the patch changes in Twinlane.
 - **Knobs:** put `tl-knob cutoff 50 8000 800 log Hz` in a patch: name, lowest, highest, start. Add `log` for frequencies and times, `int` for whole numbers. `tl-knob~` gives a smooth signal. Sliders, number boxes, toggles and radios with a receive name become knobs too. The first 15 can be automated and moved by an LFO.

@@ -302,7 +302,7 @@ private:
     void targetMenu (int id); void loadCab (int id); void stack (int which); int slotAt (int y) const; void nudge (int slot, int by);
     Processor& p; std::function<void (int)> automate; int sel = 0, dropAt = -1; juce::String built, laid;
     std::map<int, std::set<int>> resting; Btn bypass { "Bypass all", col::rec }; juce::OwnedArray<Btn> tabs; Btn add { "+ Add effect" }, mute { "Mute", col::rec }; Knob level; int busKey() const { return sel == tl::kMasterChain ? (int) tl::kMasterVolKey : sel >= tl::kGroupChain ? tl::kGroupVolKey + sel - tl::kGroupChain : tl::kReturnVolKey + sel - tl::kPaths; } bool isBus() const { return sel >= tl::kPaths; } float& busLevel (tl::Song&) const; bool& busMute (tl::Song&) const; juce::Viewport port; juce::Component strip; std::vector<std::unique_ptr<Card>> cards;
-    std::unique_ptr<juce::FileChooser> chooser;
+    std::unique_ptr<juce::FileChooser> chooser; std::unique_ptr<juce::Component> finder; struct Finder; // the search over everything that can be added
 };
 
 
@@ -350,8 +350,8 @@ public:
     void mouseDown (const juce::MouseEvent&) override; void mouseWheelMove (const juce::MouseEvent&, const juce::MouseWheelDetails&) override;
     std::function<void()> onClose;
 private:
-    struct Hit { juce::Rectangle<int> r; int channel, row, action; }; enum { pick, launch, halt, scene, muted, stopAll, tape, tapeAll, outTo };
-    void mouseDrag (const juce::MouseEvent&) override; void mouseUp (const juce::MouseEvent&) override; int dragCh = -1, dragRow = -1, overCh = -1, overRow = -1; bool dragging = false; juce::Point<int> dragAt; void outMenu (int channel);
+    struct Hit { juce::Rectangle<int> r; int channel, row, action, at = -1; }; enum { pick, launch, halt, scene, muted, stopAll, tape, tapeAll, outTo, addTo, remove }; // at: its place in the stack
+    void mouseDrag (const juce::MouseEvent&) override; void mouseUp (const juce::MouseEvent&) override; int dragCh = -1, dragRow = -1, overCh = -1, overAt = -1, scrollY = 0, rowsShown = 5; float wheel = 0; int tallest() const, rowsWanted() const; void addMenu (int channel, int at), blockMenu (int channel, int row, int at); bool dragging = false; juce::Point<int> dragAt; void outMenu (int channel);
     int channelAt (int i) const; void help(); void samples();
     Processor& p; CodeBox box; LogBox log; std::vector<Hit> hits; int ch = 0, row = 0, scrollX = 0; juce::Rectangle<int> grid; bool loaded = false; juce::ScrollBar bar { false }; int widest() const; void scrollBarMoved (juce::ScrollBar*, double v) override { scrollX = juce::roundToInt (v); repaint(); }
     Btn run { "Run  (Ctrl+Enter)", col::code }, stop { "Stop" }, when { "" }, after { "" }, power { "" }, examples { "Examples" }, close { "Back to the grid" };

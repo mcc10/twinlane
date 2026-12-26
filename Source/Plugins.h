@@ -28,7 +28,7 @@ public:
     juce::StringArray params (int id) const; int lastTouched (int id) const; // the parameters by name, and the one moved last
     std::shared_ptr<const PluginRef> assign (int id, const PluginRef&, int param, float& value) const; juce::String text (int id, int knob, float v) const;
 
-    juce::PopupMenu menu (bool instruments, std::function<void (juce::PluginDescription)> chosen); void scan (bool everything); juce::String scanning() const; std::function<void()> onScanned;
+    std::vector<juce::PluginDescription> found (bool instruments) const; juce::PopupMenu menu (bool instruments, std::function<void (juce::PluginDescription)> chosen); void scan (bool everything); juce::String scanning() const; std::function<void()> onScanned;
     static bool scanInThisProcess (const juce::StringArray& commandLine); // the helper process: looks at one file, writes what it is, and is gone
     struct Live; struct Window; struct Scanner;
 private:

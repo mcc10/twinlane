@@ -382,15 +382,19 @@ inline juce::String chainName (int c) { return c == kMasterChain ? juce::String 
 // What an audio lane does with a clip that runs past the end of its pattern.
 enum Overflow { ovStay, ovWrap, ovSend }; // cut it off; bring it round to the start; send it on
 
-// SuperCollider code on a channel: a few clips, one of which plays at a time, and an FX cell.
-// The first line, if it is a // comment, is the clip's name.
-constexpr int kClips = 4, kCodeRows = kClips + 1, kFxRow = kClips;
+// Code on a channel: a stack of blocks. Instrument blocks make sound, one of them at a time. Effect blocks change the channel's sound, any number
+// of them, from the top down. A block keeps its number wherever it stands; steps in the code lane start instruments by theirs.
+// The first line, if it is a // comment, is the block's name.
+constexpr int kClips = 12, kFxBlocks = 8, kFxRow = kClips, kCodeRows = kClips + kFxBlocks; inline bool isFxRow (int r) { return r >= kFxRow; }
 struct CodeCells
 {
-    std::array<juce::String, kCodeRows> text; int playing = -1; bool fx = false; int to = -1; /* the channel its clips play through; -1 = its own */ // playing, fx: what runs whenever the song plays
+    std::array<juce::String, kCodeRows> text; int playing = -1; std::array<bool, kFxBlocks> fx {}; int to = -1; /* the channel its instruments play through; -1 = its own */ // playing, fx: what runs whenever the song plays
+    std::vector<int> order { 0, kFxRow };         // the blocks from top to bottom. Use blocks() to read it: that also has any that were only given text
     bool any() const { for (auto& t : text) if (t.containsNonWhitespaceChars()) return true; return false; }
-    bool runs (int row) const { return row == kFxRow ? fx : row == playing; }
-    bool running() const { return playing >= 0 || fx; }
+    bool runs (int row) const { return isFxRow (row) ? fx[(size_t) (row - kFxRow)] : row == playing; } void setFx (int row, bool on) { fx[(size_t) (row - kFxRow)] = on; }
+    bool running() const { if (playing >= 0) return true; for (bool f : fx) if (f) return true; return false; }
+    std::vector<int> blocks() const { auto v = order; size_t at = 0; while (at < v.size() && ! isFxRow (v[at])) ++at; for (int r = 0; r < kCodeRows; ++r) if (text[(size_t) r].isNotEmpty() && std::find (v.begin(), v.end(), r) == v.end()) { if (isFxRow (r)) v.push_back (r); else v.insert (v.begin() + (long) at++, r); } return v; }
+    int freeRow (bool effect) const { const auto v = blocks(); for (int r = effect ? kFxRow : 0; r < (effect ? kCodeRows : kClips); ++r) if (std::find (v.begin(), v.end(), r) == v.end()) return r; return -1; }
     juce::String name (int row) const { const auto l = text[(size_t) row].trimStart().upToFirstOccurrenceOf ("\n", false, false).trim(); return l.startsWith ("//") ? l.substring (2).trim() : l.isEmpty() ? juce::String ("-") : l.substring (0, 18); }
 };
 

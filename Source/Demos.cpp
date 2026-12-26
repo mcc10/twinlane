@@ -99,7 +99,7 @@ std::shared_ptr<Song> bandDemo()
     x.text[0] = "// air\n// Started and stopped by the code lane, next to the notes.\nPbind(\\instrument, \\cc_pad,\n\t\\midinote, Pseq([[52, 59, 67], [48, 55, 64], [55, 62, 71], [50, 57, 66]], inf),\n\t\\dur, 4, \\legato, 0.95, \\amp, 0.07)";
     x.text[1] = "// sparks\n(\nSynthDef(\\paper_spark, { |out, freq = 880, amp = 0.1, pan = 0|\n\tvar env = EnvGen.kr(Env.perc(0.002, 0.35), doneAction: 2);\n\tOut.ar(out, Pan2.ar(SinOsc.ar(freq, SinOsc.ar(freq * 3.01) * env * 1.5) * env, pan, amp));\n}).add;\nPbind(\\instrument, \\paper_spark, \\scale, Scale.minorPentatonic, \\root, 4, \\octave, 6,\n\t\\degree, Pbrown(0, 9, 2), \\dur, Prand([0.25, 0.25, 0.5, Rest(0.25)], inf),\n\t\\pan, Pwhite(-0.7, 0.7), \\amp, Pwhite(0.03, 0.08))\n)";
     x.text[2] = "// sevens\nPbind(\\instrument, \\cc_bass, \\midinote, 28 + Pseq([12, 24, 12, 19, 12, 22, 24], inf),\n\t\\dur, 0.5, \\legato, 0.4, \\amp, 0.16)";
-    x.text[(size_t) kFxRow] = "// room\n{ |in| FreeVerb2.ar(in[0], in[1], 0.35, 0.8, 0.4) }"; x.fx = true;
+    x.text[(size_t) kFxRow] = "// room\n{ |in| FreeVerb2.ar(in[0], in[1], 0.35, 0.8, 0.4) }"; x.setFx (kFxRow, true);
     return s;
 }
 

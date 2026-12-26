@@ -95,7 +95,7 @@ public:
     void startCode();                            // starts SuperCollider if it is not running
     bool allowed (const juce::String& code) const; void allow (const juce::String& code); void feedPads(); bool padsDirty = true; int padState = -1;
     int codeGoesTo (int channel) const { const int t = model.codeOf (channel).to; return t == tl::kMaster || (t >= 0 && model.has (t)) ? t : channel; } // the channel this strip's clips play through
-    void moveClip (int fromChannel, int fromRow, int toChannel, int toRow, bool copy);
+    int addBlock (int channel, bool effect, int at = -1, const juce::String& text = {}); void removeBlock (int channel, int row); int moveBlock (int channel, int row, int toChannel, int at, bool copy);
     void setCodeText (int channel, int row, const juce::String&);
     bool codeRecording (int channel) const { return channel == kMasterTake ? rec.state != recIdle && rec.mix : engine.armed[(size_t) channel] && model.tracks[(size_t) channel].recordCode; }
     static constexpr int kMasterTake = tl::kMaster;

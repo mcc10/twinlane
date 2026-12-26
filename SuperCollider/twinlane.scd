@@ -2,11 +2,11 @@
 // The clip launcher, the sample events and the cc_ sounds follow the user's own codeclips.scd.
 (
 var port = "TWINLANE_PORT".getenv.asInteger, key = "TWINLANE_KEY".getenv.asSymbol;
-var channels = 33, master = 32, clips = 4, fxRow = 4, beatsPerBar = 4;
+var channels = 33, master = 32, fxRow = 12, beatsPerBar = 4;
 var outs = channels * 2, ins = outs + 2;                 // the first pair of inputs is the audio input
 var chans, shared = Environment.new, pool = IdentityDictionary.new, defCount = 0;
 var epoch = -1, running = false, quantBars = 1, masterGroup, options, tell, evalCode, make, prepare, start, launch;
-var setClock, dest, route, stop, applyFx, busOf, dryOf, makeGroups, regionOf, receive, cue, hush, hushes, busy = false, terms = IdentityDictionary.new, termGroup, evalIn, termsOff = 0;
+var setClock, dest, route, stop, applyFx, busOf, dryOf, makeGroups, regionOf, receive, cue, hush, hushes, busy = false, terms = IdentityDictionary.new, termGroup, evalIn, termsOff = 0, sortFx;
 
 // Channel 32 is the master and sits on outputs 0 and 1, so a plain { }.play goes there.
 dest = { |c| chans[c][\to] ? c };                         // the channel a strip's clips play through
@@ -94,7 +94,7 @@ makeGroups = {
 		ch[\group] = if(c == master) { masterGroup } { Group.before(masterGroup) };
 		ch[\src] = Group.head(ch[\group]);
 		ch[\fxGroup] = Group.after(ch[\src]);
-		ch[\fx] = nil; ch[\synth] = nil;
+		ch[\fx] = IdentityDictionary.new; ch[\synth] = nil;
 		ch[\env].use { ~group = ch[\src] };
 	};
 	chans.do { |ch, c| if(ch[\to].notNil) { ch[\env].use { ~group = chans[ch[\to]][\src] } };
@@ -139,7 +139,7 @@ prepare = { |c, code|
 		err = "A clip must end in a pattern or a function. This one gave: " ++ res.class;
 	};
 	if(err.isNil and: { res.isKindOf(Function) } and: { res.def.argNames.notNil } and: { res.def.argNames[0] == \in }) {
-		err = "{ |in| ... } changes a channel's sound, so it belongs in the FX cell";
+		err = "{ |in| ... } changes a channel's sound, so it belongs in an effect block";
 	};
 	if(err.isNil and: { res.isKindOf(Function) }) {
 		name = ("tl_clip" ++ (defCount = defCount + 1)).asSymbol;
@@ -235,7 +235,10 @@ launch = { |c, row, code, armOnly = false|
 	};
 };
 
-applyFx = { |c, code|
+// A channel's effects work on its sound one after another, as their blocks stand.
+sortFx = { |c| var ch = chans[c]; ch[\fxOrder].do { |row| ch[\fx][row] !? { |x| x.moveToTail(ch[\fxGroup]) } } };
+
+applyFx = { |c, row, code|
 	var ch = chans[c], res, err, name, old;
 	#res, err = evalCode.(c, code);
 	if(err.isNil and: { res.isKindOf(Function).not }) { err = "FX must be a function: { |in| ... }" };
@@ -253,12 +256,12 @@ applyFx = { |c, code|
 			}).add;
 		} { |e| err = e.errorString };
 	};
-	if(err.notNil) { tell.("error", c, fxRow, err) } {
+	if(err.notNil) { tell.("error", c, row, err) } {
 		fork {
-			s.sync; old = ch[\fx];
+			s.sync; old = ch[\fx][row];
 			old !? { old.set(\tlgate, 0) };
-			ch[\fx] = Synth.head(ch[\fxGroup], name, [\bus, busOf.(c), \dryBus, dryOf.(c)]);
-			tell.("playing", c, fxRow);
+			ch[\fx][row] = Synth.tail(ch[\fxGroup], name, [\bus, busOf.(c), \dryBus, dryOf.(c)]); sortFx.(c);
+			tell.("playing", c, row);
 		};
 	};
 };
@@ -315,18 +318,19 @@ make = {
 	});
 	receive.('/tl/run', { |m|
 		var c = m[0], row = m[1], code = File.readAllString(m[3].asString);
-		AppClock.sched(0, { if(row == fxRow) { applyFx.(c, code) } { launch.(c, row, code, m[2] > 0) }; nil });
+		AppClock.sched(0, { if(row >= fxRow) { applyFx.(c, row, code) } { launch.(c, row, code, m[2] > 0) }; nil });
 	});
 	receive.('/tl/ready', { |m|                         // a clip that steps in the song start: read once, ahead of time
 		var c = m[0], row = m[1], code = File.readAllString(m[2].asString);
 		AppClock.sched(0, { var made = prepare.(c, code); if(made[2].notNil) { tell.("error", c, row, made[2]) } { chans[c][\cues][row] = made; tell.("cueready", c, row) }; nil });
 	});
+	receive.('/tl/order', { |m| chans[m[0]][\fxOrder] = m.drop(1).asArray; sortFx.(m[0]) });
 	receive.('/tl/route', { |m| route.(m[0], m[1]) });
 	receive.('/tl/cue', { |m| cue.(m[0], m[1], m[2], m[3]) });
 	receive.('/tl/stop', { |m|
 		var ch = chans[m[0]];
 		ch[\gen] = ch[\gen] + 1;
-		if(m[1] == fxRow) { ch[\fx] !? { ch[\fx].set(\tlgate, 0) }; ch[\fx] = nil } { stop.(m[0]); ch[\want] = nil; ch[\made] = nil };
+		if(m[1] >= fxRow) { ch[\fx][m[1]] !? { |x| x.set(\tlgate, 0) }; ch[\fx][m[1]] = nil } { stop.(m[0]); ch[\want] = nil; ch[\made] = nil };
 		tell.("stopped", m[0], m[1]);
 	});
 	receive.('/tl/eval', { |m|                          // the big terminal: a line, a selection or a ( block )
@@ -381,7 +385,7 @@ make = {
 	// Ctrl+. frees everything; put the groups back so the next clip works.
 	CmdPeriod.add({
 		hushes.do { |h| h.do { |x| x[2].free } }; hushes = [nil, nil];
-		chans.do { |ch, c| ch[\token] = ch[\token] + 1; ch[\gen] = ch[\gen] + 1; ch[\player] = nil; ch[\synth] = nil; ch[\fx] = nil; ch[\want] = nil; ch[\made] = nil };
+		chans.do { |ch, c| ch[\token] = ch[\token] + 1; ch[\gen] = ch[\gen] + 1; ch[\player] = nil; ch[\synth] = nil; ch[\fx] = IdentityDictionary.new; ch[\want] = nil; ch[\made] = nil };
 		AppClock.sched(0.1, { s.bind { makeGroups.value }; nil });
 		tell.("allstopped", 0, 0);
 	});

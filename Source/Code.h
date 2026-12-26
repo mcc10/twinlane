@@ -34,7 +34,7 @@ public:
     void run (int channel, int row, const juce::String& code, bool armOnly = false);
     void hush (bool clips, bool terminal); int hushSent = 0; juce::uint32 hushAfter = 0; std::atomic<bool> patterns { false }; // hush: silent, but running on. Call it as often as you like. patterns: a terminal has some going while the song is stopped
     std::array<bool, kCodeChannels> loose {}; // this strip ran code that plays by itself: only stopping everything reaches it
-    void route (int channel, int to); std::array<int, kCodeChannels> routed {}; // where each strip's clips play; sent only when it changes
+    void route (int channel, int to); void setOrder (int channel, const std::vector<int>& blocks); std::array<std::vector<int>, kCodeChannels> ordered; /* which effect works on the sound first */ std::array<int, kCodeChannels> routed {}; // where each strip's clips play; sent only when it changes
     void makeReady (int c, int row, const juce::String& code), cue (juce::uint32 epoch, int c, int row, double beat); // for clips that steps start: read ahead, then started on a beat; row -1 stops
     std::map<std::pair<int, int>, juce::String> readied;
     void stop (int channel, int row);

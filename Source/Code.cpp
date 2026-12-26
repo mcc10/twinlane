@@ -393,7 +393,7 @@ juce::Array<File> CodeBridge::helpFolders()
 void CodeBridge::shutdown()
 {
     keepConfig(); engine.setCode (nullptr); if (session) { session->quitting = true; session->language.kill(); } session.reset(); sent.clear(); padCode.clear(); padErrors.clear(); if (folder != File()) folder.deleteRecursively(); folder = File();
-    state = off; loose.fill (false); for (auto& c : cells) c.fill (stopped);
+    state = off; for (auto& o : ordered) o.clear(); loose.fill (false); for (auto& c : cells) c.fill (stopped);
 }
 File CodeBridge::write (const String& code) { auto f = folder.getChildFile ("c" + String (++fileCount % 64) + ".scd"); f.replaceWithText (code, false, false, "\n"); return f; }
 void CodeBridge::run (int c, int row, const String& code, bool armOnly)
@@ -413,6 +413,7 @@ void CodeBridge::hush (bool clips, bool terminal)
     for (int k = 0; k < 2; ++k) if (((want ^ hushSent) >> k) & 1) { Osc m ("/tl/hush"); m << session->key << k << ((want >> k) & 1); session->send (m.message()); } hushSent = want;
 }
 void CodeBridge::route (int c, int to) { auto& was = routed[(size_t) c]; if (state != ready || was == to) return; was = to; Osc m ("/tl/route"); m << session->key << c << to; session->send (m.message()); }
+void CodeBridge::setOrder (int c, const std::vector<int>& blocks) { std::vector<int> v; for (int r : blocks) if (isFxRow (r)) v.push_back (r); auto& was = ordered[(size_t) c]; if (state != ready || was == v) return; was = v; Osc m ("/tl/order"); m << session->key << c; for (int r : v) m << r; session->send (m.message()); }
 void CodeBridge::cue (juce::uint32 epoch, int c, int row, double beat) { if (state != ready) return; Osc m ("/tl/cue"); m << session->key << (int) epoch << c << row << beat; session->send (m.message()); }
 // "Synth(\mykick)" or just "\mykick" on a pad means: the SynthDef of that name.
 static String padText (const String& c) { String t; for (auto l : juce::StringArray::fromLines (c)) t << l.upToFirstOccurrenceOf ("//", false, false) << "\n"; t = t.trim().trimCharactersAtEnd ("; \n"); if (t.startsWith ("Synth")) { const auto r = t.substring (5).trimStart(); if (r.startsWithChar ('(')) t = r.substring (1).trimStart(); else return c; } if (! t.startsWithChar ('\\')) return c; const auto n = t.substring (1).initialSectionContainingOnly ("abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789_"); const auto rest = t.substring (1 + n.length()).trimStart(); return n.isNotEmpty() && (rest.isEmpty() || rest[0] == ')' || rest[0] == ',') ? "\\" + n : c; }

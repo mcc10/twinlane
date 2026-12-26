@@ -85,6 +85,7 @@ void PluginHost::scan (bool all)
     if (! enabled || (scanner && ! scanner->done)) return; scanner = std::make_unique<Scanner> (*this, all); scanner->folders = folders; scanner->failed = scanner->nowFailed = all ? std::set<String>() : failed; for (auto& d : list.getTypes()) scanner->times[d.fileOrIdentifier] = d.lastFileModTime.toMilliseconds(); scanner->startThread();
 }
 String PluginHost::scanning() const { if (! scanner || scanner->done) return {}; const juce::ScopedLock l (scanner->lock); return scanner->name + "  (" + String (scanner->at.load()) + " of " + String (scanner->count.load()) + ")"; }
+std::vector<juce::PluginDescription> PluginHost::found (bool instruments) const { std::vector<juce::PluginDescription> v; for (auto& d : list.getTypes()) if (d.isInstrument == instruments && File (d.fileOrIdentifier).exists()) v.push_back (d); std::sort (v.begin(), v.end(), [] (auto& a, auto& b) { return a.name.compareIgnoreCase (b.name) < 0; }); return v; }
 juce::PopupMenu PluginHost::menu (bool instruments, std::function<void (juce::PluginDescription)> chosen)
 {
     juce::PopupMenu m; std::map<String, std::vector<juce::PluginDescription>> by; int n = 0; for (auto& d : list.getTypes()) if (d.isInstrument == instruments && File (d.fileOrIdentifier).exists()) { by[d.manufacturerName.isEmpty() ? String ("Other") : d.manufacturerName].push_back (d); ++n; }

@@ -15,14 +15,20 @@ static const StepField stepFields[] = { { "pr", &Step::prob, 1 }, { "ln", &Step:
 
 static void saveCode (ValueTree& v, const CodeCells& c)
 {
-    if (! c.any() && c.to < 0) return; ValueTree k ("CODE"); if (c.to >= 0) k.setProperty ("to", c.to, nullptr); k.setProperty ("playing", c.playing, nullptr).setProperty ("fx", c.fx, nullptr);
-    for (int i = 0; i < kCodeRows; ++i) if (c.text[(size_t) i].isNotEmpty()) k.setProperty (Identifier ("c" + String (i)), c.text[(size_t) i], nullptr);
+    if (! c.any() && c.to < 0 && c.order == CodeCells().order) return; ValueTree k ("CODE"); if (c.to >= 0) k.setProperty ("to", c.to, nullptr); int bits = 0; for (int i = 0; i < kFxBlocks; ++i) bits |= c.fx[(size_t) i] << i; String order; for (int r : c.blocks()) order << r << " "; k.setProperty ("playing", c.playing, nullptr).setProperty ("effects", bits, nullptr).setProperty ("order", order.trim(), nullptr);
+    for (int i = 0; i < kCodeRows; ++i) if (c.text[(size_t) i].isNotEmpty()) k.setProperty (Identifier ("b" + String (i)), c.text[(size_t) i], nullptr);
     v.appendChild (k, nullptr);
 }
 static void loadCode (const ValueTree& v, CodeCells& c)
 {
     const auto k = v.getChildWithName ("CODE"); if (! k.isValid()) return;
-    c.playing = juce::jlimit (-1, kClips - 1, (int) k["playing"]); c.fx = k["fx"]; c.to = k.hasProperty ("to") ? juce::jlimit (-1, kMaster, (int) k["to"]) : -1; for (int i = 0; i < kCodeRows; ++i) c.text[(size_t) i] = k[Identifier ("c" + String (i))].toString();
+    c.playing = juce::jlimit (-1, kClips - 1, (int) k["playing"]);
+    if (! k.hasProperty ("order")) // from before 0.16: four clips, then one effect
+    {
+        c.order.clear(); for (int i = 0; i < 4; ++i) { c.text[(size_t) i] = k[Identifier ("c" + String (i))].toString(); if (c.text[(size_t) i].isNotEmpty()) c.order.push_back (i); } if (c.order.empty()) c.order.push_back (0); c.text[(size_t) kFxRow] = k["c4"].toString(); c.order.push_back (kFxRow); c.fx[0] = k["fx"]; c.to = k.hasProperty ("to") ? juce::jlimit (-1, kMaster, (int) k["to"]) : -1; return;
+    }
+    const int bits = k["effects"]; for (int i = 0; i < kFxBlocks; ++i) c.fx[(size_t) i] = (bits >> i) & 1; c.order.clear(); for (auto& w : juce::StringArray::fromTokens (k["order"].toString(), " ", {})) if (const int r = w.getIntValue(); w.isNotEmpty() && r >= 0 && r < kCodeRows && std::find (c.order.begin(), c.order.end(), r) == c.order.end()) c.order.push_back (r); if (c.order.empty()) c.order = CodeCells().order;
+    c.to = k.hasProperty ("to") ? juce::jlimit (-1, kMaster, (int) k["to"]) : -1; for (int i = 0; i < kCodeRows; ++i) c.text[(size_t) i] = k[Identifier ("b" + String (i))].toString();
 }
 
 // A library synth is kept by its name and its settings' names, so that the library can grow.

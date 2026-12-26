@@ -455,7 +455,7 @@ void PatternView::codeSteps (juce::Graphics& g, int t, Lay l)
 void PatternView::codeStepMenu (int t, int line)
 {
     PopupMenu m; const auto& texts = p.song().codeOf (t).text; const auto* c = p.pattern().tracks[(size_t) t].codeAt (line); m.addSectionHeader (p.song().tracks[(size_t) t].name + ", step " + String (line)); auto put = [this, t, line] (int clip) { return [this, t, line, clip] { lastClip = clip; p.editTrack (t, [&] (PatternTrack& x, int) { x.setCode (line, clip); }); codeTrack = t; codeAt = line; if (auto* ed = getParentComponent()) ed->grabKeyboardFocus(); repaint(); }; };
-    for (int k = 0; k < kClips; ++k) m.addItem ("Start " + clipLabel (texts[(size_t) k], k).replaceSection (0, 1, "c"), texts[(size_t) k].containsNonWhitespaceChars(), c && c->clip == k, put (k)); m.addItem ("Stop the clip", true, c && c->clip < 0, put (-1)); if (! p.song().codeOf (t).any()) { m.addSeparator(); m.addItem ("Write a clip for this track first...", [this, t] { if (onCode) onCode (t); }); }
+    for (int k : p.song().codeOf (t).blocks()) if (! isFxRow (k)) m.addItem ("Start " + clipLabel (texts[(size_t) k], k).replaceSection (0, 1, "c"), texts[(size_t) k].containsNonWhitespaceChars(), c && c->clip == k, put (k)); m.addItem ("Stop the clip", true, c && c->clip < 0, put (-1)); if (! p.song().codeOf (t).any()) { m.addSeparator(); m.addItem ("Write a clip for this track first...", [this, t] { if (onCode) onCode (t); }); }
     m.addSeparator(); m.addItem ("Clear this step", c != nullptr, false, [this, t, line] { p.editTrack (t, [&] (PatternTrack& x, int) { x.clearCode (line); }); repaint(); }); m.addItem ("Clear the code lane in this pattern", ! p.pattern().tracks[(size_t) t].code.empty(), false, [this, t] { p.editTrack (t, [] (PatternTrack& x, int) { x.code.clear(); }); repaint(); }); m.addItem ("Edit this channel's clips", [this, t] { if (onCode) onCode (t); }); m.showMenuAsync (PopupMenu::Options());
 }
 
@@ -946,9 +946,9 @@ bool PatternView::key (const juce::KeyPress& k)
     const int cols = p.song().tracks[(size_t) p.ui.track].cols, subs = cols * 7 + 3;
     auto move = [&] (int d) { if (mods.isShiftDown()) { if (anchorLine < 0) { anchorLine = p.ui.line; anchorTrack = here(); } p.ui.line = juce::jlimit (0, lines - 1, p.ui.line + d); } else { anchorLine = -1; p.ui.line = std::abs (d) == 1 ? (p.ui.line + d + lines) % lines : juce::jlimit (0, lines - 1, p.ui.line + d); } repaint(); return true; };
     auto track = [&] (int d) { const auto& o = p.song().layout; int k = here(); for (size_t i = 0; i < o.size(); ++i) { k = (k + d + (int) o.size()) % (int) o.size(); if (! lay (o[(size_t) k]).folded) break; } p.selectTrack (o[(size_t) k]); p.ui.sub = std::min (p.ui.sub, p.song().tracks[(size_t) p.ui.track].cols * 7 + 2); showCursor(); return true; };
-    if (codeCursor() && ! mods.isAnyModifierKeyDown()) // typing in the code column: 1 to 4 start a clip, 0 stops it
+    if (codeCursor() && ! mods.isAnyModifierKeyDown()) // typing in the code column: 1 to 9 start an instrument block, 0 stops it
     {
-        const int d = code >= '0' && code <= '4' ? code - '0' : code >= K::numberPad0 && code <= K::numberPad4 ? code - K::numberPad0 : -1; auto go = [&] (int by) { codeAt = (codeAt + by + lines) % lines; p.ui.line = codeAt; repaint(); };
+        const int d = code >= '0' && code <= '9' ? code - '0' : code >= K::numberPad0 && code <= K::numberPad9 ? code - K::numberPad0 : -1; auto go = [&] (int by) { codeAt = (codeAt + by + lines) % lines; p.ui.line = codeAt; repaint(); };
         if (d >= 0) { p.editTrack (codeTrack, [&] (PatternTrack& x, int) { x.setCode (codeAt, d - 1); }); if (d > 0) lastClip = d - 1; go (p.ui.step); return true; }
         if (! codePicked()) { if (code == K::downKey || code == K::upKey) { go (code == K::downKey ? 1 : -1); return true; } if (code == K::deleteKey || code == K::backspaceKey) { go (p.ui.step); return true; } if (code == K::returnKey) { codeStepMenu (codeTrack, codeAt); return true; } if (code != K::escapeKey) codeTrack = codeAt = -1; }
     }

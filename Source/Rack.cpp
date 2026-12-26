@@ -54,7 +54,7 @@ void RackView::resized()
     const int w = (a.getWidth() - 12) / 5; for (int c : { 0, 1, 2, (int) kGroupChain, (int) kGroupChain + 1 }) { tabs[c]->setBounds (a.removeFromLeft (w)); a.removeFromLeft (3); }
     const int w2 = (b.getWidth() - 9) / 4; for (int c = kPaths; c < kGroupChain; ++c) { tabs[c]->setBounds (b.removeFromLeft (w2)); b.removeFromLeft (3); }
     r.removeFromTop (6); auto top = r.removeFromTop (sel >= kPaths ? kRow : 26); add.setBounds (top.removeFromLeft (96).withHeight (26)); top.removeFromLeft (4); bypass.setBounds (top.removeFromLeft (84).withHeight (26)); if (sel >= kPaths) { top.removeFromLeft (8); mute.setBounds (top.removeFromRight (54).withHeight (26)); top.removeFromRight (8); level.setBounds (top); }
-    r.removeFromTop (6); port.setBounds (r);
+    r.removeFromTop (6); port.setBounds (r); if (finder != nullptr) { finder->setBounds (r.withTop (add.getY())); finder->toFront (false); }
     int y = 0; const int cw = r.getWidth() - 10; for (auto& c : cards) { const int h = c->height(); c->setBounds (0, y, cw, h); y += h + 6; }
     strip.setSize (cw, std::max (y, 1));
 }
@@ -272,22 +272,50 @@ void RackView::targetMenu (int id)
         m.addItem (chainName (c) + (c < kPaths ? "  (inside this track)" : "  (shared)"), true, s->target == c, [this, id, c] { p.edit ([=] (Song& g) { if (auto* x = g.slot (id)) x->target = c; }); });
     m.showMenuAsync (PopupMenu::Options());
 }
-void RackView::addMenu()
+// Everything that can go in a chain, in one list that narrows as you type.
+struct RackView::Finder : juce::Component, juce::ListBoxModel, juce::KeyListener
 {
-    PopupMenu m, dirt, tone, move, space, route, stacks;
-    auto item = [this] (PopupMenu& to, int type, const char* hint) { to.addItem (String (fxSpec (type).name) + "   " + hint, [this, type] { p.addEffect (p.ui.track, sel, type); port.setViewPosition (0, strip.getHeight()); }); };
-    item (dirt, fxDrive, "tube, hard clip, fuzz, fold"); item (dirt, fxCrush, "bits and sample rate"); item (dirt, fxCab, "guitar and bass cabinets, or your own file");
-    item (tone, fxFilter, "with an LFO in lines"); item (tone, fxEq10, "10 bands, on a graph"); item (tone, fxEq, "4 bands"); item (tone, fxComp, "level control"); item (tone, fxLimit, "nothing gets louder than the ceiling"); item (tone, fxMax, "louder, without clipping"); item (tone, fxTune, "pitch correction for a voice");
-    item (move, fxChop, "rhythmic gate on the lane's clock"); item (move, fxChorus, "chorus and flanger"); item (move, fxPhaser, "6 stages");
-    item (space, fxDelay, "in lines, with ping-pong"); item (space, fxReverb, "with pre-delay"); item (space, fxStereo, "pan, width and surround");
-    const bool canSend = sel < kPaths + kReturns - 1 || (sel >= kGroupChain && sel != kMasterChain); if (canSend) item (route, fxSend, "split to a path or a shared return"); if (sel < kPaths - 1) item (route, fxReturn, "bring a path back here");
-    if (sel == 0) { stacks.addItem ("Guitar: drive, cabinet, delay, reverb", [this] { stack (0); }); stacks.addItem ("Parallel crush: dry plus a smashed copy", [this] { stack (1); }); stacks.addItem ("Two-band split: clean lows, driven highs", [this] { stack (2); }); }
-    m.addSubMenu ("Dirt and cabinet", dirt); m.addSubMenu ("Tone, level and pitch", tone); m.addSubMenu ("Movement", move); m.addSubMenu ("Space and stereo", space); m.addSubMenu ("Send and return", route, canSend);
-    m.addSeparator(); { juce::PopupMenu portal; auto put = [this] (juce::PluginDescription d) { p.addPluginEffect (d, p.ui.track, sel); port.setViewPosition (0, strip.getHeight()); }; for (auto& l : patchLanguages()) portal.addSubMenu (l.name, patchMenu (l, false, put)); m.addSubMenu ("Portal", portal); }
-    if (p.plugins.vst) { m.addSubMenu ("VST3 plug-ins", p.plugins.menu (false, [this] (juce::PluginDescription d) { p.addPluginEffect (d, p.ui.track, sel); port.setViewPosition (0, strip.getHeight()); })); }
-    if (sel == 0) { m.addSeparator(); m.addSubMenu ("Ready-made stacks", stacks); }
-    m.showMenuAsync (PopupMenu::Options().withTargetComponent (add));
-}
+    struct Item { String title, group, about; std::function<void()> act; juce::Colour colour; bool head = false; };
+    explicit Finder (RackView& q) : r (q)
+    {
+        addAndMakeVisible (find); addAndMakeVisible (list); addAndMakeVisible (shut); find.setFont (sans (17)); find.setTextToShowWhenEmpty ("Find an effect", col::dim.brighter (0.3f)); find.onTextChange = [this] { fill(); }; find.addKeyListener (this); find.onReturnKey = [this] { go (list.getSelectedRow()); }; find.onEscapeKey = [this] { close(); }; shut.onClick = [this] { close(); };
+        list.setModel (this); list.setRowHeight (38); list.setColour (juce::ListBox::backgroundColourId, col::bg); auto& p = r.p; const int t = p.ui.track, sel = r.sel; auto top = [this] { r.port.setViewPosition (0, r.strip.getHeight()); };
+        auto fx = [&] (int type, const char* group, const char* about) { all.push_back ({ fxSpec (type).name, group, about, [this, type, t, sel, top] { r.p.addEffect (t, sel, type); top(); }, colourOf (type) }); };
+        fx (fxDrive, "Dirt and cabinet", "tube, hard clip, fuzz, fold, distortion"); fx (fxCrush, "Dirt and cabinet", "bits and sample rate"); fx (fxCab, "Dirt and cabinet", "guitar and bass cabinets, or your own impulse file");
+        fx (fxFilter, "Tone, level and pitch", "low, high and band pass, with an LFO in lines"); fx (fxEq10, "Tone, level and pitch", "equalizer, 10 bands on a graph"); fx (fxEq, "Tone, level and pitch", "equalizer, 4 bands"); fx (fxComp, "Tone, level and pitch", "compressor: level control"); fx (fxLimit, "Tone, level and pitch", "nothing gets louder than the ceiling"); fx (fxMax, "Tone, level and pitch", "louder, without clipping"); fx (fxTune, "Tone, level and pitch", "pitch correction for a voice, auto tune");
+        fx (fxChop, "Movement", "rhythmic gate on the lane's clock"); fx (fxChorus, "Movement", "chorus and flanger"); fx (fxPhaser, "Movement", "6 stages"); fx (fxDelay, "Space and stereo", "echo in lines, with ping-pong"); fx (fxReverb, "Space and stereo", "room and hall, with pre-delay"); fx (fxStereo, "Space and stereo", "pan, width and surround");
+        if (sel < kPaths + kReturns - 1 || (sel >= kGroupChain && sel != kMasterChain)) fx (fxSend, "Send and return", "split to a path or a shared return"); if (sel < kPaths - 1) fx (fxReturn, "Send and return", "bring a path back here");
+        if (sel == 0) { const std::pair<const char*, const char*> st[] = { { "Guitar rig", "drive, cabinet, delay, reverb" }, { "Parallel crush", "dry plus a smashed copy" }, { "Two-band split", "clean lows, driven highs" } }; for (int k = 0; k < 3; ++k) all.push_back ({ st[k].first, "Ready-made stacks", st[k].second, [this, k] { r.stack (k); }, col::fx }); }
+        auto put = [this, t, sel, top] (juce::PluginDescription d) { r.p.addPluginEffect (d, t, sel); top(); };
+        for (auto& l : patchLanguages())
+        {
+            const auto* q = &l; const auto portal = "Portal: " + l.name; for (auto& f : ownPatches (l)) if (! l.isInstrument (f.loadFileAsString())) all.push_back ({ f.getFileNameWithoutExtension(), portal + ", my patches", f.getFileName(), [put, q, f] { put (PatchPlug::describe (*q, f.getFileNameWithoutExtension(), f.getFullPathName(), false)); }, col::play });
+            for (auto& e : l.examples()) if (! e.instrument) all.push_back ({ e.name, portal + ", " + e.group.toLowerCase(), e.about, [put, q, n = e.name] { put (PatchPlug::describe (*q, n, n, false)); }, col::play });
+            all.push_back ({ "New or from a file...", portal, "an empty patch, or a file of yours", [this, put, q] { patchMenu (*q, false, put).showMenuAsync (PopupMenu::Options().withTargetComponent (r.add)); }, col::play });
+        }
+        if (p.plugins.vst) { for (auto& d : p.plugins.found (false)) all.push_back ({ d.name, "VST3 plug-ins", d.manufacturerName, [put, d] { put (d); }, col::inst }); all.push_back ({ "More VST3 plug-ins...", "VST3 plug-ins", "look for new ones, or in another folder", [this, put] { r.p.plugins.menu (false, put).showMenuAsync (PopupMenu::Options().withTargetComponent (r.add)); }, col::inst }); }
+        fill();
+    }
+    void fill()
+    {
+        items.clear(); const auto words = juce::StringArray::fromTokens (find.getText().trim(), " ", {}); const bool open = find.getText().trim().isEmpty(); String now; if (open) { juce::StringArray was; was.addTokens (settings().getValue ("recentFx"), "|", ""); for (auto& w : was) for (auto& i : all) if (w.isNotEmpty() && w == i.title) { if (now.isEmpty()) { now = "Lately"; items.push_back ({ now, {}, {}, {}, {}, true }); } items.push_back (i); break; } }
+        auto rank = [&] (const Item& i) { int n = 0; for (auto& w : words) { if (w.isEmpty()) continue; const int k = i.title.startsWithIgnoreCase (w) ? 1 : i.title.containsIgnoreCase (w) ? 2 : i.group.containsIgnoreCase (w) ? 4 : i.about.containsIgnoreCase (w) ? 5 : 100; if (k == 100) return 100; n += k; } return n; };
+        if (open) { for (auto& i : all) { if (i.group != now) { now = i.group; items.push_back ({ now, {}, {}, {}, {}, true }); } items.push_back (i); } } else { std::vector<std::pair<int, const Item*>> v; for (auto& i : all) if (const int k = rank (i); k < 100) v.push_back ({ k, &i }); std::stable_sort (v.begin(), v.end(), [] (auto& a, auto& b) { return a.first < b.first; }); for (auto& x : v) items.push_back (*x.second); }
+        list.updateContent(); list.repaint(); int first = 0; while (first < (int) items.size() && items[(size_t) first].head) ++first; if (first < (int) items.size()) list.selectRow (first); else list.deselectAllRows(); if (open) list.scrollToEnsureRowIsOnscreen (0);
+    }
+    void go (int k) { if (k < 0 || k >= (int) items.size() || items[(size_t) k].head) return; const auto i = items[(size_t) k]; juce::StringArray was; was.addTokens (settings().getValue ("recentFx"), "|", ""); was.removeString (i.title); if (! i.title.endsWith ("...")) was.insert (0, i.title); while (was.size() > 5) was.remove (5); settings().setValue ("recentFx", was.joinIntoString ("|")); auto act = i.act; act(); close(); }
+    void close() { juce::Component::SafePointer<RackView> q (&r); juce::MessageManager::callAsync ([q] { if (q) { q->finder.reset(); if (auto* e = q->findParentComponentOfClass<juce::AudioProcessorEditor>()) e->grabKeyboardFocus(); } }); }
+    bool keyPressed (const juce::KeyPress& k, juce::Component*) override { const int by = k == juce::KeyPress::downKey ? 1 : k == juce::KeyPress::upKey ? -1 : 0; if (by == 0) return false; int n = list.getSelectedRow() + by; while (n >= 0 && n < (int) items.size() && items[(size_t) n].head) n += by; if (n >= 0 && n < (int) items.size()) list.selectRow (n); return true; }
+    int getNumRows() override { return (int) items.size(); } void listBoxItemClicked (int k, const juce::MouseEvent&) override { go (k); }
+    void paintListBoxItem (int k, juce::Graphics& g, int w, int h, bool on) override
+    {
+        if (k < 0 || k >= (int) items.size()) return; const auto& i = items[(size_t) k]; if (i.head) { g.setColour (col::inst); g.setFont (sans (14, true)); g.drawText (i.title, 10, 8, w - 16, h - 10, juce::Justification::centredLeft); return; } if (on) { g.setColour (col::cursor.withAlpha (0.8f)); g.fillRect (0, 0, w, h); } g.setColour (i.colour); g.fillRect (0, 3, 4, h - 6);
+        g.setColour (col::text); g.setFont (sans (16)); g.drawText (i.title, 14, 2, w - 20, 20, juce::Justification::centredLeft); g.setColour (on ? col::text.withAlpha (0.9f) : col::text.withAlpha (0.6f)); g.setFont (sans (12.5f)); g.drawText (find.getText().trim().isEmpty() ? i.about : i.about + "   (" + i.group + ")", 14, 20, w - 20, 16, juce::Justification::centredLeft);
+    }
+    void paint (juce::Graphics& g) override { g.fillAll (col::panel); } void resized() override { auto a = getLocalBounds(); auto t = a.removeFromTop (32); shut.setBounds (t.removeFromRight (64)); t.removeFromRight (4); find.setBounds (t); a.removeFromTop (5); list.setBounds (a); if (std::exchange (fresh, false)) list.setVerticalPosition (0); } bool fresh = true;
+    RackView& r; juce::TextEditor find; juce::ListBox list; Btn shut { "Close" }; std::vector<Item> all, items;
+};
+void RackView::addMenu() { if (finder != nullptr) { finder.reset(); return; } auto f = std::make_unique<Finder> (*this); auto* q = f.get(); finder = std::move (f); addAndMakeVisible (*finder); resized(); q->find.grabKeyboardFocus(); }
 void RackView::stack (int which)
 {
     const int t = p.ui.track;
