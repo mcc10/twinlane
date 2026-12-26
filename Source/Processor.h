@@ -1,0 +1,160 @@
+#pragma once
+#include "DrumGizmo.h"
+#include <juce_audio_utils/juce_audio_utils.h>
+#include "Code.h"
+#include "Engine.h"
+#include "Plugins.h"
+#include "ProjectIO.h"
+#include "SynthLibrary.h"
+#include "UserSynths.h"
+#include <set>
+
+// Remembered between sessions, shared by the app and the plugin. It holds a timer, so it must close
+// with the last Processor: closed any later, while Windows unloads the plugin, it would hang the host.
+struct Settings { juce::PropertiesFile file { [] { juce::PropertiesFile::Options o; o.applicationName = "Twinlane browser"; o.folderName = "Twinlane"; o.filenameSuffix = "settings"; o.osxLibrarySubFolder = "Application Support"; o.millisecondsBeforeSaving = 0; return o; }() }; };
+inline juce::PropertiesFile& settings() { return juce::SharedResourcePointer<Settings>()->file; } // only while a Processor exists
+
+// Finds and loads DrumGizmo kits without holding up the window. Everything but run() is for the message thread.
+struct KitShelf : private juce::Thread
+{
+    KitShelf() : juce::Thread ("kits") {} ~KitShelf() override { stop = true; *alive = false; stopThread (8000); }
+    void look(); void load (juce::File kit, int layers, std::function<void (tl::DrumGizmoLoad)> done);
+    std::vector<tl::FoundKit> found; bool looked = false, looking = false; std::atomic<float> progress { -1 }; std::atomic<bool> stop { false }; // progress: -1 when nothing is loading
+private:
+    void run() override; std::vector<std::function<void()>> jobs; juce::CriticalSection lock; std::shared_ptr<bool> alive = std::make_shared<bool> (true);
+};
+
+class Processor : public juce::AudioProcessor, public juce::ChangeBroadcaster, private juce::Timer
+{
+    juce::SharedResourcePointer<Settings> keepSettings; // first, so that it goes last
+public:
+    Processor();
+    ~Processor() override;
+
+    // ---- song editing (message thread) ----
+    const tl::Song& song() const { return model; }
+    void edit (const std::function<void (tl::Song&)>&, bool undoable = true);
+    void editPattern (const std::function<void (tl::Pattern&)>&, bool undoable = true);
+    void editTrack (int track, const std::function<void (tl::PatternTrack&, int lines)>&, bool undoable = true);
+    void editInstrument (int index, const std::function<void (tl::Instrument&)>&, bool undoable = true);
+    void replaceSong (std::shared_ptr<tl::Song>);
+    void undo(); void redo();
+    void pushUndo();
+
+    int patternIndex() const { return juce::jlimit (0, (int) model.patterns.size() - 1, engine.songMode ? model.order[(size_t) juce::jlimit (0, (int) model.order.size() - 1, engine.seqPos.load())] : engine.editPattern.load()); }
+    const tl::Pattern& pattern() const { return *model.patterns[(size_t) patternIndex()]; }
+
+    // ---- transport, controls ----
+    void togglePlay (double fromLine = 0); void stopSong(), stopAllCode (bool keepClips); void cueCode(); bool stepped (int track, int clip) const; double cued[tl::kTracks] {}; juce::uint32 cuedEpoch = 0; enum StopMode { stopGrid, stopCodeOnly, stopBoth }; static int stopMode(); static void setStopMode (int); void spaceBar (double fromLine); bool hushed = false; // stopMode: what Space stops. hushed: Space silenced the code while the grid goes on
+    void setRecording (bool);
+    void setArmed (int track, bool);
+    // `key` is an automation number: a strip knob or an effect knob (see fxKey in Model.h)
+    void touch (int track, int key, bool down);
+    void setParam (int track, int key, float value);
+    float getParam (int track, int key) const;
+    struct KeyInfo { bool exists; juce::String name; float reset; };
+    KeyInfo keyInfo (int track, int key) const; bool shown (int busKey, float& now) const; bool lfoAt (int track, int key, float& now) const; // does an LFO drive it, and where has it put it
+    juce::String keyText (int key, float value) const;
+    int  addEffect (int track, int chain, int type, int at = -1, bool undoable = true); // returns the slot id
+    void removeEffect (int id);
+    void editSynth (int inst, const std::function<void (tl::SynthPatch&)>&, bool undoable = true);
+    void removeModule (int inst, int module);
+    void removeInstrument (int inst);
+    int  addTrack (int position); void duplicateTrack (int track); void removeTrack (int track); void moveTrack (int track, int by);
+    void setGroups (std::vector<int> tracks, int group); // -2: a new one
+    void setGroup (int track, int group, bool undoable = true);        // -1 takes it out; a group that does not exist yet is made
+    int  emptySlot (int preferred) const;        // the preferred slot if it is free, else the first free one, else -1
+    void noteOff();                              // at the cursor, or at the playhead while recording live
+
+    // ---- sample recorder ----
+    enum RecordTo { toInstrument, toLane, toPanel };
+    enum RecState { recIdle, recWaiting, recRunning };
+    struct { int to = toInstrument, state = recIdle, track = 0, line = 0, pattern = 0, slot = -1, goTo = toInstrument; bool wait = false, silent = false, mix = false; std::vector<float> l, r; size_t from = 0; size_t skip = 0, limit = 0; tl::SamplePtr take; } rec; // skip: the count-in; limit: stop by itself after so many samples; take: what the recorder panel caught
+    enum StartHow { startNow, startHeard, startCounted }; void recordTake (bool lane, int how, int bars); // for the recorder panel
+    std::atomic<int> inputMode { 0 };            // 0 stereo, 1 left to both, 2 right to both
+    void toggleSampleRecord (int slot = -1);     // with a slot: always your input, always into that slot
+    juce::String inputProblem() const;           // empty if there is an input to record
+    double recordedSeconds() const { return rec.state == recRunning ? (double) (rec.l.size() - std::min (rec.l.size(), rec.from)) / rate() : 0; }
+    void selectTrack (int); void selectInstrument (int);
+    int  addInstrument (tl::InstPtr);            // first free slot
+    void insertAtCursor (int note, int vel);
+    void bounce (int track);
+    void configureStandalone();                  // unmute input, read device latency
+    double rate() const { return engine.sampleRate(); }
+
+    // ---- MIDI keyboards (standalone only: in a host they arrive together) ----
+    juce::String midiText(); bool midiLit = false; juce::StringArray busyMidi; juce::StringArray keyboards() const; bool keyboardThere (const juce::String& name) const { return keyboards().contains (name); }
+    void claimKeyboard (const juce::String& name, int track, int inst); // that device then always plays this track
+    // The controller's pads: padCodes[pad] is channel * 128 + note, or -1. 2048 more means on any channel.
+    std::array<int, tl::kPads> padCodes; juce::String padsFrom; void loadPadMap(); void setPadCode (int pad, int code); void clearPadMap(); void sharePadMap(); juce::String boardName (int i) const { return i >= 0 && i < (int) boards.size() ? boards[(size_t) i].name : juce::String(); }
+    void claimPads (int inst);                   // a new drum rack takes the pad controller, if there is one and it is free
+
+    // ---- SuperCollider ----
+    void launchCode (int channel, int row);      // runs what is in the cell; also gives a file's code permission
+    void stopCode (int channel, int row);
+    void startCode();                            // starts SuperCollider if it is not running
+    bool allowed (const juce::String& code) const; void allow (const juce::String& code); void feedPads(); bool padsDirty = true; int padState = -1;
+    void setCodeText (int channel, int row, const juce::String&);
+    bool codeRecording (int channel) const { return channel == kMasterTake ? rec.state != recIdle && rec.mix : engine.armed[(size_t) channel] && model.tracks[(size_t) channel].recordCode; }
+    static constexpr int kMasterTake = tl::kMaster;
+    juce::String recordCode (int channel, int row); // starts or stops; the reason if it cannot. The master records the whole mix to a new track
+    void recordAllCode(); bool anyCodeRecording() const { for (int t : model.layout) if (codeRecording (t)) return true; return false; }
+    int unallowed() const;                       // cells that would run but came from a file and were never run here
+    void selectMaster() { ui.master = true; sendChangeMessage(); }
+
+    struct { bool master = false, groupOpen = false; int track = 0, line = 0, sub = 0, octave = 4, step = 1, inst = 0, pad = 0, layer = 0; bool keepLayer = false; /* pad and its layer: what the sample editor shows */ bool follow = true, recordOffs = true, chord = true; std::vector<int> picked, tracks; int pickFrom = 0; std::array<int, tl::kTracks> curve; std::array<int, tl::kGroups> groupCurve; } ui;
+    int songsOpened = 0; // counts up with each song, so windows know to look again
+    std::shared_ptr<int> living = std::make_shared<int> (0); // gone once the program closes, for calls that come later
+    KitShelf kits;
+    int lfoSel = 0, linkLfo = -1;                // the LFO shown, and the one waiting for a control to move
+    int newLfo(); void addLfoTarget (int lfo, int track, int key); juce::String whereIs (int track, int key) const; // whereIs: the name of the lane or chain a control is on
+    int learnTrack = -2, learnParam = 0;         // waiting for a MIDI controller
+
+    tl::Engine engine;
+    juce::AudioProcessLoadMeasurer load;          // how much of the time available the audio uses, SuperCollider included
+    tl::CodeBridge code { engine };
+    tl::UserSynths mySynths; bool synthsStarted = false; void feedSynths(); void takeSynths (const juce::StringArray& names);
+    tl::PluginHost plugins; bool crashed = false;                 // crashed: the last session did not end properly, and its song was kept
+    void addPlugin (const juce::PluginDescription&, int slot); void addPluginEffect (const juce::PluginDescription&, int track, int chain); const tl::PluginRef* pluginOf (int key, int& id, int& knob) const; void changePlugin (int id, const std::function<void (tl::PluginRef&, std::array<float, tl::kPlugKnobs>&)>&); tl::Song songToSave() const { return plugins.enabled ? plugins.withStates (model) : model; } juce::File recovery() const { return recoveryFile(); }
+    juce::MidiMessageCollector keys;             // notes from the computer keyboard and pads
+
+    // ---- AudioProcessor ----
+    void prepareToPlay (double, int) override;
+    void releaseResources() override {}
+    bool isBusesLayoutSupported (const BusesLayout&) const override;
+    void processBlock (juce::AudioBuffer<float>&, juce::MidiBuffer&) override;
+    juce::AudioProcessorEditor* createEditor() override;
+    bool hasEditor() const override { return true; }
+    const juce::String getName() const override { return "Twinlane"; }
+    bool acceptsMidi() const override { return true; }
+    bool producesMidi() const override { return false; }
+    double getTailLengthSeconds() const override { return 12; }
+    int getNumPrograms() override { return 1; }
+    int getCurrentProgram() override { return 0; }
+    void setCurrentProgram (int) override {}
+    const juce::String getProgramName (int) override { return {}; }
+    void changeProgramName (int, const juce::String&) override {}
+    void getStateInformation (juce::MemoryBlock&) override;
+    void setStateInformation (const void*, int) override;
+
+private:
+    struct Keyboard : juce::MidiInputCallback { juce::String id, name; std::atomic<int> track { -1 }, inst { -1 }; std::atomic<bool> mapped { true }; std::atomic<int> note { -1 }; std::atomic<juce::uint32> at { 0 }; juce::MidiMessageCollector collector; juce::MidiBuffer buffer; void handleIncomingMidiMessage (juce::MidiInput*, const juce::MidiMessage& m) override { if (m.isNoteOn()) { note = m.getNoteNumber(); at = juce::Time::getMillisecondCounter(); } collector.addMessageToQueue (m); } };
+    std::array<Keyboard, 8> boards; bool boardsOn = false; juce::MidiDeviceListConnection plugged; void findKeyboards(); void routeKeyboards(); juce::AudioDeviceManager* devices() const;
+    void timerCallback() override;
+    void publish();
+    void commitTakes(); void pollRecorder(); void finishRecording(); void eraseCurves (tl::Song&, const std::function<bool (int)>&);
+    void recordNote (const tl::NoteEvent&); void stepNote (const tl::NoteEvent&); void addColumn (int track); std::set<int> chordKeys; // the notes of a chord still held
+    void writeAutomation(); void codeReady(); void codeTick(); std::set<std::pair<int, int>> wanted; bool codeTried = false; std::vector<tl::InstPtr> codeInsts;
+    void feedLibrary(); std::shared_ptr<tl::LibraryHost> library;
+    void keepRecovery(); tl::SongPtr recovered; juce::uint32 nextKeep = 0; static juce::File recoveryFile(); static juce::File runningMark();
+    void prepareTakes(); void endCodeRecord (int channel); bool recForCode = false;
+
+    tl::Song model;
+    std::vector<tl::Song> undos, redos;
+    juce::CriticalSection stateLock; tl::SongPtr published;
+    struct Touch { bool down = false; double line = -1; juce::uint32 ccUntil = 0; };
+    std::map<std::pair<int, int>, Touch> touches; // by track and automation number
+    juce::AudioBuffer<float> inputCopy;
+    JUCE_DECLARE_WEAK_REFERENCEABLE (Processor)
+    JUCE_DECLARE_NON_COPYABLE_WITH_LEAK_DETECTOR (Processor)
+};

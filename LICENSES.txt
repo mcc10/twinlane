@@ -1,0 +1,25 @@
+Twinlane itself: GNU Affero General Public License, version 3 or later (AGPL-3.0-or-later). See LICENSE.
+
+Twinlane contains:
+
+JUCE 8 (AGPLv3)                          https://github.com/juce-framework/JUCE
+SuperCollider 3.14.1, server and UGens   https://github.com/supercollider/supercollider   (GPL-3.0-or-later)
+libsndfile 1.2.2 (LGPL-2.1-or-later)     https://github.com/libsndfile/libsndfile
+Boost (Boost Software License)           https://www.boost.org
+sc3-plugins 3.13.0 (GPL-2.0-or-later)    https://github.com/supercollider/sc3-plugins      (by many authors, named in each folder)
+Synthesis ToolKit 4 (MIT style)          inside sc3-plugins; by Perry R. Cook and Gary P. Scavone
+TLSF (GPL / LGPL)                        inside the SuperCollider source
+
+The synth library (SuperCollider/library, sources and licences in its sources folder):
+  SCLOrkSynths (GPL-3.0), by Bruno Ruviaro and the SCLOrk contributors   https://github.com/SCLOrk/SCLOrkSynths
+  SuperDirt synths (GPL-2.0-or-later), by Julian Rohrhuber and contributors   https://github.com/musikinformatik/SuperDirt
+  Sonic Pi synths (MIT and GPL-3.0; some designs from Overtone, used under its GPL-2.0-or-later option), by Sam Aaron and contributors   https://github.com/sonic-pi-net/sonic-pi
+  Compiled for Twinlane, levelled, and a few changed: a shorter look-ahead in Sonic Pi's synths so notes land on time.
+
+Piano samples: Salamander Grand Piano V3, by Alexander Holm (Yamaha C5)
+  Creative Commons Attribution 3.0, https://creativecommons.org/licenses/by/3.0/
+  Changed for Twinlane: one velocity layer, thirty notes, shortened, levelled and compressed to Ogg Vorbis.
+
+The starter drum sounds are made by Twinlane itself (Source/Kits.cpp).
+
+If you give the built program to someone else, give them its source code too, under these terms.

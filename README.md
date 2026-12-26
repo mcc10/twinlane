@@ -1,2 +1,419 @@
-# twinlane
-Digital audio workstation
+# twin‖lane
+
+A tracker in C++ (JUCE) that builds as a standalone app and a VST3 instrument. Every track pairs a trigger lane with a **twinlane**, the audio channel beside it. Every track has its own clock, and can run SuperCollider code.
+
+## Build on Windows
+
+1. Install Visual Studio (2022 or newer) with "Desktop development with C++", and Git.
+2. Open "x64 Native Tools Command Prompt for VS" and run `build-windows.bat`. The first run downloads JUCE.
+
+Or let GitHub build it: every change to this folder starts a build. Open the Actions tab, pick the latest "Twinlane Windows build", and download `Twinlane-Windows` at the bottom of the page.
+
+In the standalone, pick your interface under Options > Audio/MIDI Settings. For low latency choose "Windows Audio (Exclusive Mode)". ASIO needs Steinberg's SDK and is not included.
+
+## First minute
+
+A new project holds one modular synth: play it with the Z and Q rows of the keyboard. For something busier, pick one under File > Load a demo, then press Space:
+
+- **Drum and bass, all synths.** The hats run at 3:2 against everything else, and every sound is a synth patch.
+- **Paper Trail**, a band piece made to test the sheet music: guitar with tab, chords, triplets, ties, 7/8 bars, an alto sax part and drums. Its code lane brings SuperCollider parts in and out. See Windows > Sheet music.
+- **Loose Threads**, chopped breaks: retriggers, reversed slices, lanes at 3:2 and 5:4 that drift, a lane that changes speed, and a part where the code lane takes the break over from the grid and shuffles its slices. The break is made by Twinlane, not sampled.
+
+The code in the last two needs SuperCollider installed; the rest plays without it.
+
+## The window
+
+Three colours, each with one job. **Blue** is what is chosen or switched on. **Green** is what is playing or sounding. **Red** is recording, muted, wrong, or an effect command in the grid.
+
+- **Grid**: steps run down, tracks run across, and the playing step is green. Green numbers are beats. The blue bar is the cursor, and the thin blue line under a note is its velocity.
+- **Track header**: name, mute, solo and menu; tempo and what the twinlane does with long audio; then where recording goes, hear in, fx and code.
+- **Master**: always at the right, with its level in dB. Everything goes through it: its effects, its code, then its volume.
+- **Right side**: the selected track's **Channel**, **Sound** and **Effects**, and your **Files**. Drag its left edge to resize it.
+- **Bottom**: the settings of the step under the cursor.
+- **CPU**, bottom right: how much of the time available the sound uses, SuperCollider included. Near 100% it starts to break up; a larger buffer in Options helps.
+- **song**: the order of patterns as text. `1x4 2 1` plays pattern 1 four times, then 2, then 1. Press Enter to use it, or use the blocks beside it.
+
+### Blocks of the song
+
+The numbered blocks at the top are the song. Drag across them or Shift+click to select several, Ctrl+click to add one.
+
+- **Duplicate** copies the selection right after itself, as new patterns. **Delete** takes it out, along with patterns that nothing else uses. Undo brings them back.
+- With more blocks than fit, use the arrows at the ends or the mouse wheel. **All** opens the whole song at once.
+- Right-click for **Repeat** (the same patterns again, so a change to one changes both), moving and changing.
+
+Every setting shows its real value and unit, with its range on the bar. Drag the bar, click the number to type a value such as `-6`, `2k` or `120 ms`, double-click the bar to reset it, and hold Shift for fine moves. Right-click to automate it.
+
+## Step settings
+
+Velocity, chance, length, cutoff, decay, pan, bend, speed and late by, for one note at a time. **Speed** makes the whole track run faster or slower from that step on, until its pattern restarts. In the grid, `70%` is a chance, `x1.5` a speed, and `*` means something else is set.
+
+## SuperCollider
+
+This needs SuperCollider installed (supercollider.github.io). Twinlane finds it by itself; its sound engine is built in, so no second audio device opens.
+
+Press **Code**, or **code** on any track. Each track has four clips and an FX cell, and so does the master.
+
+- **A clip** ends in a pattern, `Pbind(...)`, or a sound, `{ SinOsc.ar(220, 0, 0.1) }`. One clip plays per track. It starts on the next bar of that track's own clock, so a track at 3:2 plays its code at 3:2.
+- **The FX cell** holds `{ |in| ... }` and changes the track's whole sound: notes, twinlane and clips together. On the master it changes everything.
+- **Ctrl+Enter** runs the cell. **Shift+Enter** runs just the selection, block or line. **Ctrl+.** stops all code. A mistake never stops what is already playing.
+- **Scenes** launch a whole row. **Examples** has clips to start from, and one made for each of your samples.
+- Clips that are on start and stop with Play and Stop, and are saved with the song. **Code level** on the Channel tab sets how loud they are, and can be automated.
+- `~track`, `~bus`, `~clock`, `~master` and `~song` work as in codeclips.scd. So do `cc_kick`, `cc_snare`, `cc_hat`, `cc_bass` and `cc_pad`.
+- Your sample instruments are there by name: `Pbind(\type, \sample, \sample, \amen, \slice, Pseq((0..7), inf), \dur, 0.5)`, with `\loopBeats`, `\rate`, `\pitch`, `\offset`, `\cut`, `\amp` and `\pan`.
+- `SoundIn.ar([0, 1])` is your audio input.
+
+**Windows > SuperCollider terminal** is a full editor for anything else. Ordinary SuperCollider code runs there as it is, without `s.boot`: the server is already running. It plays into the master, and its text is saved with the song.
+
+Its documents are tabs: + or Ctrl+N for a new one, Ctrl+O to open files, Ctrl+S to save, Ctrl+Shift+S to save under a new name, Ctrl+W to close, Ctrl+Tab to move between them. Double-click a tab to rename it, drag to reorder. All of them are kept in the song. One that belongs to a file shows a dot until it is saved, and is read again if another program, such as the SuperCollider IDE, changes the file.
+
+**Workstation**, in that window, opens `workstation.scd`: seven instruments with sliders, presets, morphing between sounds, modulation and a step sequencer. It is plain SuperCollider, so it also runs outside Twinlane. Twinlane keeps its copy beside its settings; change it as you like, or delete it to get the original back.
+
+Code can do anything a program can. When you open a song with code that has never been run on this computer, that code waits until you press Run.
+
+Code plays live, so MIDI and WAV export leave it out. To keep it, record it in the Code view:
+
+- **Rec** under a channel records that channel's code alone into its twinlane, from before the effects, so you can still change those. Press it again to finish; the clip stops and the recording takes over.
+- **Rec all code** does the same for every channel with a clip playing.
+- **Rec** under the master records the whole mix to a new, muted track.
+
+### More sound generators: sc3-plugins
+More than 300 extra UGens are built in, with nothing to install: analog style filters (`MoogLadder`, `DFM1`, `BMoog`), distortions (`CrossoverDistortion`, `Disintegrator`, `SmoothDecimator`), strings and guitars (`DWGPlucked`, `StkPluck`, `StkMandolin`), a piano (`OteyPiano`), reverbs (`JPverb`, `Greyhole`, `NHHall`), and many more. If you have sc3-plugins installed already, Twinlane uses your classes and adds only what is missing. Some are very loud by themselves; start low.
+
+    { JPverb.ar(DFM1.ar(Saw.ar([55, 55.3]), LFTri.kr(2).range(200, 1800), 0.8) * 0.2) }.play
+
+`Quarks.install("Bjorklund")` works from the master terminal. Restart SuperCollider in Twinlane afterwards.
+
+### Synth library
+171 ready-made synths from SCLOrkSynths, SuperDirt and Sonic Pi. They play without SuperCollider installed. Add one from the instrument box, pick by kind or press Random, and turn its sliders. Right-click a slider to automate it, as with everything else.
+
+### My synths
+Every `SynthDef` in the `.scd` files of one folder becomes an instrument, under **My synths** in Sound > New > SuperCollider synth and on drum pads. **Open the folder** starts one with two examples. Save a file and the synth updates, also where the song already uses it.
+
+The menu follows the folder: make folders such as Bass, Drums and Pads inside it and each is a submenu, to any depth. A file with several SynthDefs is a submenu too. **Move a file to a folder** sorts them without leaving Twinlane. Each name counts once: if two files define the same name, the one read last is used.
+
+- `freq`, `amp`, `pan`, `gate` and `out` are looked after. Every other argument becomes a slider you can automate.
+- They are saved inside the song. SuperCollider is needed to read a new or changed file, not to play it.
+- Only the `SynthDef(...)` parts of a file are run, so a file with patterns and `.play` in it is fine.
+- Code can use them by name anywhere. On a pad, `Synth(\myKick)` or just `\myKick` as its code is enough.
+
+## Windows
+
+The Windows menu has a **Scope**, a **Spectrum** with the loudest frequency and its note, a **Spectrogram**, and **Stereo and levels**. All show the master. Click one to freeze it.
+
+## Lane clocks
+
+Click the tempo under a track name.
+
+- **Ratio**: follows the master BPM, for example 3:2 or 7:5.
+- **Own BPM**: ignores the master.
+- **Restart with master**: on, the lane restarts whenever the master pattern does. Off, it drifts across it.
+- **Tempo**: x0.25 to x4 on top of either. Right-click it to automate. Notes, audio and MIDI export all follow.
+
+## Tracks and groups
+
+A new project opens with one track. **+ Track** adds more, up to 32. The **...** button on a track adds, duplicates, moves, groups or deletes it. Everything can be undone.
+
+A group mixes its tracks together, then runs that mix through its own effects and volume. One compressor or reverb can then work on all your drums at once.
+
+Each group has **its own lane**, right after its last track. At the top are its volume, mute and solo. Below are its effects, in the order the sound runs: **+ Effect** adds one, a click opens it, and the dot switches it off. **automate** shows a lane to draw in for any of those effects. **-** on the coloured strip folds the tracks away and leaves the group's lane; click the group's name for its colour and which tracks are in it.
+
+To pick several tracks, Ctrl+click their headers, or Shift+click for a range. Then **Ctrl+G** groups them and **Ctrl+Shift+G** takes them out again; the same is on the right-click menu, with mute, solo and delete for all of them. Up to 8 groups.
+
+## Track controls
+
+- **Start**: where in the sample each note begins. 0% is the beginning, 50% is half way in. It works on samples, not synths. Automate it to chop through a break.
+- **Width**: 0% is mono, 100% leaves the sound alone, 200% is extra wide. Above 100% it also widens mono sounds, and what it adds disappears again in mono.
+- **Surround**: 0% in front, 100% behind you. Together with Pan it places a track around the listener. In a host that offers six channels, and in WAV export, the back is real 5.1. On two speakers or headphones it is simulated. WAV export adds a 5.1 mix whenever a track uses it. Effects on a group act on the front pair only in 5.1.
+
+## Audio past the end of a pattern
+
+Click **twin >** in a track's header, or use the switches on its Channel tab, to choose what its twinlane does with a clip that is longer than the pattern:
+
+- **Stay**: it is cut off at the end.
+- **Wrap**: the rest comes back round at the start of the same pattern.
+- **Send**: the rest plays on somewhere else. **to next** is the next block in the song, across as many blocks as it needs. Or pick a pattern by number: the audio begins at the start of that pattern, or finishes exactly as it ends.
+
+With **to next**, the audio carries on from whatever really played before, so while one pattern loops it runs on over the next time round. With **Wrap** or a pattern number it is part of that pattern, and plays every time the pattern does.
+
+In the lane, green is audio placed in this pattern, blue is audio arriving from elsewhere, and the faded part is what lies past the end. New songs start on Send, to next. Songs from before 0.5 open on Stay.
+
+## Modular synth
+
+Select a synth in the **Sound** tab to see its patch. **New > Synth** puts another in an empty slot, and **Presets** replaces the one you are on.
+
+- **Text**: the whole patch as text. It plays as you type; if a line is wrong it says which, and the last good patch keeps playing. Copy it to save or share a sound.
+- **Boxes**: each input has a box. Type what feeds it, such as `env2 25% + lfo 5%`, and press Enter. The arrow gives you a list to pick from.
+- **Cables** are off to begin with. Turn them on from the **...** button.
+
+```
+osc: shape saw, octave -1
+env: attack 5 ms, decay 300 ms
+filter: cutoff 400 hz, reso 30%
+filter.in = osc
+filter.cut1 = env 40%
+out: level 60%
+out.in = filter
+```
+
+A module you do not mention is removed, and a new name makes one. Names are keys, out, osc, noise, audio, string, mix, filter, shape, ring, env, lfo and vca, numbered when there are several. Keys has .pitch, .gate, .vel and .rand; the audio input also has .level, and an lfo has .0to1. Amounts run from -100% to 100%.
+
+- Sound sources: Osc (sine, triangle, saw, square, super), Noise, String, and **Audio in** for your guitar or any other input. Then Filter, VCA, Mixer, Shaper and Ring to shape it, Env and LFO to move it.
+- An Osc follows the keys by itself; turn its **Keys** knob off for a fixed pitch, as the drum presets do.
+- Any output can feed many inputs, and up to four can add up at one input. Loops are allowed.
+- Every knob automates: right-click it. The automation belongs to the track you have selected.
+- Up to 24 modules in a patch, two of them Strings. Each track can hold 8 notes at once.
+- The Guitar presets play your live input for as long as a note is held, so put a long note in the track.
+
+## Drum rack
+
+**Sound > New > Drum rack.** 64 pads in four banks, laid out like an MPD226: pad 1 is at the bottom left.
+
+- **Match pads**: teaches Twinlane which pad on your controller is which. Hit the pad it asks for and it moves on; or click a pad on screen first. If your pads count upwards, hit the first one and press **Fill the rest in order**. It belongs to the controller, so it works for every rack, and patterns you already recorded stay as they are.
+- **+ Layer** puts up to four samples on a pad: all together, soft to hard, taking turns, or at random. Dropping a sound on a full pad asks whether to replace it or add it.
+- **Kit** fills the pads from a folder of samples. You can also drop samples on a pad, or select a pad and load one from Files.
+- **Out** sends a pad to any track. It then has that track's volume, effects and twinlane, while its notes stay on the rack's own track. Its button shows the number, and **A new track for this pad** makes one.
+- **One-shot** plays to the end, **While held** stops when you let go, **On / off** starts and stops with each hit. Pads with the same **Choke** number cut each other off.
+- Right-click a pad to copy, rename or clear it.
+
+SuperCollider code can play it too. Pads count from 1 to 64:
+
+```
+Pbind(\type, \pad, \pad, Pseq([1, 5, 2, 5], inf), \velocity, 100, \dur, 0.5)
+s.addr.sendMsg("/twinlane/pad", 1, 100)      // the same as an OSC message: pad, velocity
+s.addr.sendMsg("/twinlane/pad", 1, 100, 3)   // on track 3
+s.addr.sendMsg("/twinlane/padoff", 1)        // lets go of a While held pad
+```
+
+**Code plays on** sets the track used when the code names none. With several racks in a song, code plays the first.
+
+Each pad can play its **sample**, a **synth**, or **both**. The synth is one from the library, or code of your own: press Code and write a function or a SynthDef that makes one hit. The file browser sits below the pads, so you can drag files onto them. **Keys** spreads one pad's sound over the keyboard; Back returns to the rack.
+
+The strip at the bottom of the window shows what your controller is playing.
+
+**DrumGizmo kits:** **Kit > DrumGizmo kit** lists the kits it finds in Documents, Downloads, Music, Desktop and folders with names like VSTs, Kits or Drums at the top of a drive. **Look in another folder** adds yours, or open the kit's .xml file yourself. **New > Drum rack with a DrumGizmo kit** does it in one go. You do not need DrumGizmo installed, only an unpacked kit.
+
+- Each drum goes on a pad with up to 16 of its hits, spread from soft to hard; 8 unless you change it. Small changes between repeats keep rolls from sounding like a machine gun.
+- The kit's MIDI map sets each pad's number in the patterns, so notes written for the kit in another program land on the right drums. Kicks, snares and hi-hats come first on the pads. Hi-hats and other groups cut each other off.
+- The microphones are mixed to stereo when it loads: the drum's own microphones in full, overheads and room behind them at half, and leakage into other drums' microphones left out. There is no separate mixer for the microphones, and a hit is cut at ten seconds.
+- The sounds become part of the song, so a song with a full kit makes a large file.
+
+## Piano
+
+**Sound > New > Piano.** A sampled Yamaha C5 grand for an MPK Mini or any other keyboard. It answers to how hard you play and to the sustain pedal.
+
+## Two controllers at once
+
+**Sound > Controllers** lists your MIDI controllers and what each one plays. Point at one and pick:
+
+- **The one I click in the list:** it plays whatever instrument is selected. This is how every controller starts.
+- **Always 06 Drum rack** (or any other): it keeps playing that instrument, whatever you click.
+
+So an MPD226 can stay on the drums while an MPK Mini plays the synth you are working on, or both can play one instrument. A controller kept on an instrument also stays on one track; **Through track** changes which. The song remembers it all.
+
+An MPD226 shows up in Windows as four MIDI ports: the pads and knobs, a second set for controls assigned to USB B, the MIDI socket on its back, and one for remote control. They are not the pad banks, which are only different notes. Twinlane treats the four as one controller.
+
+A new drum rack takes a connected MPD by itself. In a host this is up to the host, which sends all MIDI together.
+
+## Effects
+
+Open the **Effects** tab. Sound runs from top to bottom.
+
+- **Add effect** puts one at the end. Move it with the arrows on its title, or drag the title. Click the dot to switch it off, the x to remove it. Right-click the title to duplicate it or move it to another chain.
+- Every setting automates and takes MIDI learn: right-click it.
+- **Master** holds the effects on everything.
+- Drive, Crush, Cab, Filter, EQ, EQ 10, Compressor, Chop, Chorus, Phaser, Delay, Reverb. Delay, Chop and the Filter's LFO are timed in lines of the track's own clock.
+- **Mix** blends an effect with the sound going in. Delay and Reverb have **Send** instead: automate it up for one hit and back down, and only that hit echoes.
+
+### EQ 10
+Drag a numbered handle, or its fader. Below the graph are the selected band's kind of filter and one **Width** slider for it. **Right-click and drag** a band to change its width: up or right is wider, Shift is finer. **Right-click** without dragging for everything at once: bell, low or high shelf, low or high cut, notch, its width, and automation. Double-click resets a band's gain, frequency and width.
+
+### Parallel effects
+
+- **Inside a track**: put a **Send** in Main, pointed at Path B or C, and build a chain on that path. It joins back at the end, or wherever you put a **Return**. `Dry` on the Send sets how much stays in Main: at 0 the sound is moved instead of copied.
+- **Shared by all tracks**: point a Send at Return 1-4. Return sends follow the track's volume and mute. A return can send onward to a later return.
+- Any track can carry the automation for an effect on a return.
+- Add effect > Ready-made stacks has examples: a guitar chain, parallel crush, and a two-band split.
+
+### Cab
+
+Five built-in speaker cabinets with mic position and distance, or your own impulse response: press **Load file** and pick a WAV. It adds no delay. Mic and Distance only affect the built-in cabinets.
+
+For guitar, put Drive before Cab, choose **In 1** or **In 2** under the instrument list, and turn on **hear in** for the track.
+
+## Tune and Stereo
+
+**Tune** (Effects > Add > Tone, level and pitch) corrects the pitch of a voice. Pick a **Key** and **Scale**, and each note goes to the nearest one in it.
+
+- **Retune:** *Hard* jumps straight to the note, for the robotic sound. Higher is slower and leaves vibrato and slides alone; 20 to 80 ms sounds natural.
+- **Amount** goes part of the way. **Transpose** moves the voice by semitones, and the vowels stay the same. **Throat** changes the vowels instead, from a bigger to a smaller singer. **Tuning** sets the A.
+- It follows one voice at a time, from about 70 to 1100 Hz. Chords, or a voice with a band behind it, will not work. Put it first, before reverb and distortion.
+- It needs 25 ms. On a track's main path, a group or the master everything else waits, so it stays in time; on a side path or a return it does not, so put it on the track itself; singing live through it, you hear yourself that much later.
+
+**Stereo** (Effects > Add > Space and stereo) has the **Pan**, **Width** and **Surround** of a track's own strip, as an effect you can put anywhere in a chain, several times over, on groups, returns and the master too. With six outputs its surround goes to the back speakers and skips the effects after it. On a return it stays on the front pair.
+
+## Code lane
+
+A track with code clips has a third lane, to the right of its twinlane, that starts and stops them as the song plays.
+
+- Click an empty step and choose a clip or **Stop the clip**. Shift-click repeats the last choice, right-click clears.
+- Click a filled step to pick it. Then drag it up or down, or move it with the up and down keys; with Shift they go a beat at a time. Click it again or press Enter to change it, Delete to remove it, Esc to let go. It never lands on another step.
+- A line runs down from a clip for as long as it plays; red means the clip is empty, broken, or came with the file and has not been run here yet.
+- Clips start on the beat of their own track's clock, so they follow its tempo and ratio. A new clip takes over from the one before it.
+- Starting the song in the middle does not start a clip whose step is already past. The lane starts the four clips of its own track; the master's clips and FX code have no steps.
+
+**Stopping:** the Master strip has three states, and the space bar and the Play button at the top left both follow the one that is lit.
+
+- **Grid:** starts and stops the song. The clips follow it; code run from the SuperCollider terminal goes on.
+- **Code:** while the song plays, silences the code and the grid goes on. Once more brings the clips back. The button reads *Code off* and *Code on*. To stop the song itself, switch to Grid or Both.
+- **Both:** stops the song and all code, the terminal's too. Once more starts the song and its clips.
+
+**Run** in the terminal runs the selection, the ( block ) or the whole statement at the cursor. On a comment or an empty line it runs the next code below. What ran lights up for a moment.
+
+## LFO
+
+The **LFO** tab moves controls for you: a trance gate on a volume, a wobble on a filter, a riser over eight bars. A song holds up to sixteen.
+
+- **Shape:** the long button has trance gates, pumping, wobbles, waves, risers and stairs; `<` and `>` step through them while the song plays. Draw your own as **Steps** (drag across the cells) or as a **Line** (click to add a point, drag to move it, double-click to remove it, drag a line up or down to bend it). **... > Save this shape** keeps it for every song.
+- **What it moves:** right-click any control and choose **LFO**, or press **+ Control to move** and then click the control. That can be a track, group, return or master fader, any effect setting, a synth setting, or a VST3 knob you have put in Twinlane. Each has a **Lowest** and **Highest** in its own units. Lowest may be above Highest, which turns the shape over.
+- **Timing:** a length from 1/16 to 8 bars, any number of steps, or a free speed in Hz. It follows the master clock or one track's own clock, and restarts each pattern, on every note, or never. **Once** plays the shape one time per note, like an envelope you drew.
+- A control you are holding wins over the LFO until you let go. An LFO wins over automation. A track's tempo is the one control an LFO cannot move. The shape runs while the song is stopped too, so sounds played by hand move with it.
+- Volume, effect and synth controls follow it every 32 or 64 samples; library synths every 128, about three milliseconds.
+
+## Files
+
+Click a file to hear it, use the arrow keys to go through a folder, and double-click to load it into the selected instrument slot. Drag files onto a slot or a twinlane. Bookmark keeps a folder in Places. Browser playback skips the effects and is never recorded.
+
+## Sample editor
+
+Press **Edit** on an instrument's waveform, or **Edit** next to Load on a drum rack pad. It is also under Windows, and follows whichever slot or pad you select. It works the same on recorded and loaded samples.
+
+- Drag to select, click to place the cursor, Shift-click to stretch the selection, or drag its edges. Wheel zooms, Shift+wheel moves along.
+- **Trim, Cut, Copy, Paste, Silence, Fade in, Fade out, Normalise, Level, Reverse, Mono.** Those that need no selection work on the whole sample when nothing is selected.
+- **Start, end, loop** sets them from the selection. The flags along the top can be dragged. **Smooth loop** blends the loop's end into its start.
+- **Slice here** adds a slice at the cursor. Double-click a slice to select it.
+- **To new slot / To next pad** copies the selection to the next empty place, for chopping up a longer recording.
+- **Snap to zero** puts edges where the sound crosses zero, which avoids clicks.
+- Keys: Space plays, Delete removes, Ctrl+X, C, V, A, Z, Ctrl+T trims, + and - zoom.
+
+Only the slot or pad you are editing changes. The file on disk is never touched; **Save WAV** writes a new one.
+
+## Slices
+
+**Slice** cuts a sample at its hits or into equal parts. Slice 1 plays from MIDI note 36, slice 2 from 37 and so on, which is how MPD and MPC pads count.
+
+**Slice > Slices to drum rack** puts a copy of each slice on a pad of a new rack, so your pad matching applies and every slice has its own Out, level, pitch and choke. Each can be edited, or replaced with Load. The sliced sample stays in its own slot: move its slice points and send them to the same rack again, and only the sounds change.
+
+## Recording a sample
+Press **Record** on the Sound tab.
+
+- The top line says where it will go: the selected pad, a slot, a new slot or the track's twinlane. **Change** picks another. Hitting a pad on your controller picks that pad.
+- Choose the input (or Twinlane's own sound), how it starts (at once, when it hears a sound, or after a bar counted in) and whether it stops by itself after 1, 2, 4 or 8 bars.
+- **Record**, **Stop**, **Play**, then **Keep** or **Try again**. Nothing is replaced until you press Keep. On the twinlane, Stop puts the take where you played it.
+- **Next pad after Keep** moves on by one, to fill a bank quickly. **Trim silence** moves the start point; nothing is cut away.
+
+## Recording
+
+**Notes at the same moment** each get a column, side by side, and the track adds columns as it needs them, up to eight. A track with more than one column shows only the note and velocity in each, with a star where more is set; the settings under the grid show the rest. **... > Note columns** has *Show every setting in each column*, and *Only as many as are used* to drop empty ones. A pad with a track of its own (its **Out** button) is written on that track. For notes recorded earlier, choose **Move its notes there** under Out.
+
+**Chord** is for putting notes in while the song is stopped. On: whatever you hold down together goes on one line, and the cursor moves on when you let go. Off: every note goes on a line of its own.
+
+**Rec / edit** (Esc or /) turns on editing and recording. Then, while playing:
+
+- Each track records to one place. Click **> notes** in its header to change it, or use the Rec buttons on the Channel tab.
+  - **notes**: what you play on keys or pads is written in the note lane.
+  - **twin**: the sound of the track is recorded in its twinlane as audio, whatever plays it: you, its notes or its code.
+  - **input**: your audio input is recorded in its twinlane.
+- Each loop is a new audio take, and Undo steps back through takes.
+- A pad that is sent to another track is recorded as audio on that track.
+- Moving any setting writes automation. Right-click it for its lane, MIDI learn, or to clear it.
+
+**hear in** lets you hear the input. It is off by default to avoid feedback.
+
+## Keys
+
+| Key | Does |
+| --- | --- |
+| Space / Shift+Space | Play or stop / play from the cursor |
+| Esc or / | Rec on or off |
+| Z row, Q row | Notes, two octaves |
+| A | Note off (cursor in a note column, Rec on). Also the Note off button |
+| [ and ] | Octave |
+| , and . | Velocity down or up |
+| ; and ' | Chance down or up |
+| - and = | Edit step |
+| Arrows, Tab, Page Up/Down | Move |
+| Ctrl+left / right | Previous or next block of the song; add Shift to select |
+| Ctrl+D | Duplicate the selected blocks |
+| Ctrl+G / Ctrl+Shift+G | Group the picked tracks / take them out |
+| Shift+arrows, Ctrl+C / X / V | Select, copy, cut, paste |
+| Backspace or Delete | Clear and move on |
+| Insert / Shift+Backspace | Push steps down / pull up |
+| Ctrl+Z / Ctrl+Y | Undo / redo |
+
+Each note has four fields: note, instrument, volume (00-7F), delay (00-FF of a line). The last field is an effect:
+
+| Code | Effect |
+| --- | --- |
+| Rxx | xx hits in this line. On an empty line it repeats the last note |
+| Yxx | Chance of playing (80 = half) |
+| Sxx | Start partway into the sample |
+| Cxx | Cut partway through the line |
+| B00 | Play backwards |
+
+Right-click a trigger lane for "Type pattern as text" (`x..xX.or`), bounce to audio, slices and note columns. Right-click an audio clip to split it, change its level or send it to the sampler. Drag clips to move them; hold Alt to leave the grid. Drop audio files on a twinlane or on the sampler.
+
+## Sheet music
+**File > Sheet music** writes what your note lanes play, for handing to other musicians.
+
+- **MusicXML** opens in MuseScore, Guitar Pro, Sibelius, Finale and Dorico. **LilyPond** opens in Frescobaldi, which makes the PDF.
+- Each track says how it is written: treble, bass, piano, viola, guitar with tab, bass guitar with tab, drums, or an instrument in Bb, Eb or F, which gets its part already transposed. Twinlane guesses; press the name to change it. All drum tracks share one staff.
+- **Guitar** is written an octave up, as usual, with tab beneath it. Twinlane picks strings and frets that stay in one place on the neck. Choose a tuning or type your own.
+- Notes are tidied into values people can read, including triplets and dotted notes. Lanes at 3:2 come out as triplets. **Swing eighths** writes swung notes as plain ones with Swing at the top.
+- Each block of the song starts a new measure with its own letter, and the same block always has the same letter. A block that does not fill its last measure gets a shorter one.
+- Up to two voices per staff. If more notes overlap, the oldest ends early on paper.
+- Audio and live SuperCollider code are not written down.
+
+**File > Export MIDI** makes one file for each track, one file with everything, or files for the selected tracks. The names match the WAV stems.
+
+## VST3 plug-ins
+The Twinlane program can use VST3 plug-ins from other makers. (Twinlane as a plug-in cannot; there the host does that.)
+
+- **Instruments:** Sound > New > VST3 instrument. **Effects:** Add effect > VST3 plug-ins, in any chain: tracks, paths, returns, groups and the master.
+- The first start looks for them in the usual folder, `C:\Program Files\Common Files\VST3`. **Look for new plug-ins** in the same menu looks again. Each is opened in a separate helper first, so a broken one cannot stop Twinlane.
+- A plug-in's first 8 parameters get knobs in Twinlane, which you can automate like any other. For others: move the control in its window, then **Knobs** > **Put what I just moved on a knob**. Up to 15 each.
+- A plug-in follows the song's tempo and position, and its settings are saved with the song. Tracks are kept in time when a plug-in on one of them adds delay. Returns are not.
+- One plug-in instrument plays into one track at a time: the one that last sent it a note. Use a second copy for a second track.
+- Twinlane keeps a copy of your song every minute while it changes. If it ever closes by itself, File > Open recovered song brings that back. A plug-in that closed it is not opened again until you ask.
+
+## Writing code
+- **Suggestions** appear as you type: classes, methods, your samples and Twinlane's own names. Tab takes one. After a bracket you see what goes inside, with the current one in green.
+- **Ctrl+D** on a word opens its help page, with examples you can run and change. Also under Windows > SuperCollider help.
+
+## Known limits in 0.13
+
+- 32 tracks, 8 groups, 64 instruments.
+- The engine has SuperCollider's own UGens and those of sc3-plugins, except HOAUGens, LadspaUGen, NovaDiskIO, PitchDetection, NCAnalysisUGens, AYUGens, BetablockerUGens and StkInst. Other extensions made of UGens do not load. Quarks and classes do. Buffer.read opens WAV and AIFF.
+- In a host, the first beat of a clip can be a few hundredths of a second late when playback starts. The standalone waits 0.2 seconds instead, so it is on time.
+- The standalone plays in stereo. Live 5.1 needs a host that offers six channels.
+- Audio clips follow tempo like tape, so pitch moves with speed. There is no time-stretch yet.
+- As a VST3 it follows the host's tempo and position. Some hosts, Ableton Live included, do not send audio input to instruments; record the track itself or the standalone there.
+- Track knobs are not yet exposed as host parameters.
+
+## Roadmap
+
+1. A library of SuperCollider synths to pick from, and multisamples from a folder with key zones.
+2. VST3 hosting in the standalone: instruments in sampler slots, effects in the lane chain, latency compensated.
+3. Pitch tracking, so a guitar can play the synth.
+4. Time-stretch for twinlanes, host parameters, separate outputs.
+
+To add an effect, follow the note at the top of `Source/Effects.h`.
+
+## Code
+
+`Model.h` song data, `Engine` audio thread, `Effects` lane effects, `Synth` the modular synth, `SynthText` its text form, `Kits` the piano and starter drums, `ProjectIO` files and export, `Processor` plugin and recording, `Code` the link to SuperCollider and `SuperCollider/` its built-in engine and start-up script, `Editor`, `SynthView`, `Rack`, `Pads`, `Browser`, `CodeView` and `Scopes` interface, `Tests` timing tests (`-DTWINLANE_TESTS=ON`; `--code` plays real SuperCollider code).
+
+JUCE is AGPLv3 or commercial, and SuperCollider's engine is GPLv3 or later. If you give the built program to anyone else, it has to come with its source under those terms. libsndfile, also built in, is LGPL.
+
+## License
+
+Twinlane is free and open source under the GNU Affero General Public License, version 3 or later (see `LICENSE`). Use it, change it and share it; if you share a version of it, share its source code under the same license. Parts by others keep their own licenses, listed in `LICENSES.txt`. Music you make with Twinlane is yours.

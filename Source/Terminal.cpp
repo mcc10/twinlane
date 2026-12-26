@@ -1,0 +1,140 @@
+#include "Editor.h"
+#include "BinaryData.h"
+using namespace tl; using juce::String; using juce::PopupMenu; using juce::Rectangle; using juce::Colour;
+
+// The main SuperCollider terminal, playing into the master channel. Its documents are tabs, as in the SuperCollider IDE.
+// They are kept in the song. One that came from a file, or was saved to one, also belongs to that file.
+static const char* const kHello = "// A full SuperCollider terminal. Everything here plays into the master channel.\n// Ctrl+Enter runs the selection, the ( block ) around the cursor, or the line.\n// On a comment or an empty line it runs the next code below.\n// Ctrl+.  stops all code.   SoundIn.ar([0, 1]) is your audio input.\n// Ctrl+N makes a new document, Ctrl+O opens a file, Ctrl+S saves.\n\n{ SinOsc.ar([220, 221], 0, 0.1) }.play;\n\n(\nPbind(\n\t\\instrument, \\cc_bass, \\scale, Scale.minor, \\octave, 3,\n\t\\degree, Pseq([0, 3, 4, 7], inf), \\dur, 0.5\n).play;\n)\n";
+
+struct Terminal : juce::Component, juce::Timer, juce::KeyListener
+{
+    struct Doc // an open document
+    {
+        String name, file, onDisk; juce::Time stamp; CodeBox box; bool changed() const { return file.isNotEmpty() && box.doc.getAllContent() != onDisk; }
+        String title() const { return file.isNotEmpty() ? juce::File (file).getFileName() : name; }
+    };
+    struct Tabs : juce::Component, juce::SettableTooltipClient
+    {
+        explicit Tabs (Terminal& q) : t (q) {}
+        int wide (int i) const { return juce::jlimit (70, 220, juce::GlyphArrangement::getStringWidthInt (sans (13), t.docs[i]->title()) + 46); }
+        Rectangle<int> box (int i) const { int x = -shift; for (int k = 0; k < i; ++k) x += wide (k) + 2; return { x, 0, i < t.docs.size() ? wide (i) : 28, getHeight() }; } // the one after the last is the +
+        int at (juce::Point<int> q) const { for (int i = 0; i <= t.docs.size(); ++i) if (box (i).contains (q)) return i; return -1; }
+        void resized() override { shift = 0; if (t.now >= 0 && t.now < t.docs.size()) show (t.now); }
+        void show (int i) { if (getWidth() < 1) return; const auto b = box (i); if (b.getX() < 0) shift += b.getX(); else if (const int over = std::min (b.getRight() + 30, box (t.docs.size()).getRight()) - getWidth(); over > 0) shift += over; shift = std::max (0, std::min (shift, box (t.docs.size()).getRight() + shift - getWidth())); repaint(); }
+        void paint (juce::Graphics& g) override
+        {
+            for (int i = 0; i < t.docs.size(); ++i)
+            {
+                auto b = box (i); const bool on = i == t.now; g.setColour (on ? col::raised : col::bg); g.fillRect (b); if (on) { g.setColour (col::code); g.fillRect (b.removeFromTop (2)); }
+                auto x = b.removeFromRight (22); g.setFont (sans (13)); g.setColour (on ? col::text : col::dim); g.drawText (t.docs[i]->title(), b.withTrimmedLeft (10), juce::Justification::centredLeft);
+                const auto c = x.toFloat().withSizeKeepingCentre (8, 8); if (t.docs[i]->changed() && over != i) { g.setColour (col::inst); g.fillEllipse (c); } else { g.setColour (over == i ? col::text : col::dim.withAlpha (0.6f)); g.drawLine ({ c.getTopLeft(), c.getBottomRight() }, 1.4f); g.drawLine ({ c.getTopRight(), c.getBottomLeft() }, 1.4f); }
+            }
+            g.setColour (col::dim); g.setFont (sans (18)); g.drawText ("+", box (t.docs.size()), juce::Justification::centred);
+        }
+        void mouseMove (const juce::MouseEvent& e) override { const int i = at (e.getPosition()); if (i != over) { over = i; setTooltip (i >= 0 && i < t.docs.size() ? (t.docs[i]->file.isNotEmpty() ? t.docs[i]->file + (t.docs[i]->changed() ? "  (not saved)" : "") : String ("Kept in the song. Double-click to rename, Ctrl+S to save it as a file")) : i == t.docs.size() ? String ("New document  (Ctrl+N)") : String()); repaint(); } }
+        void mouseExit (const juce::MouseEvent&) override { over = -1; repaint(); }
+        void mouseDown (const juce::MouseEvent& e) override
+        {
+            held = -1; const int i = at (e.getPosition()); if (i < 0) return; if (i == t.docs.size()) return t.add(); if (e.mods.isMiddleButtonDown() || (! e.mods.isPopupMenu() && e.x > box (i).getRight() - 22)) return t.close (i); t.pick (i); held = i;
+            if (e.mods.isPopupMenu()) { held = -1; auto* q = &t; PopupMenu m; m.addItem ("Rename...", t.docs[i]->file.isEmpty(), false, [q, i] { q->rename (i); }); m.addItem ("Save", [q] { q->save (false); }); m.addItem ("Save as...", [q] { q->save (true); }); m.addItem ("Show in Explorer", t.docs[i]->file.isNotEmpty(), false, [q, i] { if (i < q->docs.size()) juce::File (q->docs[i]->file).revealToUser(); }); m.addSeparator(); m.addItem ("Close", [q, i] { q->close (i); }); m.showMenuAsync (PopupMenu::Options()); }
+        }
+        void mouseDrag (const juce::MouseEvent& e) override { if (held < 0) return; const int i = at ({ e.x, getHeight() / 2 }); if (i < 0 || i >= t.docs.size() || i == held) return; const auto b = box (i); if (i > held ? e.x < b.getRight() - wide (held) : e.x > b.getX() + wide (held)) return; t.docs.move (held, i); held = t.now = i; repaint(); }
+        void mouseDoubleClick (const juce::MouseEvent& e) override { const int i = at (e.getPosition()); if (i >= 0 && i < t.docs.size() && t.docs[i]->file.isEmpty()) t.rename (i); }
+        void mouseWheelMove (const juce::MouseEvent&, const juce::MouseWheelDetails& w) override { shift = juce::jlimit (0, std::max (0, box (t.docs.size()).getRight() + shift - getWidth()), shift - (int) ((w.deltaY + w.deltaX) * 200)); repaint(); }
+        Terminal& t; int over = -1, held = -1, shift = 0;
+    };
+
+    explicit Terminal (Processor& q) : p (q)
+    {
+        for (juce::Component* c : { (juce::Component*) &tabs, (juce::Component*) &log, (juce::Component*) &run, (juce::Component*) &all, (juce::Component*) &stop, (juce::Component*) &clear, (juce::Component*) &open, (juce::Component*) &saveB, (juce::Component*) &synths, (juce::Component*) &power, (juce::Component*) &help }) addAndMakeVisible (c);
+        help.setTooltip ("Or put the cursor on a word and press Ctrl+D"); help.onClick = [this] { showHelp (p, {}); }; open.setTooltip ("Opens files, each in its own tab  (Ctrl+O)"); saveB.setTooltip ("Saves this document as a file  (Ctrl+S, or Ctrl+Shift+S for a new name). All documents are also kept in the song");
+        run.onClick = [this] { go (box().block()); }; all.onClick = [this] { go (box().doc.getAllContent()); }; stop.onClick = [this] { p.code.eval ("CmdPeriod.run"); }; clear.onClick = [this] { p.code.log.clear(); ++p.code.logCount; };
+        synths.setTooltip ("Opens the synth workstation: instruments with sliders, presets, morphing and a step sequencer. It is a SuperCollider file, workstation.scd, so you can change it");
+        synths.onClick = [this]
+        {
+            const auto f = settings().getFile().getSiblingFile ("workstation.scd"); if (! f.existsAsFile()) f.replaceWithData (BinaryData::workstation_scd, (size_t) BinaryData::workstation_scdSize); // your own changes to it stay
+            go ("\"" + f.getFullPathName().replaceCharacter ('\\', '/') + "\".load;");
+        };
+        power.onClick = [this] { if (p.code.state == CodeBridge::failed) p.code.shutdown(); p.startCode(); }; open.onClick = [this] { load(); }; saveB.onClick = [this] { save (false); };
+        fetch(); if (p.code.state != CodeBridge::ready) p.startCode(); startTimerHz (15);
+    }
+    ~Terminal() override { keep(); }
+    CodeBox& box() { return docs[now]->box; }
+
+    // ---- documents
+    Doc* make (const String& name, const String& text, const String& file = {})
+    {
+        auto* d = docs.add (new Doc()); d->name = name; d->file = file; d->onDisk = file.isNotEmpty() ? text : String(); if (file.isNotEmpty()) d->stamp = juce::File (file).getLastModificationTime(); auto& b = d->box; b.loadContent (text); b.doc.clearUndoHistory();
+        b.onHelp = [this] (const String& w) { showHelp (p, w); }; b.names = [this] { return codeNames (p); }; b.onRun = b.onEval = [this] { go (box().block()); }; b.onPanic = [this] { p.code.eval ("CmdPeriod.run"); }; b.addKeyListener (this); addChildComponent (b); return d;
+    }
+    void fetch() // the documents of the song that is open
+    {
+        docs.clear(); songWas = p.songsOpened; const auto& m = p.song().master;
+        for (auto& x : m.docs)
+        {
+            const juce::File f = juce::File::isAbsolutePath (x.file) ? juce::File (x.file) : juce::File(); const bool there = f.existsAsFile() && f.hasFileExtension ("scd;sc;txt"); const auto disk = there ? read (f) : String();
+            const bool clean = x.text.hashCode64() == x.saved; auto* d = make (x.name, there && clean ? disk : x.text, there ? x.file : String()); if (there) d->onDisk = disk; else if (x.file.isNotEmpty()) d->name = f.getFileName(); // a file that is gone: its text is still in the song
+        }
+        if (docs.isEmpty()) make ("Main", m.notebook.isNotEmpty() ? m.notebook : String::fromUTF8 (kHello)); now = -1; pick (juce::jlimit (0, docs.size() - 1, m.doc));
+    }
+    static String read (const juce::File& f) { return f.loadFileAsString().replace ("\r\n", "\n"); }
+    void pick (int i) { now = juce::jlimit (0, docs.size() - 1, i); for (int k = 0; k < docs.size(); ++k) docs[k]->box.setVisible (k == now); resized(); tabs.show (now); if (box().isShowing()) box().grabKeyboardFocus(); }
+    void add() { String n; for (int k = 1; n.isEmpty(); ++k) { n = "Untitled " + String (k); for (auto* d : docs) if (d->name == n) { n = {}; break; } } make (n, {}); pick (docs.size() - 1); keep(); }
+    void rename (int i) { if (i < docs.size()) ask ("Document name", {}, docs[i]->name, [me = juce::Component::SafePointer<Terminal> (this), d = docs[i]] (String s) { if (me && me->docs.contains (d) && s.trim().isNotEmpty()) { d->name = s.trim(); me->keep(); me->tabs.repaint(); } }); }
+    void close (int i)
+    {
+        if (i < 0 || i >= docs.size()) return; auto* d = docs[i]; const bool loses = d->file.isNotEmpty() ? d->changed() : d->box.doc.getAllContent().containsNonWhitespaceChars();
+        auto gone = [me = juce::Component::SafePointer<Terminal> (this), d] { if (! me) return; const int k = me->docs.indexOf (d); if (k < 0) return; auto was = me->now; me->docs.remove (k); if (me->docs.isEmpty()) me->make ("Untitled 1", {}); me->pick (k < was ? was - 1 : was); me->keep(); };
+        if (! loses) return gone(); pick (i);
+        juce::AlertWindow::showOkCancelBox (juce::MessageBoxIconType::NoIcon, "Close \"" + d->title() + "\"?", d->file.isNotEmpty() ? "Its latest changes are not saved to the file." : "It is not saved as a file, so its code will be gone.", "Close it", "Keep it", this, juce::ModalCallbackFunction::create ([gone] (int ok) { if (ok == 1) gone(); }));
+    }
+    void load()
+    {
+        chooser = std::make_unique<juce::FileChooser> ("Open SuperCollider code", juce::File (settings().getValue ("scFolder")), "*.scd;*.sc;*.txt");
+        chooser->launchAsync (juce::FileBrowserComponent::openMode | juce::FileBrowserComponent::canSelectFiles | juce::FileBrowserComponent::canSelectMultipleItems, [this] (const juce::FileChooser& c)
+        {
+            for (auto& f : c.getResults())
+            {
+                if (! f.existsAsFile()) continue; settings().setValue ("scFolder", f.getParentDirectory().getFullPathName()); int have = -1; for (int k = 0; k < docs.size(); ++k) if (juce::File::isAbsolutePath (docs[k]->file) && juce::File (docs[k]->file) == f) have = k; if (have >= 0) { pick (have); continue; }
+                auto* blank = docs[now]->file.isEmpty() && ! box().doc.getAllContent().containsNonWhitespaceChars() ? docs[now] : nullptr; make (f.getFileName(), read (f), f.getFullPathName()); if (blank) docs.removeObject (blank); pick (docs.size() - 1);
+            }
+            keep();
+        });
+    }
+    void write (Doc* d, juce::File f)
+    {
+        if (f.getFileExtension().isEmpty()) f = f.withFileExtension ("scd"); const auto text = d->box.doc.getAllContent(); if (! f.replaceWithText (text, false, false, "\n")) return tell ("Not saved", f.getFullPathName());
+        d->file = f.getFullPathName(); d->name = f.getFileName(); d->onDisk = text; d->stamp = f.getLastModificationTime(); settings().setValue ("scFolder", f.getParentDirectory().getFullPathName()); keep(); tabs.show (now);
+    }
+    void save (bool as)
+    {
+        auto* d = docs[now]; if (! as && d->file.isNotEmpty()) return write (d, juce::File (d->file)); const auto at = d->file.isNotEmpty() ? juce::File (d->file) : juce::File (settings().getValue ("scFolder")).getChildFile (juce::File::createLegalFileName (d->name) + ".scd");
+        chooser = std::make_unique<juce::FileChooser> ("Save SuperCollider code", at, "*.scd"); chooser->launchAsync (juce::FileBrowserComponent::saveMode | juce::FileBrowserComponent::canSelectFiles | juce::FileBrowserComponent::warnAboutOverwriting, [this, d] (const juce::FileChooser& c) { if (c.getResult() != juce::File() && docs.contains (d)) write (d, c.getResult()); });
+    }
+    void refreshFiles() // a file changed by another program is read again, unless you have changes of your own
+    {
+        for (auto* d : docs) { if (d->file.isEmpty()) continue; const juce::File f (d->file); const auto t = f.getLastModificationTime(); if (! f.existsAsFile() || t == d->stamp) continue; d->stamp = t; const auto s = read (f); if (s == d->onDisk) continue; const bool clean = ! d->changed(); d->onDisk = s; if (clean) d->box.doc.replaceAllContent (s); }
+        tabs.repaint();
+    }
+    void keep() // into the song
+    {
+        if (songWas != p.songsOpened) return; std::vector<Song::CodeText> v; for (auto* d : docs) { Song::CodeText x; x.name = d->name; x.file = d->file; x.text = d->box.doc.getAllContent(); x.saved = d->file.isNotEmpty() ? d->onDisk.hashCode64() : 0; v.push_back (x); }
+        const auto& m = p.song().master; if (v != m.docs || now != m.doc) p.edit ([&] (Song& s) { s.master.docs = v; s.master.doc = now; s.master.notebook = {}; }, false);
+    }
+
+    void go (const String& c) { if (! c.containsNonWhitespaceChars()) return; if (p.code.state != CodeBridge::ready) { waiting = c; if (p.code.state != CodeBridge::starting) p.startCode(); return; } waiting = {}; keep(); p.code.eval (c); }
+    bool keyPressed (const juce::KeyPress& k, juce::Component*) override
+    {
+        const auto m = k.getModifiers(); if (! m.isCommandDown()) return false; const int c = k.getKeyCode() >= 'a' && k.getKeyCode() <= 'z' ? k.getKeyCode() - 32 : k.getKeyCode();
+        if (c == 'N' || c == 'T') add(); else if (c == 'O') load(); else if (c == 'S') save (m.isShiftDown()); else if (c == 'W') close (now); else if (c == juce::KeyPress::tabKey || c == juce::KeyPress::pageDownKey || c == juce::KeyPress::pageUpKey) { const bool back = c == juce::KeyPress::pageUpKey || (c == juce::KeyPress::tabKey && m.isShiftDown()); pick ((now + (back ? docs.size() - 1 : 1)) % docs.size()); } else return false; return true;
+    }
+    void timerCallback() override
+    {
+        if (songWas != p.songsOpened) fetch(); log.show (p); const auto s = p.code.state; if (s == CodeBridge::ready && waiting.isNotEmpty()) go (waiting); else if (s == CodeBridge::missing || s == CodeBridge::failed) waiting = {};
+        run.setButtonText (waiting.isNotEmpty() ? "Runs when ready" : "Run  (Ctrl+Enter)"); power.setVisible (s != CodeBridge::ready); power.setEnabled (s != CodeBridge::starting); power.setButtonText (s == CodeBridge::starting ? "Starting..." : s == CodeBridge::missing ? "SuperCollider was not found. Look again" : "Start SuperCollider"); if (++n % 45 == 0) { refreshFiles(); keep(); }
+    }
+    void resized() override { auto r = getLocalBounds().reduced (8); auto t = r.removeFromTop (32).withTrimmedBottom (6); auto put = [&] (juce::Component& c, int w) { c.setBounds (t.removeFromLeft (w)); t.removeFromLeft (4); }; put (run, 130); put (all, 70); put (stop, 130); put (clear, 80); put (open, 60); put (saveB, 60); put (synths, 110); put (help, 60); power.setBounds (t); tabs.setBounds (r.removeFromTop (26)); auto l = r.removeFromBottom (r.getHeight() * 2 / 5); r.removeFromBottom (6); if (now >= 0 && now < docs.size()) box().setBounds (r); log.setBounds (l); }
+    void paint (juce::Graphics& g) override { g.fillAll (col::panel); }
+    Processor& p; juce::OwnedArray<Doc> docs; int now = 0, songWas = 0; Tabs tabs { *this }; LogBox log; Btn run { "Run  (Ctrl+Enter)", col::code }, all { "Run all" }, stop { "Stop all  (Ctrl+.)" }, clear { "Clear log" }, open { "Open" }, saveB { "Save" }, synths { "Workstation" }, help { "Help" }, power { "" }; std::unique_ptr<juce::FileChooser> chooser; int n = 0; String waiting; // pressed before SuperCollider was up
+};
+juce::Component* makeTerminal (Processor& p) { return new Terminal (p); }

@@ -1,0 +1,1483 @@
+#include "SynthLibrary.h"
+#include "Engine.h"
+
+namespace tl
+{
+static inline float hermite (const float* d, int len, double pos)
+{
+    const int i = (int) pos;
+    const float f = (float) (pos - i);
+    auto at = [&] (int k) { return k < 0 || k >= len ? 0.0f : d[k]; };
+    const float a = at (i - 1), b = at (i), c = at (i + 1), e = at (i + 2);
+    const float c1 = 0.5f * (c - a), c2 = a - 2.5f * b + 2.0f * c - 0.5f * e, c3 = 0.5f * (e - a) + 1.5f * (b - c);
+    return ((c3 * f + c2) * f + c1) * f + b;
+}
+
+static bool runsOver (const Clip&, int len);
+
+Engine::Engine() { for (auto& x : padMap) x = -1; padScratch.ensureSize (8192); setSong (std::make_shared<Song>()); std::swap (graph, pending); hasPending = false; song = graph->song; prepare (44100, 512); }
+
+void Engine::prepare (double newRate, int block)
+{
+    const bool changed = newRate != rate;
+    {
+        const juce::ScopedLock sl (buildLock);
+        rate = newRate; block = std::max (block, 16);
+        for (auto& l : lfoState) l.now.assign ((size_t) block / 32 + 2, l.value); work.setSize (2, block); post.setSize (2, block); for (auto& b : sends) { b.setSize (2, block); b.clear(); } for (auto& b : groupBus) { b.setSize (4, block); b.clear(); }
+        for (auto& t : tracks)
+        {
+            t.filter.rate = newRate; t.filter.reset(); t.space.prepare (newRate);
+            for (auto& v : t.voices) v.active = false;
+            for (auto& v : t.synths) v.prepare (newRate);
+            for (auto& x : t.tails) x.on = false;
+        }
+        for (auto& [id, d] : devices) { d->prepare (newRate); d->fresh = true; }
+        if (changed) irs.clear();
+    }
+    if (changed && latest) setSong (latest); // impulse responses depend on the rate
+}
+
+// A plug-in effect. The engine works in small pieces of any size; this gathers them into blocks of 64, which costs 64 samples
+// of delay on top of the plug-in's own. The other tracks are held back by as much (see Graph::lines).
+struct PlugDevice : Device
+{
+    std::shared_ptr<PluginBox> box; float in[2][PluginBox::kBlock] {}, out[2][PluginBox::kBlock] {}; int at = 0, knobs = 0, wait; std::vector<float> dry[2]; size_t d = 0;
+    explicit PlugDevice (std::shared_ptr<PluginBox> b) : box (std::move (b)), wait (box->latency()) { for (auto& x : dry) x.assign ((size_t) (wait + PluginBox::kBlock), 0.0f); }
+    void prepare (double) override {} void reset() override { std::memset (in, 0, sizeof in); std::memset (out, 0, sizeof out); }
+    void process (float* l, float* r, int n, const float* v, const Context& cx) override
+    {
+        for (int k = 0; k < knobs; ++k) if (const float x = v[plugSlot (k)]; std::abs (x - box->sent[(size_t) k].load()) > 1.0e-5f) { box->sent[(size_t) k] = x; box->set (k, x); }
+        for (int i = 0; i < n; ++i)
+        {
+            const float m = cx.sendFrom + (cx.sendTo - cx.sendFrom) * (float) (i + 1) / (float) n; in[0][at] = l[i]; in[1][at] = r[i]; std::swap (l[i], dry[0][d]); std::swap (r[i], dry[1][d]); if (++d >= dry[0].size()) d = 0; l[i] += m * (out[0][at] - l[i]); r[i] += m * (out[1][at] - r[i]);
+            if (++at == PluginBox::kBlock) { at = 0; std::memcpy (out, in, sizeof out); box->run (out[0], out[1], cx.bpm, cx.beat, cx.playing); for (auto& c : out) if (! (juce::FloatVectorOperations::findMaximum (c, PluginBox::kBlock) < 40.0f)) std::memset (c, 0, sizeof c); }
+        }
+    }
+};
+// Pairs every effect slot with its sound memory. Memory follows the slot id, so moving or
+// editing an effect does not interrupt it.
+void Engine::buildGraph (Graph& g)
+{
+    std::map<int, std::shared_ptr<Device>> used; std::vector<SamplePtr> usedIr;
+    auto build = [&] (const FxChain& chain, std::vector<Node>& out)
+    {
+        for (auto& s : chain)
+        {
+            Node n { &s, nullptr, nullptr };
+            if (auto it = devices.find (s.id); it != devices.end() && it->second && it->second->type == s.type) n.dev = it->second; else n.dev = makeDevice (s.type, rate);
+            if (s.type == fxPlugin && shelf != nullptr && s.plugin) if (auto b = shelf->box (s.id)) { auto was = std::dynamic_pointer_cast<PlugDevice> (n.dev); if (! was || was->box != b || was->wait != b->latency()) { was = std::make_shared<PlugDevice> (b); was->type = s.type; } was->knobs = std::min (kPlugKnobs, (int) s.plugin->knobs.size()); n.dev = was; }
+            if (n.dev) used[s.id] = n.dev;
+            if (s.type == fxCab && s.ir && s.ir->length() > 0)
+            {
+                for (auto& [k, v] : irs) if (k == s.ir) n.ir = v;
+                if (! n.ir) { n.ir = CabIR::make (*s.ir, rate); irs.emplace_back (s.ir, n.ir); }
+                usedIr.push_back (s.ir);
+            }
+            out.push_back (std::move (n));
+        }
+    };
+    for (size_t t = 0; t < kTracks; ++t) for (size_t c = 0; c < kPaths; ++c) build (g.song->tracks[t].fx[c], g.lanes[t][c]);
+    for (size_t c = 0; c < kReturns; ++c) build (g.song->returns[c].fx, g.returns[c]);
+    for (size_t c = 0; c < kGroups; ++c) build (g.song->groups[c].fx, g.groups[c]);
+    build (g.song->master.fx, g.master);
+    for (int t = 0; t < kTracks; ++t) { auto& to = g.incoming[(size_t) t]; if (const auto& tr = g.song->tracks[(size_t) t]; tr.overflow != ovStay && (tr.overflow == ovWrap || tr.sendTo > 0)) for (int k = 0; k < (int) g.song->patterns.size(); ++k) to.push_back (arrivals (*g.song, t, k)); }
+    for (int t : g.song->layout) for (auto& p : g.song->patterns) g.speedy[(size_t) t].push_back (p->tracks[(size_t) t].hasSpeed());
+    std::vector<std::shared_ptr<const SynthPlan>> kept;
+    for (auto& i : g.song->instruments)
+    {
+        std::shared_ptr<const SynthPlan> plan;
+        if (i && i->synth) { for (auto& x : plans) if (x->inst == i) plan = x; if (! plan) plan = makePlan (i); kept.push_back (plan); }
+        g.synths.push_back (plan);
+    }
+    plans = std::move (kept);
+    for (auto& i : g.song->instruments) { g.plugs.push_back (i && i->plugin && shelf != nullptr ? shelf->box (i->plugId) : nullptr); g.anyPlug |= g.plugs.back() != nullptr; }
+    auto late = [] (const std::vector<Node>& ns) { int n = 0; for (auto& x : ns) if (auto* d = dynamic_cast<PlugDevice*> (x.dev.get()); d && x.slot->on) n += PluginBox::kBlock + d->wait; else if (x.dev && x.slot->on) n += x.dev->late(); return n; }; std::array<int, kTracks> own {};
+    for (int t : g.song->layout) { own[(size_t) t] = late (g.lanes[(size_t) t][0]) + (g.song->tracks[(size_t) t].group >= 0 ? late (g.groups[(size_t) g.song->tracks[(size_t) t].group]) : 0); if (g.song->instruments.size() > 0) g.latency = std::max (g.latency, own[(size_t) t]); }
+    for (int t : g.song->layout) { auto& l = delayLines_[(size_t) t]; const int need = std::min (g.latency - own[(size_t) t], (int) rate * 2); if (need <= 0) l = nullptr; else if (! l || (int) l->l.size() != need) { l = std::make_shared<Graph::Line>(); l->l.assign ((size_t) need, 0.0f); l->r = l->l; } g.lines[(size_t) t] = l; }
+    g.latency += late (g.master); lastLatency = g.latency;
+    devices = std::move (used);
+    std::erase_if (irs, [&] (auto& x) { return std::find (usedIr.begin(), usedIr.end(), x.first) == usedIr.end(); });
+}
+
+void Engine::setSong (SongPtr s)
+{
+    const juce::ScopedLock bl (buildLock);
+    auto hold = [this] (std::shared_ptr<const void> p)
+    {
+        for (auto& k : keep) if (k == p) return;
+        keep.push_back (std::move (p));
+    };
+    for (auto& i : s->instruments) if (i) { hold (i); if (i->sample) hold (i->sample); }
+    for (size_t t = 0; t < kTracks; ++t)
+        if (s->tracks[t].overflow == ovSend && s->tracks[t].sendTo == 0)
+            for (auto& p : s->patterns) for (auto& c : p->tracks[t].clips) if (runsOver (c, p->lines)) { hold (c.sample); if (c.warp) hold (c.warp); } // tails outlive their pattern
+    auto g = std::make_shared<Graph>(); g->song = s; buildGraph (*g); latest = s;
+
+    GraphPtr old;
+    {
+        const juce::SpinLock::ScopedLockType sl (swapLock);
+        old = std::move (pending); // whatever the audio thread handed back dies here
+        pending = std::move (g);
+        hasPending = true;
+    }
+    old.reset();
+    keep.erase (std::remove_if (keep.begin(), keep.end(), [] (auto& p) { return p.use_count() == 1; }), keep.end());
+}
+
+void Engine::setHost (std::shared_ptr<SynthHost> h)
+{
+    std::shared_ptr<SynthHost> old; { const juce::SpinLock::ScopedLockType sl (swapLock); old = std::move (nextHost); nextHost = std::move (h); hasNextHost = true; }
+}
+void Engine::setCode (std::shared_ptr<CodeSource> c)
+{
+    std::shared_ptr<CodeSource> old;
+    { const juce::SpinLock::ScopedLockType sl (swapLock); old = std::move (nextCode); nextCode = std::move (c); hasNextCode = true; }
+}
+
+void Engine::dropCode()
+{
+    std::shared_ptr<CodeSource> old; std::shared_ptr<SynthHost> gone; { const juce::SpinLock::ScopedLockType sl (swapLock); if (! hasNextCode) old = std::move (nextCode); if (! hasNextHost) gone = std::move (nextHost); }
+}
+void Engine::audition (SamplePtr s, bool again)
+{
+    auditionLoop = again;
+    const juce::ScopedLock bl (buildLock);
+    if (s) keep.push_back (s);
+    SamplePtr old;
+    { const juce::SpinLock::ScopedLockType sl (swapLock); old = std::move (nextClip); nextClip = std::move (s); hasNextClip = true; }
+}
+
+int Engine::readCapture (std::vector<float>& l, std::vector<float>& r)
+{
+    const auto s = capFifo.read (capFifo.getNumReady());
+    for (auto [at, n] : { std::pair<int, int> (s.startIndex1, s.blockSize1), std::pair<int, int> (s.startIndex2, s.blockSize2) })
+    {
+        l.insert (l.end(), capBuf.getReadPointer (0, at), capBuf.getReadPointer (0, at) + n);
+        r.insert (r.end(), capBuf.getReadPointer (1, at), capBuf.getReadPointer (1, at) + n);
+    }
+    return s.blockSize1 + s.blockSize2;
+}
+
+void Engine::ensureTakes (int needed, int frames)
+{
+    for (int i = 0; i < std::min (needed, kTakes); ++i)
+    {
+        auto* cur = takes[(size_t) i].load();
+        if (cur != nullptr && (cur->audio.getNumSamples() >= frames || cur->state != Take::idle)) continue;
+        auto t = std::make_unique<Take>();
+        t->audio.setSize (2, frames);
+        t->audio.clear();
+        t->warp.resize ((size_t) (frames / 1024 + 8));
+        takes[(size_t) i] = t.get();
+        takeStore.push_back (std::move (t));
+    }
+    // Retired buffers are only released while the transport is fully stopped.
+    if (! playing)
+        takeStore.erase (std::remove_if (takeStore.begin(), takeStore.end(), [this] (auto& p)
+        {
+            if (p->state != Take::idle) return false;
+            for (auto& t : takes) if (t.load() == p.get()) return false;
+            return true;
+        }), takeStore.end());
+}
+
+bool Engine::popNote (NoteEvent& e)
+{
+    const auto s = noteFifo.read (1);
+    if (s.blockSize1 == 0) return false;
+    e = noteBuf[(size_t) s.startIndex1]; return true;
+}
+bool Engine::popCc (CcEvent& e)
+{
+    const auto s = ccFifo.read (1);
+    if (s.blockSize1 == 0) return false;
+    e = ccBuf[(size_t) s.startIndex1]; return true;
+}
+
+int Engine::currentPattern() const
+{
+    const int n = (int) song->patterns.size();
+    if (songMode && ! song->order.empty())
+        return juce::jlimit (0, n - 1, song->order[(size_t) juce::jlimit (0, (int) song->order.size() - 1, seqPos.load())]);
+    return juce::jlimit (0, n - 1, editPattern.load());
+}
+
+void Engine::locate (double lines, int blockSize)
+{
+    absLines = lines;
+    free = lines;
+    if (songMode)
+    {
+        const double total = songLines (*song);
+        free = std::fmod (lines, total);
+        int s = 0;
+        while (s < (int) song->order.size() - 1)
+        {
+            const double len = song->patterns[(size_t) song->order[(size_t) s]]->lines;
+            if (free < len) break;
+            free -= len; ++s;
+        }
+        seqPos = s;
+    }
+    for (int t = 0; t < kTracks; ++t)
+    {
+        auto& ts = tracks[(size_t) t];
+        const auto& tr = song->tracks[(size_t) t];
+        ts.local = (tr.sync ? free : lines) * tr.ratio (master());
+        ts.scan = ts.local; ts.pass = 0;
+        // A host jump can land a few samples past a line; still play that line.
+        const double down = std::floor (ts.local);
+        if (inc > 0 && (ts.local - down) / (inc * tr.ratio (master())) < blockSize) ts.scan = down;
+        ts.skipLine = -1; ts.laps = 0; const auto& pat = *song->patterns[(size_t) currentPattern()]; ts.lap = (long) std::floor (ts.local / pat.lines + 1.0e-9);
+        ts.speedLine = (long) std::floor (ts.local + 1.0e-7); ts.speed = pat.tracks[(size_t) t].speedAt ((int) (ts.speedLine % pat.lines));
+        chaseTails (t);
+    }
+    placeLfos (true);
+}
+
+double Engine::laneInc (int t) const
+{
+    const auto& tr = song->tracks[(size_t) t];
+    const auto& pat = *song->patterns[(size_t) currentPattern()];
+    const auto& c = pat.tracks[(size_t) t].curves[pTempo];
+    const bool hand = touched[(size_t) t] & (1 << pTempo);
+    const double base = inc * tr.ratio (master()) * (playing ? tracks[(size_t) t].speed : 1.0);
+    if (! playing || c.empty() || hand) return base * tempoScale (tr.params[pTempo]);
+    // Read the curve at the middle of the coming 32-sample step, so ramps do not lag.
+    auto at = [&] (double line) { return base * tempoScale (evalCurve (c, std::fmod (line, (double) pat.lines))); };
+    const double here = tracks[(size_t) t].local;
+    return at (here + at (here) * 16.0);
+}
+
+// Picks up a speed step as the lane reaches it. Segments end on lines where that matters.
+void Engine::followSpeed (int t)
+{
+    auto& ts = tracks[(size_t) t]; const auto& sp = graph->speedy[(size_t) t]; const int k = currentPattern();
+    if (k >= (int) sp.size() || ! sp[(size_t) k]) { ts.speed = 1; ts.speedLine = -1; return; }
+    const long line = (long) std::floor (ts.local + 1.0e-7); if (line == ts.speedLine) return;
+    const auto& pat = *song->patterns[(size_t) k]; const int l = (int) (line % pat.lines); ts.speedLine = line;
+    if (l == 0) ts.speed = 1; if (const float v = pat.tracks[(size_t) t].speedOn (l); v > 0) ts.speed = v;
+}
+
+// Every clip command that comes within so many seconds. It walks each lane through this pattern and the next ones as the song will.
+std::vector<CodeCue> cuesAhead (const Song& s, const SongPlace& at, double seconds)
+{
+    std::vector<CodeCue> r; if (! at.running || s.patterns.empty()) return r;
+    for (int t : s.layout)
+    {
+        const auto k = (size_t) t; const double speed = at.speed[k], horizon = seconds * at.perSecond * speed; if (! (speed > 1.0e-6)) continue; const bool sync = s.tracks[k].sync;
+        double gone = 0, local = at.local[k], shift = at.shift[k], left = 0; int pattern = juce::jlimit (0, (int) s.patterns.size() - 1, at.pattern), pos = at.pos; left = (s.patterns[(size_t) pattern]->lines - at.free) * speed;
+        for (int turn = 0; turn < 16 && gone < horizon; ++turn)
+        {
+            const auto& pat = *s.patterns[(size_t) pattern]; const auto& steps = pat.tracks[k].code; const double room = std::min (left, horizon - gone);
+            if (! steps.empty()) for (long n = (long) std::ceil (local - 1.0e-6); (double) n < local + room - 1.0e-6; ++n) for (auto& c : steps) if (c.line == (int) (n % pat.lines)) r.push_back ({ t, c.clip, (double) n + shift });
+            gone += std::max (0.0, left); if (at.songMode && ! s.order.empty()) { pos = (pos + 1) % (int) s.order.size(); pattern = juce::jlimit (0, (int) s.patterns.size() - 1, s.order[(size_t) pos]); }
+            if (sync) { shift += local + left; local = 0; } else local += left; left = s.patterns[(size_t) pattern]->lines * speed;
+        }
+    }
+    return r;
+}
+
+// ---- Code: the server runs 64 samples at a time, a little ahead of the lanes that mix it in.
+void Engine::startCode (bool now)
+{
+    ++codeClock.epoch; codeClock.running = now;
+    for (int t : song->layout) { auto& ts = tracks[(size_t) t]; const double at = now ? ts.local : ts.codeLines; ts.codeLines = at - lead * laneInc (t); codeClock.start[(size_t) t] = at / song->lpb; }
+    const double at = now ? free : masterLines; masterLines = at - lead * inc; codeClock.start[kMaster] = at / song->lpb;
+}
+// Swaps a channel's sound for the server's version of it. The server hears a channel one block late,
+// so the channel itself waits that long too and the two line up.
+void Engine::mixCode (int ch, float& gain, float to, float* l, float* r, int n, float* tapeL, float* tapeR)
+{
+    if (gain < 0) gain = to; const float d = (to - gain) / (float) n;
+    float *a = codeIn.getWritePointer (ch * 2, codePos), *b = codeIn.getWritePointer (ch * 2 + 1, codePos); const float *wa = codeWas.getReadPointer (ch * 2, codePos), *wb = codeWas.getReadPointer (ch * 2 + 1, codePos), *oa = codeOut.getReadPointer (ch * 2, codePos), *ob = codeOut.getReadPointer (ch * 2 + 1, codePos);
+    for (int i = 0; i < n; ++i) { gain += d; a[i] = l[i]; b[i] = r[i]; const float x = oa[i] * gain, y = ob[i] * gain; l[i] = wa[i] + (std::abs (x) < 16 ? x : 0); r[i] = wb[i] + (std::abs (y) < 16 ? y : 0); if (tapeL) { tapeL[i] = l[i] - wa[i]; tapeR[i] = r[i] - wb[i]; } } // code can blow up; a NaN fails this test too
+    gain = to;
+}
+void Engine::runCode()
+{
+    std::swap (codeIn, codeWas); codeIn.clear(); std::swap (codeLive, codeLiveWas); codeLive.clear();
+    const float* in[kCodeChannels * 2] {}; float* out[kCodeChannels * 2] {};
+    for (int t = 0; t < kTracks; ++t)
+    {
+        const auto k = (size_t) t; const bool here = song->has (t); codeClock.used[k] = here; if (! here) continue;
+        codeClock.beat[k] = tracks[k].codeLines / song->lpb; codeClock.perSecond[k] = laneInc (t) * rate / song->lpb;
+        for (int c = 0; c < 2; ++c) { in[t * 2 + c] = codeWas.getReadPointer (t * 2 + c); out[t * 2 + c] = codeOut.getWritePointer (t * 2 + c); }
+    }
+    codeClock.used[kMaster] = true; codeClock.beat[kMaster] = masterLines / song->lpb; codeClock.perSecond[kMaster] = inc * rate / song->lpb;
+    for (int c = kMaster * 2; c < kMaster * 2 + 2; ++c) { in[c] = codeWas.getReadPointer (c); out[c] = codeOut.getWritePointer (c); }
+    const float* live[] { codeLiveWas.getReadPointer (0), codeLiveWas.getReadPointer (1) }; 
+    numCodeHits = std::min (numCodeHits, CodeSource::kMaxHits / 2); std::array<CodeSource::PadHit, CodeSource::kMaxHits> hits; const int got = code->run (in, out, live, codeClock, hits.data()); for (int i = 0; i < got && numCodeHits < CodeSource::kMaxHits; ++i) codeHits[(size_t) numCodeHits++] = hits[(size_t) i];
+}
+
+void Engine::stopNow()
+{
+    if (ringOut) for (int t = 0; t < kTracks; ++t) { auto& ts = tracks[(size_t) t]; const auto& pat = *song->patterns[(size_t) currentPattern()]; if (const double line = ts.local - (double) ts.lap * pat.lines; playing && line > 0.5) carry (t, pat, line); }
+    playing = false; for (auto& x : padOn) x.fill (false);
+    for (int t = 0; t < kTracks; ++t)
+    {
+        if (! ringOut) for (auto& x : tracks[(size_t) t].tails) x.dying = true;
+        endTake (t);
+        tracks[(size_t) t].recActive = false;
+        tracks[(size_t) t].numSplits = 0;
+        for (auto& v : tracks[(size_t) t].voices) v.dying = true; // Stop silences everything, live notes included
+        for (auto& v : tracks[(size_t) t].synths) v.dying = true;
+        letLibsGo (tracks[(size_t) t], ! ringOut);
+    }
+}
+
+void Engine::process (juce::AudioBuffer<float>& out, const juce::AudioBuffer<float>& in, const juce::MidiBuffer& midi, const HostInfo& host)
+{
+    juce::ScopedNoDenormals nd;
+    {
+        const juce::SpinLock::ScopedTryLockType sl (swapLock);
+        if (sl.isLocked() && hasPending) { std::swap (graph, pending); song = graph->song; hasPending = false; } // the old graph still holds the old song, so nothing is freed here
+        if (sl.isLocked() && hasNextClip) { std::swap (clip, nextClip); hasNextClip = false; clipPos = 0; }
+        if (sl.isLocked() && hasNextHost) { std::swap (synthHost, nextHost); hasNextHost = false; hostPos = 0; hostOut.clear(); for (auto& t : tracks) for (auto& v : t.libs) v = {}; }
+        if (sl.isLocked() && hasNextCode) { std::swap (code, nextCode); hasNextCode = false; codePos = 0; codeIn.clear(); codeWas.clear(); codeOut.clear(); if (code) startCode (playing); }
+    }
+    const int n = out.getNumSamples();
+    out.clear();
+    if (work.getNumSamples() < n) { work.setSize (2, n); post.setSize (2, n); for (auto& b : sends) b.setSize (2, n); for (auto& b : groupBus) b.setSize (4, n); } // only if a host breaks its own block size promise
+    post.clear (0, n); for (auto& b : sends) b.clear (0, n); for (auto& b : groupBus) b.clear (0, n);
+
+    inc = (host.valid ? host.bpm : song->bpm) / 60.0 * song->lpb / rate;
+    linesPerSample = inc;
+
+    const bool panicked = panicFlag.exchange (false);
+    if (panicked) for (auto& t : tracks) { letLibsGo (t, true); for (auto& x : t.tails) x.dying = true; for (auto& v : t.voices) v.dying = true; for (auto& v : t.synths) v.dying = true; }
+    if (panicked) { for (auto& t : graph->lanes) for (auto& c : t) for (auto& x : c) if (x.dev) x.dev->reset(); for (auto& c : graph->returns) for (auto& x : c) if (x.dev) x.dev->reset(); for (auto& c : graph->groups) for (auto& x : c) if (x.dev) x.dev->reset(); for (auto& t : tracks) t.space.reset(); }
+
+    // Tracks that came or went since the last block.
+    for (int t = 0; t < kTracks; ++t)
+    {
+        auto& ts = tracks[(size_t) t]; const bool now = song->has (t); if (now == ts.used) continue; ts.used = now;
+        for (auto& v : ts.voices) v.active = false; for (auto& v : ts.synths) v.active = false; for (auto& x : ts.tails) x.on = false;
+        ts.filter.reset(); ts.space.reset(); ts.gL = -1; ts.last = {}; level[(size_t) t] = 0;
+        if (! now) { endTake (t); ts.recActive = false; ts.numSplits = 0; }
+        else if (playing) { const auto& tr = song->tracks[(size_t) t]; ts.local = ts.scan = (tr.sync ? free : absLines) * tr.ratio (master()); ts.lap = (long) std::floor (ts.local / song->patterns[(size_t) currentPattern()]->lines + 1.0e-9); ts.laps = 0; ts.skipLine = -1; }
+    }
+
+    const int cmd = command.exchange (0);
+    bool wantsLead = false; if (code) { wantsLead = song->master.code.running(); for (int t : song->layout) wantsLead |= song->tracks[(size_t) t].code.running(); for (auto& q : song->patterns) for (int t : song->layout) wantsLead |= ! q->tracks[(size_t) t].code.empty(); }
+    if (cmd == 1)
+    {
+        if (playing) stopNow();
+        const int seq = seqPos;
+        locate (startLine, 0);
+        if (songMode) // start from the chosen place in the sequence
+        {
+            double before = 0;
+            for (int i = 0; i < seq && i < (int) song->order.size(); ++i) before += song->patterns[(size_t) song->order[(size_t) i]]->lines;
+            locate (before + startLine, 0);
+        }
+        lead = wantsLead ? (int) (kCodeLead * rate) : 0; playing = lead == 0; // code needs a moment's notice to be on time for the first beat
+        if (code) startCode (true);
+    }
+    else if (cmd == 2) { stopNow(); lead = 0; if (code) startCode (false); }
+
+    if (host.valid)
+    {
+        const double target = host.ppq * song->lpb;
+        if (host.playing && target >= 0)
+        {
+            if (! hostWasPlaying || ! playing) { locate (target, n); playing = true; hostWasPlaying = true; lead = 0; if (code) startCode (true); }
+            else if (std::abs (target - absLines) > 0.02 + inc * 4) locate (target, n);
+        }
+        else if (hostWasPlaying) { stopNow(); hostWasPlaying = false; if (code) startCode (false); }
+    }
+
+    for (int k = 0; k <= numPlayers; ++k) for (const auto m : k == 0 || players[(size_t) k - 1].midi == nullptr ? midi : *players[(size_t) k - 1].midi)
+        if (m.getMessage().isController())
+        {
+            const auto s = ccFifo.write (1);
+            if (s.blockSize1 > 0) ccBuf[(size_t) s.startIndex1] = { m.getMessage().getControllerNumber(), m.getMessage().getControllerValue() };
+        }
+
+    // Sample recorder: note where the selected lane is as it starts.
+    const bool cap = capturing;
+    if (cap && ! wasCapturing)
+    {
+        const int t = midiTrack; const auto& ts = tracks[(size_t) t];
+        captureLinc = laneInc (t); capturePattern = currentPattern();
+        captureLine = playing ? std::fmod (ts.local, (double) song->patterns[(size_t) currentPattern()]->lines) : -1.0;
+    }
+    wasCapturing = cap;
+
+    hosting = synthHost != nullptr || graph->anyPlug; int pos = 0;
+    while (pos < n)
+    {
+        int seg = n - pos;
+        if (hosting) { if (hostPos == 0) { ++hostBlock; if (! synthHost) hostOut.clear(); float* o[kTracks * 2] {}; for (int t : song->layout) for (int c = 0; c < 2; ++c) o[t * 2 + c] = hostOut.getWritePointer (t * 2 + c); if (synthHost) synthHost->run (o); if (graph->anyPlug) runPlugins(); } seg = std::min (seg, SynthHost::kBlock - hostPos); }
+        if (code) { if (codePos == 0) runCode(); seg = std::min (seg, CodeSource::kBlock - codePos); }
+        if (lead > 0) seg = std::min (seg, lead);
+        double endsAt = -1; // samples until the master pattern ends, if it ends in this segment
+        if (playing)
+        {
+            const auto& pat = *song->patterns[(size_t) currentPattern()];
+            // Follow moving lane tempos in small steps.
+            for (int t = 0; t < kTracks; ++t)
+                if (! pat.tracks[(size_t) t].curves[pTempo].empty() || (touched[(size_t) t] & (1 << pTempo))) { seg = std::min (seg, 32); break; }
+            for (int t : song->layout)
+                if (const auto& sp = graph->speedy[(size_t) t]; (size_t) currentPattern() < sp.size() && sp[(size_t) currentPattern()])
+                {
+                    followSpeed (t); const auto& ts = tracks[(size_t) t];
+                    seg = std::min (seg, std::max (1, (int) std::ceil (std::min (1.0e9, (std::floor (ts.local + 1.0e-7) + 1 - ts.local) / laneInc (t)) - 1.0e-4)));
+                }
+                else tracks[(size_t) t].speed = 1;
+            const double left = std::max (0.0, (pat.lines - free) / inc);
+            // The small allowance stops rounding error from pushing a boundary one sample late.
+            const int whole = std::max (0, (int) std::ceil (std::min (left, 1.0e9) - 1.0e-4));
+            if (whole <= seg) { seg = whole; endsAt = left; }
+        }
+        const bool ends = endsAt >= 0;
+        if (code && seg > 0 && in.getNumChannels() > 0) for (int c = 0; c < 2; ++c) codeLive.copyFrom (c, codePos, in, std::min (c, in.getNumChannels() - 1), pos, seg);
+        if (seg > 0) segment (out, in, midi, pos, seg, endsAt);
+        pos += seg; clock += seg;
+        if (hosting) hostPos = (hostPos + seg) % SynthHost::kBlock;
+        if (code) codePos = (codePos + seg) % CodeSource::kBlock;
+        if (playing) { free += inc * seg; absLines += inc * seg; }
+        else if (lead > 0 && (lead -= seg) == 0) playing = true;
+        if (ends)
+        {
+            const int was = currentPattern(), len = song->patterns[(size_t) was]->lines;
+            free = std::max (0.0, free - len);
+            if (songMode) seqPos = (seqPos + 1) % (int) song->order.size();
+            const int now = currentPattern();
+            for (int t = 0; t < kTracks; ++t)
+            {
+                auto& ts = tracks[(size_t) t]; const bool sync = song->tracks[(size_t) t].sync; if (! sync && now == was) continue;
+                carry (t, *song->patterns[(size_t) was], ts.local - (double) ts.lap * len); ++ts.laps;
+                ts.lap = sync ? 0 : (long) std::floor (ts.local / song->patterns[(size_t) now]->lines);
+            }
+            for (int t = 0; t < kTracks; ++t)
+            {
+                auto& ts = tracks[(size_t) t];
+                if (! song->tracks[(size_t) t].sync) continue;
+                ts.local = 0; ts.speedLine = -1; ts.speed = 1; followSpeed (t);
+                ts.local = free / inc * laneInc (t);
+                ts.scan = 0; ++ts.pass;
+                ts.skipLine = ts.skipLine >= len ? ts.skipLine - len : -1;
+                if (ts.recActive && ts.numSplits < (int) ts.splits.size())
+                    ts.splits[(size_t) ts.numSplits++] = { clock + (song->tracks[(size_t) t].recordOwnOutput || song->tracks[(size_t) t].recordCode ? 0 : recordLatency.load()), 0.0, currentPattern() };
+            }
+            placeLfos (false);
+        }
+    }
+
+    if (cap)
+    {
+        const bool own = captureActive == fromOutput; const auto& src = own ? out : in;
+        if (src.getNumChannels() > 0)
+        {
+            const auto s = capFifo.write (n); int done = 0;
+            for (auto [at, m] : { std::pair<int, int> (s.startIndex1, s.blockSize1), std::pair<int, int> (s.startIndex2, s.blockSize2) })
+            {
+                if (m > 0) for (int c = 0; c < 2; ++c) capBuf.copyFrom (c, at, src, std::min (c, src.getNumChannels() - 1), done, m);
+                done += m;
+            }
+        }
+    }
+    if (out.getNumChannels() > 0)
+    {
+        const auto at = tapped.load (std::memory_order_relaxed);
+        for (int c = 0; c < 2; ++c) { const float* d = out.getReadPointer (std::min (c, out.getNumChannels() - 1)); for (int i = 0; i < n; ++i) tap[(size_t) c][(size_t) ((at + i) & (kTap - 1))].store (d[i], std::memory_order_relaxed); masterPeak[(size_t) c] = std::max (masterPeak[(size_t) c] * std::exp (-(float) n / (float) (rate * 0.35)), out.getMagnitude (std::min (c, out.getNumChannels() - 1), 0, n)); }
+        tapped.store (at + n, std::memory_order_release);
+    }
+    // The click and the sample browser come after the recorder, so they are never recorded.
+    if (clip && clip->length() > 1)
+    {
+        const auto& s = *clip; const float* dl = s.audio.getReadPointer (0); const float* dr = s.audio.getReadPointer (s.audio.getNumChannels() > 1 ? 1 : 0);
+        const double step = s.rate / rate; const float g = auditionGain; int i = 0;
+        const bool again = auditionLoop;
+        for (; i < n && clipPos < s.length(); ++i, clipPos += step) { if (again && clipPos + step >= s.length()) clipPos = 0; const float f = g * (float) std::min (1.0, again ? 1.0 : (s.length() - clipPos) / 64.0); post.addSample (0, i, f * hermite (dl, s.length(), clipPos)); post.addSample (1, i, f * hermite (dr, s.length(), clipPos)); }
+        auditioning = clipPos < s.length(); auditionAt = clipPos;
+    }
+    else auditioning = false;
+    for (int c = 0; c < std::min (2, out.getNumChannels()); ++c) out.addFrom (c, 0, post, c, 0, n);
+
+    if (code)
+    {
+        const juce::SpinLock::ScopedTryLockType l (placeLock);
+        if (l.isLocked()) { place.running = codeClock.running; place.epoch = codeClock.epoch; place.pattern = currentPattern(); place.pos = seqPos; place.songMode = songMode; place.free = free; place.perSecond = inc * rate; for (int t : song->layout) { const auto k = (size_t) t; const auto& ts = tracks[k]; place.local[k] = ts.local; place.shift[k] = lead > 0 ? 0 : ts.codeLines - ts.local; place.speed[k] = laneInc (t) / std::max (1.0e-12, inc); } }
+    }
+    masterLine = playing ? std::fmod (free, (double) song->patterns[(size_t) currentPattern()]->lines) : 0.0;
+    masterLevel = std::max (masterLevel * 0.9f, out.getMagnitude (0, n));
+    if (in.getNumChannels() > 0) inputLevel = std::max (inputLevel * 0.9f, in.getMagnitude (0, n));
+}
+
+void Engine::segment (juce::AudioBuffer<float>& out, const juce::AudioBuffer<float>& in, const juce::MidiBuffer& midi, int pos, int n, double endsAt)
+{
+    // First every track's events, then the sound: a drum rack may play its pads on other tracks.
+    readLive (midi, pos, n);
+    for (int t : song->layout) gather (t, n, endsAt);
+    for (int t : song->layout) routePads (t);
+    for (int i = 0; i < numCodeHits;)
+    {
+        const auto h = codeHits[(size_t) i]; if (h.offset >= n) { codeHits[(size_t) i++].offset -= n; continue; }
+        codeHits[(size_t) i] = codeHits[(size_t) --numCodeHits]; int slot = -1; for (int k = (int) song->instruments.size(); --k >= 0;) if (song->instruments[(size_t) k] && song->instruments[(size_t) k]->rack) slot = k;
+        if (slot < 0 || h.pad < 0 || h.pad >= kPads) continue; if (! h.on) { letGo (h.offset, slot, h.pad); continue; }
+        int t = h.track; if (! song->has (t)) t = song->instruments[(size_t) slot]->rack->home; if (! song->has (t)) t = song->layout.front(); hitPad (t, h.offset, slot, h.pad, h.velocity, {});
+    }
+    runLfos (n);
+    for (int t : song->layout) renderTrack (t, out, in, pos, n, endsAt);
+    renderGroups (out, pos, n);
+    renderReturns (out, pos, n);
+    renderMaster (out, pos, n);
+
+    if (metronome && playing)
+        for (int i = 0; i < n; ++i)
+        {
+            const double a = (free + inc * i) / song->lpb, b = (free + inc * (i + 1)) / song->lpb;
+            if (std::floor (b) != std::floor (a) || (free == 0 && i == 0))
+            {
+                clickEnv = 1; clickPhase = 0;
+                clickFreq = ((long) std::floor (b)) % 4 == 0 ? 1600 : 1000;
+            }
+            if (clickEnv > 0.001)
+            {
+                const float s = (float) (std::sin (clickPhase) * clickEnv * 0.25);
+                clickPhase += clickFreq * juce::MathConstants<double>::twoPi / rate;
+                clickEnv *= std::exp (-1.0 / (0.012 * rate));
+                post.addSample (0, pos + i, s); post.addSample (1, pos + i, s);
+            }
+        }
+}
+
+void Engine::addEvent (int t, Event e)
+{
+    auto& events = tracks[(size_t) t].events; auto& numEvents = tracks[(size_t) t].numEvents;
+    if (numEvents >= (int) events.size()) return;
+    int i = numEvents++;
+    while (i > 0 && events[(size_t) i - 1].offset > e.offset) { events[(size_t) i] = events[(size_t) i - 1]; --i; }
+    events[(size_t) i] = e;
+}
+
+void Engine::collect (int t, const PatternTrack& pt, int len, double scanEnd, double linc, int n)
+{
+    auto& ts = tracks[(size_t) t];
+    const int cols = song->tracks[(size_t) t].cols;
+    for (long k = (long) std::floor (ts.scan); (double) k < scanEnd; ++k)
+    {
+        const int line = (int) (k % len);
+        const auto fx = pt.fx[(size_t) line];
+        if (fx.cmd == 'Y')
+        {
+            // Hash, not a running generator, so a line decides once however blocks fall.
+            juce::uint32 h = seed * 2654435761u ^ (juce::uint32) k * 40503u ^ (juce::uint32) (t * 7919) ^ ts.pass * 97003u;
+            h ^= h >> 13; h *= 1274126177u; h ^= h >> 16;
+            if ((int) (h & 255) >= fx.val) continue;
+        }
+        auto offsetOf = [&] (double when) { return juce::jlimit (0, n - 1, (int) std::ceil ((when - ts.local) / linc - 1e-6)); };
+        auto inside = [&] (double when) { return when >= ts.scan && when < scanEnd; };
+
+        for (int c = 0; c < cols; ++c)
+        {
+            auto cell = pt.cell (line, c);
+            const double when = k + cell.delay / 256.0;
+            if (cell.note == kOff) { if (inside (when)) addEvent (t, { offsetOf (when), 1, c, 0, 0, 0, 0, 0, false }); continue; }
+            if (cell.note >= 0 && cell.step.prob < 1)
+            {
+                juce::uint32 h = seed * 2246822519u ^ (juce::uint32) k * 668265263u ^ (juce::uint32) (t * 31 + c * 7919) ^ ts.pass * 374761393u; h ^= h >> 15; h *= 2654435761u; h ^= h >> 13; h *= 3266489917u; h ^= h >> 16;
+                if ((h & 0xffffff) / 16777216.0 >= cell.step.prob) continue;
+            }
+            const bool retrig = fx.cmd == 'R' && fx.val > 0;
+            if (cell.note < 0)
+            {
+                if (! retrig || ts.last[(size_t) c].note < 0) continue;
+                const int v = cell.vol; cell = ts.last[(size_t) c]; if (v >= 0) cell.vol = v; // retrigger the previous note
+            }
+            else if (k == ts.skipLine && cell.note >= 0 && ts.skipNotes[(size_t) cell.note]) continue;       // just played live, quantised forward
+
+            const int hits = retrig ? std::min (fx.val, 64) : 1;
+            for (int h = 0; h < hits; ++h)
+            {
+                const double w = when + (double) h / hits;
+                if (w < k + 1 && inside (w))
+                    addEvent (t, { offsetOf (w), 0, c, cell.note, cell.inst, cell.vol, 0, fx.cmd == 'S' ? fx.val / 256.0f : 0.0f, fx.cmd == 'B', cell.step });
+            }
+        }
+        if (fx.cmd == 'C' && inside (k + fx.val / 256.0)) addEvent (t, { offsetOf (k + fx.val / 256.0), 2, -1, 0, 0, 0, 0, 0, false });
+    }
+}
+
+void Engine::fire (TrackState& ts, const Event& e, float startParam)
+{
+    if (e.type == 2) { for (auto& v : ts.voices) if (v.active && v.col >= 0) v.dying = true; for (auto& v : ts.synths) if (v.active && v.col >= 0) v.dying = true; if (hosting) for (auto& v : ts.libs) if (v.active && v.held && v.col >= 0) { libOff (hostAt (e.offset), v); v.held = false; } return; }
+    if (e.type == 1) // release: pattern OFF by column, live by note (one-shots ignore live releases, unless they are looping)
+    {
+        for (auto& v : ts.voices)
+            if (v.active && v.col == e.col && (e.col >= 0 || (v.note == e.note && (v.looping || ! v.oneShot)))) v.stage = 3;
+        for (auto& v : ts.synths) if (v.active && v.col == e.col && (e.col >= 0 || v.note == e.note)) v.gate = false;
+        if (hosting) for (auto& v : ts.libs) if (v.active && v.held && v.col == e.col && (e.col >= 0 || v.note == e.note)) { libOff (hostAt (e.offset), v); v.held = false; }
+        return;
+    }
+    if (e.type == 4 || e.type == 5) // pads let go or cut: the synths on them
+    {
+        auto mine = [&] (int pad) { if (pad == e.note) return true; const auto& ip = song->instruments[(size_t) e.inst]; return e.type == 5 && e.vol > 0 && ip && ip->rack && ip->rack->pads[(size_t) pad].choke == e.vol; };
+        if (hosting) for (auto& v : ts.libs) if (v.active && v.pad >= 0 && v.inst == e.inst && mine (v.pad)) { if (v.held) libOff (hostAt (e.offset), v); v.held = false; if (e.type == 5 && v.pad != e.note) { libKill (hostAt (e.offset), v); v = {}; } }
+        if (code && &ts == &tracks[(size_t) song->layout.front()]) for (int k = 0; k < kPads; ++k) if (mine (k)) if (const auto& ip = song->instruments[(size_t) e.inst]; ip && ip->rack && ip->rack->pads[(size_t) k].useCode) code->padOff (std::min (CodeSource::kBlock - 1, codePos + e.offset), e.inst, k, e.type == 5);
+    }
+    if (e.type == 4) { for (auto& v : ts.voices) if (v.active && v.pad == e.note && v.slot == e.inst) v.stage = 3; return; }
+    if (e.type == 5) { for (auto& v : ts.voices) if (v.active && v.pad >= 0 && v.slot == e.inst && (v.pad == e.note || (e.vol > 0 && v.inst->rack && v.inst->rack->pads[(size_t) v.pad].choke == e.vol))) v.dying = true; return; }
+    if (e.type == 3)
+    {
+        const auto& ip = song->instruments[(size_t) e.inst]; if (! ip || ! ip->rack) return; const auto& p = ip->rack->pads[(size_t) e.note]; const int t = (int) (&ts - tracks.data());
+        if (p.synthOn())
+        {
+            const float level = p.level / 0.8f * (float) std::max (1, e.vol) / 127.0f, note = 60 + p.pitch + e.step.bend, pan = juce::jlimit (-1.0f, 1.0f, p.pan + e.step.pan);
+            if (! p.useCode) fireLib (t, e, e.inst, *p.lib, note, level, pan, e.note); else if (code) code->padOn (std::min (CodeSource::kBlock - 1, codePos + e.offset), t, e.inst, e.note, level, note, pan);
+        }
+        if (! p.sampleOn()) return; const int layers = 1 + (int) p.more.size(), pick = p.layering == 1 ? std::min (layers - 1, std::max (0, e.vol) * layers / 128) : p.layering == 2 ? padTurn (e.inst, e.note, layers) : p.layering == 3 ? juce::Random::getSystemRandom().nextInt (layers) : p.layering == 4 ? juce::jlimit (0, layers - 1, (int) std::floor ((float) std::max (0, e.vol) / 127.0f * (float) (layers - 1) + juce::Random::getSystemRandom().nextFloat() * 1.6f - 0.3f)) : -1;
+        for (int k = 0; k < layers; ++k)
+        {
+        if (layers > 1 && pick >= 0 && k != pick) continue; const auto* more = k > 0 ? &p.more[(size_t) k - 1] : nullptr; const auto& data = more ? more->sample : p.sample; if (! data || data->length() < 2) continue;
+        Voice* v = &ts.voices[0]; for (auto& c : ts.voices) { if (! c.active) { v = &c; break; } if (c.age < v->age) v = &c; }
+        *v = {}; v->pad = e.note; v->slot = e.inst; v->note = e.note; v->gain = p.level / 0.8f * (more ? more->level / 0.8f : 1.0f) * std::pow ((float) std::max (1, e.vol) / 127.0f, 1.5f); const double len = data->length();
+        v->start = more ? 0 : p.start * len; v->end = std::max (v->start + 1, more ? len : p.end * len); v->attack = p.attack; v->release = p.release; v->loop = p.loop && p.mode != padOneShot ? loopForward : loopOff; v->oneShot = p.mode == padOneShot;
+        v->ls = v->start; v->le = v->end; v->looping = v->loop != loopOff && v->le - v->ls > 8; v->inc = std::pow (2.0, (p.pitch + (more ? more->pitch : 0) + e.step.bend) / 12.0);
+        Step st = e.step; st.bend = 0; st.pan = juce::jlimit (-1.0f, 1.0f, st.pan + p.pan); setShape (v->shape, st); auto ev = e; ev.reverse = p.reverse; begin (*v, ip, *data, ev, startParam);
+        }
+        return;
+    }
+    if (e.col >= 0)
+    {
+        auto& l = ts.last[(size_t) e.col];
+        l.note = e.note; l.vol = e.vol; l.step = e.step; l.step.prob = 1; l.step.speed = 0; if (e.inst >= 0) l.inst = e.inst;
+        for (auto& v : ts.voices) if (v.active && v.col == e.col) v.dying = true; // columns are monophonic
+        for (auto& v : ts.synths) if (v.active && v.col == e.col) v.dying = true;
+        if (hosting) for (auto& v : ts.libs) if (v.active && v.held && v.col == e.col) { libOff (hostAt (e.offset), v); v.held = false; }
+    }
+    const int ii = e.inst >= 0 ? e.inst : (e.col >= 0 ? ts.last[(size_t) e.col].inst : -1);
+    if (ii < 0 || ii >= (int) song->instruments.size()) return;
+    const auto& ip = song->instruments[(size_t) ii];
+    if (ip && ip->synth) { fireSynth (ts, e, ii); return; }
+    if (ip && ip->plugin)
+    {
+        if (! hosting || ii >= (int) graph->plugs.size() || ! graph->plugs[(size_t) ii]) return; auto& b = *graph->plugs[(size_t) ii]; const int note = juce::jlimit (0, 127, e.note + juce::roundToInt (e.step.bend)), at = hostAt (e.offset);
+        for (auto& x : tracks) for (auto& v : x.libs) if (v.active && v.held && v.synth < 0 && v.inst == ii && v.plugNote == note) libOff (at, v); // the same key twice: let go first
+        LibVoice* v = &ts.libs[0]; for (auto& c : ts.libs) { if (! c.active) { v = &c; break; } if (c.age < v->age) v = &c; } if (v->active) libKill (at, *v);
+        *v = {}; v->inst = ii; v->col = e.col; v->note = e.note; v->plugNote = note; v->synth = -1; v->active = v->held = true; v->age = clock + e.offset; v->life = e.step.len; b.track = (int) (&ts - tracks.data()); b.midi (at, 0x90, note, juce::jlimit (1, 127, e.vol < 0 ? 100 : e.vol)); return;
+    }
+    if (ip && ip->lib) { fireLib ((int) (&ts - tracks.data()), e, ii, *ip->lib, (float) e.note + e.step.bend, ip->gain * (e.vol < 0 ? 0.8f : (float) e.vol / 127.0f), e.step.pan); return; }
+    if (! ip) return; const SampleData* data = ip->sample.get(); int root = ip->root; bool deep = false;
+    if (ip->zones) { data = nullptr; for (auto& z : *ip->zones) if (e.note >= z.lo && e.note <= z.hi) { data = z.sample.get(); root = z.root; } deep = ip->piano; }
+    if (data == nullptr || data->length() < 2) return;
+
+    if (e.col < 0) for (auto& v : ts.voices) if (v.active && v.col < 0 && v.looping && v.note == e.note) v.dying = true; // never stack the same live loop
+
+    Voice* v = &ts.voices[0];
+    for (auto& c : ts.voices) { if (! c.active) { v = &c; break; } if (c.age < v->age) v = &c; }
+    const auto& in = *ip;
+    const double len = data->length();
+    *v = {}; v->col = e.col; v->note = e.note; v->attack = in.attack; v->decay = in.decay; v->sustain = in.sustain; v->release = in.release; v->loop = in.loop; v->oneShot = in.oneShot && ! in.zones;
+    setShape (v->shape, e.step); const float hard = e.vol < 0 ? 1.0f : (float) e.vol / 127.0f; v->gain = in.gain * (deep ? 0.12f + 0.88f * hard * hard : hard);
+    if (deep) { v->shape.on = true; v->shape.cut = std::min (v->shape.cut, 0.66f + 0.33f * hard + 0.0012f * (float) (e.note - 60)); } // a soft touch is darker as well as quieter
+    v->start = in.start * len; v->end = std::max (v->start + 1, in.end * len);
+    double semis = e.note - root + e.step.bend;
+    if (! in.slices.empty())
+    {
+        const int s = e.note - kSliceBase;
+        if (s < 0 || s >= (int) in.slices.size()) { v->active = false; return; }
+        v->start = in.slices[(size_t) s];
+        v->end = s + 1 < (int) in.slices.size() ? in.slices[(size_t) s + 1] : len;
+        semis = e.step.bend;
+    }
+    else if (in.loop != loopOff)
+    {
+        v->ls = std::max (v->start, in.loopStart * len); v->le = std::min (v->end, in.loopEnd * len);
+        v->looping = v->le - v->ls > 8;
+    }
+    v->inc = std::pow (2.0, (semis + in.fine / 100.0) / 12.0); auto ev = e; ev.reverse = in.reverse != e.reverse; begin (*v, ip, *data, ev, startParam);
+}
+void Engine::begin (Voice& v, const InstPtr& ip, const SampleData& data, const Event& e, double startParam)
+{
+    v.inst = ip; v.data = &data; v.active = true; v.age = clock + e.offset; v.inc *= data.rate / rate;
+    const double ofs = juce::jlimit (0.0, 0.999, (double) e.startOfs + startParam) * (v.end - v.start);
+    if (e.reverse) { v.dir = -1; v.pos = v.end - 1 - ofs; v.looping = false; } else v.pos = v.start + ofs;
+    const bool click = v.pos > 0.5 && v.dir > 0;
+    v.env = v.attack > 0.0005f || click ? 0.0f : 1.0f;
+    v.stage = v.env < 1 ? 0 : 1;
+}
+
+void Engine::fireSynth (TrackState& ts, const Event& e, int inst)
+{
+    const auto& patch = *song->instruments[(size_t) inst]->synth; bool mono = false;
+    for (auto& m : patch.modules) if (m.type == mKeys) mono = m.v[1] >= 0.5f;
+    SynthVoice* v = nullptr;
+    for (auto& c : ts.synths)
+    {
+        if (c.active && c.col < 0 && e.col < 0 && c.inst == inst && (mono || c.note == e.note)) c.dying = true;
+        if (! c.active && v == nullptr) v = &c;
+    }
+    if (v == nullptr) { v = &ts.synths[0]; for (auto& c : ts.synths) if (c.dying > v->dying || (c.dying == v->dying && c.age < v->age)) v = &c; }
+    const float pitch = (float) (e.note - 60) / 12;
+    v->start (inst, e.col, e.note, e.vol < 0 ? 0.8f : (float) e.vol / 127.0f, ts.everPlayed ? ts.lastPitch : pitch, clock + e.offset, (juce::uint32) (clock + e.offset) * 31u + (juce::uint32) e.note);
+    setShape (ts.shapes[(size_t) (v - ts.synths.data())], e.step);
+    ts.lastPitch = pitch; ts.everPlayed = true;
+}
+
+// ---------------------------------------------------------------- library synths
+// The server works a block ahead of nothing: a note goes into its next block at the same place, so it always sounds 64 samples late, steadily.
+float Engine::libValue (const Instrument& in, int inst, int p, const PatternTrack* pt, double line) const
+{
+    float v = in.lib->v[(size_t) p]; const int key = synKey (inst, p / 6, p % 6);
+    if (pt != nullptr && line >= 0) if (const auto& c = pt->curves[key]; ! c.empty() && ! held (key)) v = evalCurve (c, line);
+    applyLfo (-1, key, 1, &v); return v;
+}
+void Engine::letLibsGo (TrackState& ts, bool now) { if (hosting) for (auto& v : ts.libs) if (v.active) { if (now) { libKill (hostPos, v); v = {}; } else if (v.held) { libOff (hostPos, v); v.held = false; } } }
+void Engine::libOff (int offset, LibVoice& v) { if (v.synth >= 0) { if (synthHost) synthHost->off (offset, v.id); return; } if (v.inst < (int) graph->plugs.size()) if (auto& b = graph->plugs[(size_t) v.inst]) b->midi (offset, 0x80, v.plugNote, 0); v.active = false; }
+void Engine::libKill (int offset, LibVoice& v) { if (v.synth >= 0) { if (synthHost) synthHost->kill (offset, v.id); } else if (v.held) libOff (offset, v); }
+// Once every 64 samples: plug-in instruments are played into the track that last sent them a note, and told what automation says.
+void Engine::runPlugins()
+{
+    const bool run = playing; const auto* pat = run ? song->patterns[(size_t) currentPattern()].get() : nullptr;
+    for (size_t i = 0; i < graph->plugs.size(); ++i)
+    {
+        auto* b = graph->plugs[i].get(); if (b == nullptr) continue; const auto& in = *song->instruments[i]; std::array<float, kPlugKnobs> v = in.plugV;
+        if (run) for (int t : song->layout) if (const auto& cs = pat->tracks[(size_t) t].curves; cs.hasSynth()) for (int k = 0; k < kPlugKnobs; ++k) { const int key = synKey ((int) i, k / 6, k % 6); if (const auto& c = cs[key]; ! c.empty() && ! held (key)) v[(size_t) k] = evalCurve (c, std::fmod (tracks[(size_t) t].local, (double) pat->lines)); }
+        tick = 1 << 20; for (int k = 0; k < kPlugKnobs; k += 6) { const int m = std::min (6, kPlugKnobs - k); applyLfo (-1, synKey ((int) i, k / 6, 0), m, v.data() + k); }
+        for (int k = 0; k < (int) std::min<size_t> (kPlugKnobs, in.plugin->knobs.size()); ++k) if (std::abs (v[(size_t) k] - b->sent[(size_t) k].load()) > 1.0e-5f) { b->sent[(size_t) k] = v[(size_t) k]; b->set (k, v[(size_t) k]); }
+        float l[PluginBox::kBlock] {}, r[PluginBox::kBlock] {}; b->run (l, r, song->bpm, absLines / song->lpb, run); const int t = song->has (b->track) ? b->track : song->layout.front(); const float g = in.gain / 0.8f;
+        if (! (juce::FloatVectorOperations::findMaximum (l, PluginBox::kBlock) < 40.0f && juce::FloatVectorOperations::findMaximum (r, PluginBox::kBlock) < 40.0f)) continue; // never pass on a runaway
+        juce::FloatVectorOperations::addWithMultiply (hostOut.getWritePointer (t * 2), l, g, PluginBox::kBlock); juce::FloatVectorOperations::addWithMultiply (hostOut.getWritePointer (t * 2 + 1), r, g, PluginBox::kBlock);
+    }
+}
+void Engine::fireLib (int t, const Event& e, int inst, const LibPatch& patch, float note, float level, float pan, int pad)
+{
+    if (! synthHost) return; auto& ts = tracks[(size_t) t]; const auto& in = *song->instruments[(size_t) inst]; const auto& synth = synthLibrary()[(size_t) patch.index]; const int n = std::min (kLibParams, (int) std::min (patch.v.size(), synth.params.size()));
+    LibVoice* v = &ts.libs[0]; for (auto& c : ts.libs) { if (! c.active) { v = &c; break; } if (c.age < v->age) v = &c; }
+    if (v->active) libKill (hostAt (e.offset), *v); // out of voices: the oldest goes
+    *v = {}; v->id = libId++; if (libId > (1 << 30)) libId = 1 << 24; v->inst = inst; v->col = e.col; v->note = e.note; v->synth = patch.index; v->active = true; v->held = synth.gate >= 0; v->age = clock + e.offset; v->life = e.step.len; v->pad = pad;
+    if (pad >= 0) { v->col = -2; if (in.rack->pads[(size_t) pad].mode == padOneShot && v->life <= 0) v->life = 0.25 * rate * laneInc (t); } // a held synth on a one-shot pad is let go after a quarter of a second
+    const auto* pt = playing ? &song->patterns[(size_t) currentPattern()]->tracks[(size_t) t] : nullptr; const double line = playing ? std::fmod (ts.local, (double) song->patterns[(size_t) currentPattern()]->lines) : -1; std::array<float, kLibParams> real {};
+    for (int p = 0; p < n; ++p) { v->v[(size_t) p] = pad >= 0 ? patch.v[(size_t) p] : libValue (in, inst, p, pt, line); real[(size_t) p] = synth.params[(size_t) p].value (v->v[(size_t) p]); }
+    synthHost->on (hostAt (e.offset), t, v->id, v->synth, note, level, pan, real.data(), n);
+}
+void Engine::renderLibs (int t, const PatternTrack& pt, float* l, float* r, int n, double line, double linc)
+{
+    // hostOut holds this whole block, and l and r are a piece of the segment, which never crosses its end.
+    auto& ts = tracks[(size_t) t]; const int at = hostPos + (int) (l - work.getReadPointer (0)); if (at + n > SynthHost::kBlock) return;
+    if (at == 0) for (int c = 0; c < 2; ++c) if (! (hostOut.getMagnitude (t * 2 + c, 0, SynthHost::kBlock) < 12.0f)) { hostOut.clear (t * 2, 0, SynthHost::kBlock); hostOut.clear (t * 2 + 1, 0, SynthHost::kBlock); for (auto& v : ts.libs) if (v.active) { libKill (0, v); v = {}; } } // a filter that ran away: silence it
+    juce::FloatVectorOperations::add (l, hostOut.getReadPointer (t * 2, at), n); juce::FloatVectorOperations::add (r, hostOut.getReadPointer (t * 2 + 1, at), n);
+    for (auto& v : ts.libs)
+    {
+        if (! v.active) continue; const auto* in = v.inst < (int) song->instruments.size() ? song->instruments[(size_t) v.inst].get() : nullptr;
+        if (v.synth < 0) { if (in == nullptr || ! in->plugin) { v = {}; continue; } if (v.life > 0 && (v.life -= linc * n) <= 0) { v.life = 0; if (v.held) libOff (std::min (at + n - 1, SynthHost::kBlock - 1), v); } continue; }
+        const auto* patch = in == nullptr ? nullptr : v.pad < 0 ? in->lib.get() : in->rack ? in->rack->pads[(size_t) v.pad].lib.get() : nullptr;
+        if (patch == nullptr || patch->index != v.synth) { libKill (std::min (at, SynthHost::kBlock - 1), v); v = {}; continue; } // its instrument was removed or replaced
+        if (v.life > 0 && (v.life -= linc * n) <= 0) { v.life = 0; if (v.held) { libOff (std::min (at + n - 1, SynthHost::kBlock - 1), v); v.held = false; } }
+        if (at != 0 || (hostBlock & 1)) continue; const auto& synth = synthLibrary()[(size_t) v.synth]; // turned or automated settings, every other block: Sonic Pi's synths notice a change by its edge, and miss one that comes right after another
+        for (int p = 0; p < (int) std::min ({ (size_t) kLibParams, patch->v.size(), synth.params.size() }); ++p) if (const float x = v.pad >= 0 ? patch->v[(size_t) p] : libValue (*in, v.inst, p, &pt, line); std::abs (x - v.v[(size_t) p]) > 1.0e-5f) { v.v[(size_t) p] = x; synthHost->set (v.id, v.synth, p, synth.params[(size_t) p].value (x)); }
+    }
+}
+
+void Engine::renderSynths (int t, const PatternTrack& pt, const juce::AudioBuffer<float>& in, int inPos, float* l, float* r, int n, double line, double linc, float bend)
+{
+    SynthKnobs knobs; int ready = -1; const bool autom = line >= 0 && pt.curves.hasSynth();
+    for (auto& v : tracks[(size_t) t].synths)
+    {
+        if (! v.active) continue;
+        const auto* plan = v.inst < (int) graph->synths.size() ? graph->synths[(size_t) v.inst].get() : nullptr;
+        if (plan == nullptr) { v.active = false; continue; } // its instrument was removed or replaced
+        if (ready != v.inst)
+        {
+            ready = v.inst;
+            for (auto& m : plan->inst->synth->modules)
+            {
+                auto& k = knobs[(size_t) m.id]; k = m.v;
+                if (autom) for (int i = 0; i < 6; ++i) { const int key = synKey (v.inst, m.id, i); if (const auto& c = pt.curves[key]; ! c.empty() && ! held (key)) k[(size_t) i] = evalCurve (c, line); }
+                applyLfo (t, synKey (v.inst, m.id, 0), 6, k.data());
+            }
+        }
+        const float* il = in.getNumChannels() > 0 ? in.getReadPointer (0, inPos) : nullptr;
+        const float* ir = in.getNumChannels() > 1 ? in.getReadPointer (1, inPos) : il; auto& sh = tracks[(size_t) t].shapes[(size_t) (&v - tracks[(size_t) t].synths.data())];
+        if (! sh.on) { v.render (*plan, knobs, { il, ir, linc, line, bend }, l, r, n); continue; }
+        float a[kChunk] {}, b[kChunk] {}; int at = 0;
+        if (sh.life > 0) { const double left = sh.life / linc; if (left <= n) { at = std::min (n, (int) std::ceil (left)); if (at > 0) v.render (*plan, knobs, { il, ir, linc, line, bend + sh.bend / 12 }, a, b, at); v.gate = false; sh.life = 0; } else sh.life -= linc * n; }
+        if (at < n && v.active) v.render (*plan, knobs, { il ? il + at : il, ir ? ir + at : ir, linc, line, bend + sh.bend / 12 }, a + at, b + at, n - at);
+        applyShape (sh, a, b, l, r, n);
+    }
+}
+
+void Engine::setShape (Shape& s, const Step& e) { s = {}; s.on = e.shaped(); s.cut = e.cut; s.dec = e.dec; s.pan = e.pan; s.bend = e.bend; s.life = e.len; }
+// A step's own low-pass (12 dB), decay and pan.
+void Engine::applyShape (Shape& s, const float* l, const float* r, float* tl, float* tr, int n) const
+{
+    const bool filter = s.cut < 1; const float g = filter ? (float) std::tan (juce::MathConstants<double>::pi * std::min (0.49, 20.0 * std::pow (1000.0, s.cut) / rate)) : 0, k = 1.2f, a1 = 1 / (1 + g * (g + k));
+    const float fall = s.dec < 1 ? (float) std::exp (-4.6 / (decaySeconds (s.dec) * rate)) : 1, pl = std::min (1.0f, 1 - s.pan), pr = std::min (1.0f, 1 + s.pan);
+    for (int i = 0; i < n; ++i)
+    {
+        float x[2] = { l[i], r[i] };
+        if (filter) for (int c = 0; c < 2; ++c) { auto& p = s.z[c * 2]; auto& q = s.z[c * 2 + 1]; const float v3 = x[c] - q, v1 = a1 * (p + g * v3), v2 = q + g * v1; p = 2 * v1 - p; q = 2 * v2 - q; x[c] = v2; }
+        tl[i] += x[0] * s.env * pl; tr[i] += x[1] * s.env * pr; s.env *= fall;
+    }
+}
+
+void Engine::renderVoice (Voice& v, float* l, float* r, int n, double pitch)
+{
+    const auto& s = *v.data;
+    const int len = s.length();
+    const float* dl = s.audio.getReadPointer (0);
+    const float* dr = s.audio.getReadPointer (s.audio.getNumChannels() > 1 ? 1 : 0);
+    const float fr = (float) rate;
+    const float up = 1.0f / (std::max (v.attack, 0.001f) * fr), dn = 1.0f / (std::max (v.decay, 0.001f) * fr),
+                rel = 1.0f / (std::max (v.release, 0.002f) * fr), kill = 1.0f / (0.003f * fr);
+    const double step = v.inc * pitch;
+    for (int i = 0; i < n; ++i)
+    {
+        if (v.stage == 0) { v.env += up; if (v.env >= 1) { v.env = 1; v.stage = 1; } }
+        else if (v.stage == 1) { if (v.env > v.sustain) v.env = std::max (v.sustain, v.env - dn); }
+        else { v.env -= rel; if (v.env <= 0) { v.active = false; return; } }
+        if (v.dying) { v.fade -= kill; if (v.fade <= 0) { v.active = false; return; } }
+
+        float g = v.env * v.fade * v.gain;
+        if (! v.looping)
+        {
+            const double left = (v.dir > 0 ? v.end - v.pos : v.pos - v.start) / step;
+            if (left <= 0) { v.active = false; return; }
+            if (left < 48) g *= (float) (left / 48);
+        }
+        l[i] += g * hermite (dl, len, v.pos);
+        r[i] += g * hermite (dr, len, v.pos);
+        v.pos += step * v.dir;
+        if (v.looping)
+        {
+            if (v.dir > 0 && v.pos >= v.le)
+            {
+                if (v.loop == loopPingPong) { v.dir = -1; v.pos = std::max (v.ls, 2 * v.le - v.pos); }
+                else v.pos = v.ls + std::fmod (v.pos - v.ls, v.le - v.ls);
+            }
+            else if (v.dir < 0 && v.pos <= v.ls) { v.dir = 1; v.pos = std::min (v.le - 1, 2 * v.ls - v.pos); }
+        }
+    }
+}
+
+static bool runsOver (const Clip& c, int len) { return c.sample != nullptr && c.endLine() > len + 1.0e-6; }
+
+void Engine::carry (int t, const Pattern& pat, double line)
+{
+    const auto& tr = song->tracks[(size_t) t]; auto& ts = tracks[(size_t) t];
+    if (tr.overflow != ovSend || tr.sendTo != 0 || ! tr.audio || ts.recActive) return;
+    for (auto& c : pat.tracks[(size_t) t].clips)
+    {
+        if (! runsOver (c, pat.lines) || c.startLine >= line || line >= c.endLine()) continue;
+        Tail* slot = &ts.tails[0]; for (auto& x : ts.tails) { if (! x.on) { slot = &x; break; } if (x.line > slot->line) slot = &x; }
+        slot->clip = c; slot->line = line; slot->on = true; slot->dying = false; slot->fade = 1;
+    }
+}
+
+// Starting part way through a song: pick up audio that earlier blocks would still be playing.
+void Engine::chaseTails (int t)
+{
+    const auto& tr = song->tracks[(size_t) t]; auto& ts = tracks[(size_t) t];
+    for (auto& x : ts.tails) x.dying = true;
+    if (! songMode || ! tr.sync || tr.overflow != ovSend || tr.sendTo != 0) return;
+    const double speed = tr.ratio (master()) * tempoScale (tr.params[pTempo]); double since = free * speed;
+    for (int i = seqPos - 1; i >= 0 && since < 8192; --i)
+    {
+        const auto& pat = *song->patterns[(size_t) song->order[(size_t) i]]; const double end = pat.lines * speed;
+        const double lap = std::max (0.0, std::ceil (end / pat.lines - 1.0e-9) - 1);
+        carry (t, pat, end - lap * pat.lines + since);
+        since += end;
+    }
+}
+
+void Engine::renderTails (int t, double linc, float* l, float* r, int n)
+{
+    const auto& tr = song->tracks[(size_t) t]; const bool wanted = tr.overflow == ovSend && tr.sendTo == 0 && tr.audio; const float cut = 1 / (0.003f * (float) rate);
+    for (auto& x : tracks[(size_t) t].tails)
+    {
+        if (! x.on) continue;
+        if (! wanted) x.dying = true;
+        const auto& c = x.clip; const auto& a = c.sample->audio; const float* dl = a.getReadPointer (0); const float* dr = a.getReadPointer (a.getNumChannels() > 1 ? 1 : 0);
+        for (int i = 0; i < n; ++i, x.line += linc)
+        {
+            const double p = c.frameAt (x.line) - c.offset;
+            if (p >= c.length || x.fade <= 0) { x.on = false; break; }
+            if (x.dying) x.fade -= cut;
+            const float g = c.gain * std::max (0.0f, x.fade) * (float) std::min (1.0, (c.length - p) / 96.0);
+            l[i] += g * hermite (dl, c.sample->length(), p + c.offset); r[i] += g * hermite (dr, c.sample->length(), p + c.offset);
+        }
+    }
+}
+
+void Engine::renderClips (int t, int pattern, double local, double linc, float* l, float* r, int n)
+{
+    const auto& pat = *song->patterns[(size_t) pattern]; const auto& tr = song->tracks[(size_t) t]; auto& ts = tracks[(size_t) t];
+    const int len = pat.lines; const auto& in = graph->incoming[(size_t) t];
+    const bool flows = tr.overflow == ovSend && tr.sendTo == 0, ring = tr.overflow == ovWrap && ! songMode; // both run through the join without a gap
+
+    if (const long lap = (long) std::floor (local / len + 1.0e-9); lap != ts.lap) { if (lap == ts.lap + 1) carry (t, pat, local - (double) ts.lap * len); ts.lap = lap; ++ts.laps; }
+    double at = std::max (0.0, local - (double) ts.lap * len);
+
+    for (int done = 0; done < n;)
+    {
+        const int m = juce::jlimit (1, n - done, (int) std::min (1.0e9, std::ceil ((len - at) / linc - 1.0e-4)));
+        // One clip over this stretch. It may be cut at `from` and `to`; those edges get a 96-sample fade so they do not click.
+        auto play = [&] (const Clip& c, double shift, double from, double to, bool fadeIn, bool fadeOut)
+        {
+            if (! c.sample || at >= to || at + linc * m <= from) return;
+            const float* dl = c.sample->audio.getReadPointer (0); const float* dr = c.sample->audio.getReadPointer (c.sample->audio.getNumChannels() > 1 ? 1 : 0);
+            for (int i = 0; i < m; ++i)
+            {
+                const double line = at + linc * i; if (line < from || line >= to) continue;
+                const double p = c.frameAt (line + shift) - c.offset; if (p < 0 || p >= c.length) continue;
+                double g = std::min ({ 1.0, c.offset > 0 ? (p + 1) / 96.0 : 1.0, (c.length - p) / 96.0 });
+                if (fadeIn) g = std::min (g, (line - from) / linc / 96.0 + 0.01); if (fadeOut) g = std::min (g, (to - line) / linc / 96.0);
+                l[done + i] += c.gain * (float) g * hermite (dl, c.sample->length(), p + c.offset);
+                r[done + i] += c.gain * (float) g * hermite (dr, c.sample->length(), p + c.offset);
+            }
+        };
+        for (auto& c : pat.tracks[(size_t) t].clips) play (c, 0, 0, len, false, ! flows && ! ring && runsOver (c, len));
+        if (pattern < (int) in.size())
+            for (auto& x : in[(size_t) pattern]) play (*x.clip, x.shift, x.from, x.to, ! ring || ts.laps == 0, ! ring && x.clip->endLine() - x.shift > x.to + 1.0e-6);
+        renderTails (t, linc, l + done, r + done, m);
+        done += m; at += linc * m;
+        if (done < n) { carry (t, pat, at); at = std::max (0.0, at - len); ++ts.lap; ++ts.laps; }
+    }
+}
+
+// Notes from every keyboard in this segment. The sustain pedal holds back releases, one pedal per keyboard.
+void Engine::readLive (const juce::MidiBuffer& host, int pos, int n)
+{
+    numLive = 0; auto add = [&] (Live e) { if (numLive < (int) live_.size()) live_[(size_t) numLive++] = e; };
+    for (int k = 0; k <= numPlayers && k < 9; ++k)
+    {
+        const auto* m = k == 0 ? &host : players[(size_t) k - 1].midi; if (m == nullptr) continue; auto& held = pedalled[(size_t) k]; auto& down = pedal[(size_t) k];
+        const int to = k == 0 ? -1 : players[(size_t) k - 1].track, t = song->has (to) ? to : midiTrack.load(), inst = k > 0 && song->has (to) && players[(size_t) k - 1].inst >= 0 ? players[(size_t) k - 1].inst : currentInst.load();
+        for (const auto x : *m)
+        {
+            const int off = x.samplePosition - pos; if (off < 0 || off >= n) continue; const auto msg = x.getMessage();
+            if (msg.isControllerOfType (64)) { const bool on = msg.getControllerValue() >= 64; if (down && ! on) for (int q = 0; q < 128; ++q) if (held[(size_t) q]) add ({ off, q, 0, t, inst, false }); down = on; held.reset(); continue; }
+            if ((msg.isController() || msg.isPitchWheel() || msg.isChannelPressure()) && inst < (int) graph->plugs.size()) if (auto& b = graph->plugs[(size_t) inst]) { const auto* d = msg.getRawData(); b->midi (hostAt (off), d[0] & 0xf0, msg.getRawDataSize() > 1 ? d[1] : 0, msg.getRawDataSize() > 2 ? d[2] : 0); }
+            if (! msg.isNoteOnOrOff()) continue; const int q = msg.getNoteNumber(); if (msg.isNoteOn()) { heardNote = q; ++heardCount; if (held[(size_t) q]) { held[(size_t) q] = false; add ({ off, q, 0, t, inst, false }); } } else if (down) { held[(size_t) q] = true; continue; }
+            add ({ off, q, msg.isNoteOn() ? msg.getVelocity() : 0, t, inst, msg.isNoteOn() });
+        }
+    }
+}
+
+void Engine::mapPads (juce::MidiBuffer& hw, int inst, int from, bool mapped)
+{
+    if (hw.isEmpty()) return; const int slot = inst >= 0 ? inst : currentInst.load(); const auto* rack = song && slot < (int) song->instruments.size() && song->instruments[(size_t) slot] ? song->instruments[(size_t) slot]->rack.get() : nullptr; padScratch.clear();
+    for (const auto m : hw)
+    {
+        const auto msg = m.getMessage(); if (! msg.isNoteOnOrOff()) { padScratch.addEvent (msg, m.samplePosition); continue; } const int raw = (msg.getChannel() - 1) * 128 + msg.getNoteNumber(); if (msg.isNoteOn()) { rawHit = raw; rawFrom = from; ++rawCount; }
+        const int pad = mapped && rack != nullptr ? padMap[(size_t) raw].load() : -1; auto out = msg; if (pad >= 0 && pad < kPads && rack->notes[(size_t) pad] >= 0) out.setNoteNumber (rack->notes[(size_t) pad]); padScratch.addEvent (out, m.samplePosition);
+    }
+    hw.swapWith (padScratch);
+}
+// Plays a pad on its own track, wherever the rack is.
+void Engine::hitPad (int t, int offset, int slot, int pad, int vel, const Step& step)
+{
+    const auto& rack = *song->instruments[(size_t) slot]->rack; const auto& p = rack.pads[(size_t) pad]; if (! p.sounds()) return; auto& on = padOn[(size_t) slot][(size_t) pad];
+    if (p.mode == padToggle && on) { on = false; for (int k : song->layout) addEvent (k, { offset, 4, -1, pad, slot, 0, 1, 0, false }); return; }
+    for (int k : song->layout) addEvent (k, { offset, 5, -1, pad, slot, p.choke, 0, 0, false }); // cuts its own last hit, and its choke group
+    if (p.choke > 0) for (int q = 0; q < kPads; ++q) if (rack.pads[(size_t) q].choke == p.choke) padOn[(size_t) slot][(size_t) q] = false;
+    on = true; addEvent (song->has (p.out) ? p.out : t, { offset, 3, -1, pad, slot, vel, 0, 0, false, step }); litSlot = slot; padLit[(size_t) pad] = juce::Time::getMillisecondCounter();
+}
+void Engine::letGo (int offset, int slot, int pad)
+{
+    if (song->instruments[(size_t) slot]->rack->pads[(size_t) pad].mode != padGate) return; padOn[(size_t) slot][(size_t) pad] = false; for (int k : song->layout) addEvent (k, { offset, 4, -1, pad, slot, 0, 0, 0, false });
+}
+// Turns this track's notes for a drum rack into pad hits.
+void Engine::routePads (int t)
+{
+    auto& ts = tracks[(size_t) t]; auto rackAt = [&] (int k) { return k >= 0 && k < (int) song->instruments.size() && song->instruments[(size_t) k] ? song->instruments[(size_t) k]->rack.get() : nullptr; };
+    std::array<Event, 128> found; int n = 0, keep = 0;
+    for (int i = 0; i < ts.numEvents; ++i)
+    {
+        const auto& e = ts.events[(size_t) i]; int inst = e.inst; if (e.col >= 0 && (e.type == 1 || inst < 0)) inst = ts.last[(size_t) e.col].inst;
+        if ((e.type == 0 || e.type == 1) && rackAt (inst) != nullptr) { if (n < (int) found.size()) { found[(size_t) n] = e; found[(size_t) n++].inst = inst; } if (e.type == 0 && e.col >= 0) { auto& l = ts.last[(size_t) e.col]; l.inst = inst; } if (e.type == 0) continue; }
+        if (e.type == 0 && e.col >= 0 && e.inst >= 0) ts.last[(size_t) e.col].inst = e.inst;
+        ts.events[(size_t) keep++] = e;
+    }
+    ts.numEvents = keep;
+    for (int i = 0; i < n; ++i)
+    {
+        const auto& e = found[(size_t) i]; const auto& rack = *rackAt (e.inst); auto* l = e.col >= 0 ? &ts.last[(size_t) e.col] : nullptr; const int pad = rack.padFor (e.type == 1 && l ? l->note : e.note); if (e.type == 0 && l) { l->note = e.note; l->vol = e.vol; l->step = e.step; l->step.prob = 1; l->step.speed = 0; } if (pad < 0) continue;
+        if (e.type == 0) hitPad (t, e.offset, e.inst, pad, e.vol < 0 ? 127 : e.vol, e.step); else letGo (e.offset, e.inst, pad);
+    }
+}
+
+void Engine::gather (int t, int n, double endsAt)
+{
+    auto& ts = tracks[(size_t) t]; const auto& tr = song->tracks[(size_t) t]; const int pi = currentPattern(); const auto& pat = *song->patterns[(size_t) pi]; const int len = pat.lines; const double linc = laneInc (t); const bool run = playing;
+    ts.numEvents = 0; if (run && tr.triggers) collect (t, pat.tracks[(size_t) t], len, endsAt >= 0 && tr.sync ? ts.local + linc * endsAt : ts.local + linc * n, linc, n);
+    for (int i = 0; i < numLive; ++i)
+    {
+        const auto& m = live_[(size_t) i]; const bool mine = m.track == t; if (m.on && ! mine) continue; // releases go to every track, in case another was selected while the key was down
+        addEvent (t, { m.offset, m.on ? 0 : 1, -1, m.note, m.inst, m.velocity, 0, 0, false });
+        if (! recording || ! mine) continue;
+        int to = t; if (const auto* r = m.inst >= 0 && m.inst < (int) song->instruments.size() && song->instruments[(size_t) m.inst] ? song->instruments[(size_t) m.inst]->rack.get() : nullptr) if (const int pad = r->padFor (m.note); pad >= 0 && song->has (r->pads[(size_t) pad].out)) to = r->pads[(size_t) pad].out; // a pad with a track of its own is written there
+        if (armed[(size_t) to]) continue; auto& home = tracks[(size_t) to];
+        NoteEvent ne { to, pi, 0, 0, m.note, m.velocity, m.on, ! run, m.inst };
+        if (run)
+        {
+            const double at = home.local + laneInc (to) * m.offset; const long now = (long) std::floor (at); long k = now;
+            if (quantise && m.on) k = (long) std::floor (at + 0.5); else ne.delay = (int) ((at - (double) now) * 256.0);
+            if (k > now) { if (home.skipLine != k) home.skipNotes.reset(); home.skipLine = k; home.skipNotes[(size_t) ne.note] = true; } ne.line = (int) (k % len);
+        }
+        const auto s = noteFifo.write (1); if (s.blockSize1 > 0) noteBuf[(size_t) s.startIndex1] = ne;
+    }
+}
+
+void Engine::renderTrack (int t, juce::AudioBuffer<float>& out, const juce::AudioBuffer<float>& in, int pos, int n, double endsAt)
+{
+    auto& ts = tracks[(size_t) t];
+    const auto& tr = song->tracks[(size_t) t];
+    const int pi = currentPattern();
+    const auto& pat = *song->patterns[(size_t) pi];
+    const auto& pt = pat.tracks[(size_t) t];
+    const int len = pat.lines;
+    const double linc = laneInc (t);
+    ts.linc = linc;
+    const bool run = playing;
+    const double localEnd = ts.local + linc * n;
+    const double scanEnd = endsAt >= 0 && tr.sync ? ts.local + linc * endsAt : localEnd;
+
+    auto& events = ts.events; const int numEvents = ts.numEvents;
+    float* wl = work.getWritePointer (0);
+    float* wr = work.getWritePointer (1);
+    juce::FloatVectorOperations::clear (wl, n);
+    juce::FloatVectorOperations::clear (wr, n);
+
+    // Automation is read every 32 samples; notes stay sample-accurate inside that.
+    const double span = (double) len;
+    auto paramsAt = [&] (int i, float* p)
+    {
+        const double l = run ? std::fmod (ts.local + linc * i, span) : 0;
+        const int hand = touched[(size_t) t]; tick = i / 32;
+        for (int k = 0; k < kParams; ++k)
+        {
+            const auto& c = pt.curves[k];
+            p[k] = run && ! c.empty() && ! (hand & (1 << k)) ? evalCurve (c, l) : tr.params[(size_t) k];
+        }
+        applyLfo (t, 0, kParams, p);
+    };
+
+    float p[kParams];
+    int ev = 0;
+    for (int i = 0; i < n;)
+    {
+        paramsAt (i, p);
+        const int stopAt = std::min (n, i + 32);
+        const double pitch = std::pow (2.0, (p[pPitch] - 0.5) * 4.0);
+        while (i < stopAt)
+        {
+            while (ev < numEvents && events[(size_t) ev].offset <= i) fire (ts, events[(size_t) ev++], p[pStart]);
+            const int to = ev < numEvents ? std::min (stopAt, events[(size_t) ev].offset) : stopAt;
+            for (auto& v : ts.voices)
+            {
+                if (! v.active) continue; auto& sh = v.shape; const int m = to - i; if (! sh.on) { renderVoice (v, wl + i, wr + i, m, pitch); continue; }
+                float a[kChunk] {}, b[kChunk] {}; int at = 0;
+                if (sh.life > 0) { const double left = sh.life / linc; if (left <= m) { at = std::min (m, (int) std::ceil (left)); if (at > 0) renderVoice (v, a, b, at, pitch); v.stage = 3; sh.life = 0; } else sh.life -= linc * m; }
+                if (at < m && v.active) renderVoice (v, a + at, b + at, m - at, pitch);
+                applyShape (sh, a, b, wl + i, wr + i, m);
+            }
+            if (hosting && to > i) renderLibs (t, pt, wl + i, wr + i, to - i, run ? std::fmod (ts.local + linc * i, span) : -1.0, linc);
+            if (to > i) renderSynths (t, pt, in, pos + i, wl + i, wr + i, to - i, run ? std::fmod (ts.local + linc * i, span) : -1.0, linc, (p[pPitch] - 0.5f) * 4);
+            i = to;
+        }
+    }
+
+    const float* il = in.getNumChannels() > 0 ? in.getReadPointer (0, pos) : nullptr;
+    const float* ir = in.getNumChannels() > 1 ? in.getReadPointer (1, pos) : il;
+
+    // Record before the filter and fader, so a take plays back through the same strip. The old audio is silent meanwhile.
+    const bool taping = run && recording && armed[(size_t) t] && (tr.recordCode ? code != nullptr : tr.recordOwnOutput || il != nullptr);
+    if (run && tr.audio && ! taping) renderClips (t, pi, ts.local, linc, wl, wr, n);
+    else renderTails (t, linc, wl, wr, n);
+    float tapeL[CodeSource::kBlock], tapeR[CodeSource::kBlock]; const bool codeOnly = taping && tr.recordCode;
+    if (codeOnly) { std::fill_n (tapeL, n, 0.0f); std::fill_n (tapeR, n, 0.0f); } // with code on, n is never more than a block
+    if (code) mixCode (t, ts.codeGain, (p[pCode] / 0.8f) * (p[pCode] / 0.8f), wl, wr, n, codeOnly ? tapeL : nullptr, codeOnly ? tapeR : nullptr);
+    ts.codeLines += linc * n;
+    if (codeOnly) record (t, tapeL, tapeR, n, len, linc);
+    else if (taping) { if (tr.recordOwnOutput) record (t, wl, wr, n, len, linc); else record (t, il, ir, n, len, linc); }
+    else if (ts.recActive) { endTake (t); ts.recActive = false; ts.numSplits = 0; }
+    if (monitor[(size_t) t] && il != nullptr)
+    {
+        juce::FloatVectorOperations::add (wl, il, n);
+        juce::FloatVectorOperations::add (wr, ir, n);
+    }
+
+    if (auto* d = graph->lines[(size_t) t].get()) for (int i = 0; i < n; ++i) { std::swap (wl[i], d->l[(size_t) d->at]); std::swap (wr[i], d->r[(size_t) d->at]); if (++d->at >= (int) d->l.size()) d->at = 0; }
+    ts.from = ts.local;
+    const bool silent = song->silent (t);
+    const bool multi = out.getNumChannels() >= 6; auto* bus = tr.group >= 0 ? &groupBus[tr.group] : nullptr; float rearL[kChunk], rearR[kChunk];
+    float peak = 0;
+    for (int i = 0; i < n; i += 32)
+    {
+        const int m = std::min (32, n - i);
+        paramsAt (i, p);
+        ts.filter.process (wl + i, wr + i, m, p[pCutoff], p[pReso]);
+        const float g = silent || p[pVolume] < 0.001f ? 0.0f : (p[pVolume] / 0.8f) * (p[pVolume] / 0.8f);
+        if (ts.gL < 0) ts.sendGain = g;
+        float backL[kChunk], backR[kChunk]; if (multi) { std::fill_n (backL, m, 0.0f); std::fill_n (backR, m, 0.0f); fxRear[0] = backL; fxRear[1] = backR; } fxRearUsed = false;
+        runLane (t, pt, wl + i, wr + i, pos + i, m, run ? std::fmod (ts.local + linc * i, span) : -1.0, linc, ts.sendGain, g);
+        ts.sendGain = g; fxRear[0] = fxRear[1] = nullptr; const bool fromFx = fxRearUsed;
+        ts.space.process (wl + i, wr + i, multi ? rearL : nullptr, multi ? rearR : nullptr, m, p[pWidth], p[pSurround]);
+        const bool rear = multi && (ts.space.awake || fromFx); if (rear) { if (! ts.space.awake) { std::fill_n (rearL, m, 0.0f); std::fill_n (rearR, m, 0.0f); } if (fromFx) for (int j = 0; j < m; ++j) { rearL[j] += backL[j]; rearR[j] += backR[j]; } }
+        const float tl_ = g * std::min (1.0f, 2.0f * (1.0f - p[pPan])), tr_ = g * std::min (1.0f, 2.0f * p[pPan]);
+        if (ts.gL < 0) { ts.gL = tl_; ts.gR = tr_; }
+        const float dL = (tl_ - ts.gL) / (float) m, dR = (tr_ - ts.gR) / (float) m;
+        for (int j = 0; j < m; ++j)
+        {
+            ts.gL += dL; ts.gR += dR;
+            wl[i + j] *= ts.gL; wr[i + j] *= ts.gR;
+            if (rear) { const float a = rearL[j] * ts.gL, b = rearR[j] * ts.gR; if (bus) { bus->addSample (2, pos + i + j, a); bus->addSample (3, pos + i + j, b); } else { out.addSample (4, pos + i + j, a); out.addSample (5, pos + i + j, b); } peak = std::max ({ peak, std::abs (a), std::abs (b) }); }
+            peak = std::max ({ peak, std::abs (wl[i + j]), std::abs (wr[i + j]) });
+        }
+        ts.gL = tl_; ts.gR = tr_;
+    }
+    for (int k = 0; k < kParams; ++k) live[(size_t) t][(size_t) k] = p[k];
+    level[(size_t) t] = std::max (level[(size_t) t] * 0.92f, peak);
+
+    if (bus) { bus->addFrom (0, pos, wl, n); bus->addFrom (1, pos, wr, n); }
+    else { out.addFrom (0, pos, wl, n); if (out.getNumChannels() > 1) out.addFrom (1, pos, wr, n); }
+
+    if (run) { ts.local = localEnd; ts.scan = scanEnd; }
+    trackBpm[(size_t) t] = linc * rate * 60.0 / song->lpb;
+    trackLine[(size_t) t] = run ? std::fmod (ts.local, span) : 0.0;
+}
+
+void Engine::values (const Node& x, const PatternTrack* pt, double line, float* v) const
+{
+    for (int k = 0; k < fxIds (x.slot->type) * 8; ++k)
+    {
+        v[k] = x.slot->v[(size_t) k];
+        if (pt == nullptr || line < 0) continue;
+        const int key = fxKey (x.slot->id, k);
+        if (const auto& c = pt->curves[key]; ! c.empty() && ! held (key)) v[k] = evalCurve (c, line);
+    }
+    applyLfo (-1, fxKey (x.slot->id, 0), fxIds (x.slot->type) * 8, v);
+}
+
+// A return has no lane of its own, so any lane may carry its automation, read on that lane's clock.
+void Engine::returnValues (const Node& x, int offset, float* v) const
+{
+    std::copy (x.slot->v.begin(), x.slot->v.end(), v);
+    if (playing)
+    {
+    const auto& pat = *song->patterns[(size_t) currentPattern()];
+    for (size_t t = 0; t < kTracks; ++t)
+        if (pat.tracks[t].curves.hasFx())
+            for (int k = 0; k < fxIds (x.slot->type) * 8; ++k)
+            {
+                const int key = fxKey (x.slot->id, k);
+                if (const auto& c = pat.tracks[t].curves[key]; ! c.empty() && ! held (key)) v[k] = evalCurve (c, std::fmod (tracks[t].from + tracks[t].linc * offset, (double) pat.lines));
+            }
+    }
+    applyLfo (-1, fxKey (x.slot->id, 0), fxIds (x.slot->type) * 8, v);
+}
+
+static float ramp (float a, float b, int i, int n) { return a + (b - a) * (float) (i + 1) / (float) n; }
+
+void Engine::runLane (int t, const PatternTrack& pt, float* l, float* r, int offset, int n, double line, double linc, float gainFrom, float gainTo)
+{
+    const auto& lane = graph->lanes[(size_t) t];
+    if (lane[0].empty() && lane[1].empty() && lane[2].empty()) return;
+    const PatternTrack* autom = pt.curves.hasFx() ? &pt : nullptr;
+    float bus[kPaths][2][kChunk] {}; bool fed[kPaths] {}, done[kPaths] {};
+
+    auto run = [&] (auto&& self, int path, float* x, float* y) -> void
+    {
+        for (auto& node : lane[(size_t) path])
+        {
+            float v[kFxKnobs]; values (node, autom, line, v); const auto& s = *node.slot;
+            if (s.type == fxSend)
+            {
+                if (! s.on) continue;
+                const int to = s.target;
+                if (to >= kPaths) // a shared return: follows this lane's fader and mute
+                {
+                    auto& b = sends[to - kPaths];
+                    for (int i = 0; i < n; ++i) { const float g = v[kMix] * ramp (gainFrom, gainTo, i, n); b.addSample (0, offset + i, x[i] * g); b.addSample (1, offset + i, y[i] * g); }
+                }
+                else if (to > path && ! done[to]) { fed[to] = true; for (int i = 0; i < n; ++i) { bus[to][0][i] += x[i] * v[kMix]; bus[to][1][i] += y[i] * v[kMix]; } }
+                for (int i = 0; i < n; ++i) { x[i] *= v[0]; y[i] *= v[0]; }
+            }
+            else if (s.type == fxReturn)
+            {
+                const int c = s.target; if (c <= path || c >= kPaths || done[c]) continue;
+                done[c] = true; self (self, c, bus[c][0], bus[c][1]);
+                if (s.on) for (int i = 0; i < n; ++i) { x[i] += v[kMix] * bus[c][0][i]; y[i] += v[kMix] * bus[c][1][i]; }
+            }
+            else if (node.dev) runDevice (*node.dev, s.on, v, x, y, n, rate, { linc, line, 0, 0, node.ir.get(), song->bpm, absLines / song->lpb, playing, { fxRear[0], fxRear[1] }, &fxRearUsed });
+        }
+    };
+    run (run, 0, l, r);
+    for (int c = 1; c < kPaths; ++c) // paths without a Return join back at the end
+        if (! done[c] && (fed[c] || ! lane[(size_t) c].empty()))
+        {
+            done[c] = true; run (run, c, bus[c][0], bus[c][1]);
+            for (int i = 0; i < n; ++i) { l[i] += bus[c][0][i]; r[i] += bus[c][1][i]; }
+        }
+}
+
+void Engine::runBus (const std::vector<Node>& nodes, int chain, float* l, float* r, int offset, int i, int n, float sendGain)
+{
+    for (auto& node : nodes)
+    {
+        tick = i / 32; float v[kFxKnobs]; returnValues (node, i, v); const auto& s = *node.slot;
+        if (s.type == fxSend)
+        {
+            const int to = s.target; if (! s.on) continue;
+            // A return may only feed a later return, so there is no feedback loop. A group may feed any.
+            if (to >= kPaths && to < kGroupChain && chain != kMasterChain && (chain >= kGroupChain || to > chain)) { sends[to - kPaths].addFrom (0, offset, l, n, v[kMix] * sendGain); sends[to - kPaths].addFrom (1, offset, r, n, v[kMix] * sendGain); }
+            for (int j = 0; j < n; ++j) { l[j] *= v[0]; r[j] *= v[0]; }
+        }
+        else if (node.dev) runDevice (*node.dev, s.on, v, l, r, n, rate, { inc, playing ? free + inc * i : -1.0, 0, 0, node.ir.get(), song->bpm, absLines / song->lpb, playing, { fxRear[0], fxRear[1] }, &fxRearUsed });
+    }
+}
+
+// A fader that belongs to no lane: any lane may carry its automation, as with a return's effects.
+float Engine::busLevel (int key, float v, int offset) const
+{
+    if (held (key)) return v;
+    if (playing) { const auto& pat = *song->patterns[(size_t) currentPattern()]; for (int t : song->layout) if (const auto& c = std::as_const (pat.tracks[(size_t) t].curves)[key]; ! c.empty()) v = evalCurve (c, std::fmod (tracks[(size_t) t].from + tracks[(size_t) t].linc * offset, (double) pat.lines)); }
+    applyLfo (-1, key, 1, &v); return v;
+}
+
+// ---- LFOs. They run whether or not the song does, so a sound played by hand moves too.
+void Engine::placeLfos (bool started)
+{
+    for (size_t k = 0; k < song->lfos.size() && k < (size_t) kLfos; ++k)
+    {
+        const auto& l = song->lfos[k]; auto& s = lfoState[k]; const bool own = l.clock >= 0 && song->has (l.clock); if (started) s.fresh = true;
+        auto seconds = [&] (double lines) { return l.free ? lines / inc / rate * l.hz * l.length : lines; };
+        if (l.restart == lfoPattern) s.lines = seconds (own ? tracks[(size_t) l.clock].local : free);
+        else if (started) s.lines = l.restart == lfoNote ? (l.once ? 1.0e12 : 0) : seconds (own ? absLines * song->tracks[(size_t) l.clock].ratio (master()) : absLines);
+    }
+}
+void Engine::runLfos (int n)
+{
+    for (size_t k = 0; k < song->lfos.size() && k < (size_t) kLfos; ++k)
+    {
+        const auto& l = song->lfos[k]; auto& s = lfoState[k]; const bool own = l.clock >= 0 && song->has (l.clock); const double len = std::max (0.01, l.length);
+        const double step = l.free ? l.hz * len / rate : own ? laneInc (l.clock) : inc; const float ms = l.smoothMs(), c = ms <= 0 ? 1.0f : 1 - std::exp (-32.0f / ((float) rate * 0.001f * ms));
+        const int from = own ? l.clock : l.to.empty() ? -1 : l.to.front().track; const auto* notes = l.restart == lfoNote && from >= 0 && from < kTracks ? &tracks[(size_t) from] : nullptr; int ev = 0; double place = 0;
+        for (int i = 0, w = 0; i < n && w < (int) s.now.size(); i += 32, ++w)
+        {
+            const int m = std::min (32, n - i);
+            if (notes) for (; ev < notes->numEvents && notes->events[(size_t) ev].offset < i + m; ++ev) if (const int kind = notes->events[(size_t) ev].type; kind == 0 || kind == 3) s.lines = 0;
+            place = s.lines / len; place = l.once ? std::min (1.0, place) : place - std::floor (place); double x = place; if (! l.once) { x += l.phase; x -= std::floor (x); }
+            const float v = l.shape.at (x); s.value = s.fresh ? v : s.value + (v - s.value) * c; s.fresh = false; s.now[(size_t) w] = s.value; s.lines += step * m;
+        }
+        lfoValue[k] = s.value; lfoPlace[k] = (float) place;
+    }
+    lfoTicks = std::max (1, (n + 31) / 32);
+}
+void Engine::applyLfo (int t, int first, int count, float* v) const
+{
+    for (size_t k = 0; k < song->lfos.size() && k < (size_t) kLfos; ++k)
+    {
+        const auto& l = song->lfos[k]; if (! l.on) continue;
+        for (auto& x : l.to)
+            if (x.on && x.key >= first && x.key < first + count && (x.key >= kParams || (x.track == t && ! (touched[(size_t) t] & (1 << x.key)))) && (x.key < kParams || ! held (x.key)))
+                v[x.key - first] = juce::jlimit (0.0f, 1.0f, x.from + (x.to - x.from) * lfoState[k].now[(size_t) std::min (tick, lfoTicks - 1)]);
+    }
+}
+
+void Engine::renderGroups (juce::AudioBuffer<float>& out, int pos, int n)
+{
+    for (int c = 0; c < kGroups; ++c)
+    {
+        const auto& grp = song->groups[(size_t) c]; if (! grp.used) { groupGain[(size_t) c] = -1; groupLevel[(size_t) c] = 0; continue; }
+        auto faderAt = [&] (int i) { tick = i / 32; const float x = busLevel (kGroupVolKey + c, grp.level, i) / 0.8f; return grp.mute ? 0.0f : x * x; }; auto& bus = groupBus[c]; auto& g = groupGain[(size_t) c]; if (g < 0) g = faderAt (0); float peak = 0;
+        for (int i = 0; i < n; i += kChunk)
+        {
+            const int m = std::min (kChunk, n - i); const float to = faderAt (i);
+            if (out.getNumChannels() >= 6) for (int k = 0; k < 2; ++k) fxRear[k] = bus.getWritePointer (2 + k, pos + i);
+            runBus (graph->groups[(size_t) c], kGroupChain + c, bus.getWritePointer (0, pos + i), bus.getWritePointer (1, pos + i), pos + i, i, m, to); fxRear[0] = fxRear[1] = nullptr;
+            for (int k = 0; k < std::min (2, out.getNumChannels()); ++k) out.addFromWithRamp (k, pos + i, bus.getReadPointer (k, pos + i), m, g, to);
+            if (out.getNumChannels() >= 6) for (int k = 0; k < 2; ++k) out.addFromWithRamp (4 + k, pos + i, bus.getReadPointer (2 + k, pos + i), m, g, to); // the rear pair skips the group's effects, which are stereo
+            peak = std::max (peak, to * std::max (bus.getMagnitude (0, pos + i, m), bus.getMagnitude (1, pos + i, m))); g = to;
+        }
+        groupLevel[(size_t) c] = std::max (groupLevel[(size_t) c] * 0.92f, peak);
+    }
+}
+
+void Engine::renderMaster (juce::AudioBuffer<float>& out, int pos, int n)
+{
+    const auto& m = song->master; auto faderAt = [&] (int i) { tick = i / 32; const float x = busLevel (kMasterVolKey, m.level, i) / 0.8f; return m.mute ? 0.0f : x * x; }; if (masterGain < 0) masterGain = faderAt (0);
+    if (out.getNumChannels() >= 2)
+    {
+        float *l = out.getWritePointer (0, pos), *r = out.getWritePointer (1, pos);
+        if (code) { tick = 0; const float x = busLevel (kMasterCodeKey, m.codeLevel, 0) / 0.8f; mixCode (kMaster, masterCode, x * x, l, r, n); }
+        for (int i = 0; i < n; i += kChunk) { if (out.getNumChannels() >= 6) for (int k = 0; k < 2; ++k) fxRear[k] = out.getWritePointer (4 + k, pos + i); runBus (graph->master, kMasterChain, l + i, r + i, pos + i, i, std::min (kChunk, n - i), 1); } fxRear[0] = fxRear[1] = nullptr;
+    }
+    masterLines += inc * n;
+    for (int i = 0; i < n; i += kChunk) // the rear pair of 5.1 skips the effects, which are stereo
+    {
+        const int k = std::min (kChunk, n - i); const float to = faderAt (i);
+        if (masterGain != 1 || to != 1) for (int c = 0; c < out.getNumChannels(); ++c) out.applyGainRamp (c, pos + i, k, masterGain, to);
+        masterGain = to;
+    }
+}
+
+void Engine::renderReturns (juce::AudioBuffer<float>& out, int pos, int n)
+{
+    for (int c = 0; c < kReturns; ++c)
+    {
+        const auto& ret = song->returns[(size_t) c]; auto faderAt = [&] (int i) { tick = i / 32; const float x = busLevel (kReturnVolKey + c, ret.level, i) / 0.8f; return ret.mute ? 0.0f : x * x; }; auto& g = returnGain[(size_t) c]; if (g < 0) g = faderAt (0);
+        for (int i = 0; i < n; i += kChunk)
+        {
+            const int m = std::min (kChunk, n - i); const float to = faderAt (i);
+            runBus (graph->returns[(size_t) c], kPaths + c, sends[c].getWritePointer (0, pos + i), sends[c].getWritePointer (1, pos + i), pos + i, i, m, 1);
+            for (int k = 0; k < std::min (2, out.getNumChannels()); ++k) out.addFromWithRamp (k, pos + i, sends[c].getReadPointer (k, pos + i), m, g, to);
+            g = to;
+        }
+    }
+}
+
+void Engine::beginTake (int t, const Split& s, double linc)
+{
+    endTake (t);
+    for (auto& slot : takes)
+    {
+        auto* k = slot.load();
+        if (k == nullptr || k->state != Take::idle) continue;
+        k->track = t; k->pattern = s.pattern; k->startLine = s.line; k->samplesPerLine = 1.0 / linc; k->rate = rate;
+        k->count = 0; k->lines = 0; k->moved = false; k->numWarp = 0;
+        k->state = Take::writing;
+        tracks[(size_t) t].take = k;
+        return;
+    }
+}
+
+void Engine::endTake (int t)
+{
+    auto& ts = tracks[(size_t) t];
+    if (ts.take != nullptr)
+    {
+        auto& k = *ts.take;
+        if (k.numWarp > 0 && k.count > k.warp[(size_t) k.numWarp - 1].frame) k.warp[(size_t) k.numWarp++] = { k.lines, (double) k.count };
+        ts.take->state = Take::done; ts.take = nullptr; }
+}
+
+// Splits the recording at every loop, delayed by the audio latency so that what you
+// played against a line is stored on that line.
+void Engine::record (int t, const float* l, const float* r, int n, int len, double linc)
+{
+    auto& ts = tracks[(size_t) t];
+    const int lat = song->tracks[(size_t) t].recordOwnOutput || song->tracks[(size_t) t].recordCode ? 0 : recordLatency.load();
+    auto push = [&] (int off, double line)
+    {
+        if (ts.numSplits < (int) ts.splits.size()) ts.splits[(size_t) ts.numSplits++] = { clock + off + lat, line, currentPattern() };
+    };
+    if (! ts.recActive) { ts.recActive = true; push (0, std::fmod (ts.local, (double) len)); }
+    else if (std::fmod (ts.local, (double) len) == 0.0 && ts.local > 0) push (0, 0.0);
+    for (double edge = (std::floor (ts.local / len) + 1) * len; edge < ts.local + linc * n; edge += len)
+    {
+        const int off = (int) std::ceil ((edge - ts.local) / linc);
+        if (off < n) push (off, 0.0);
+    }
+
+    int i = 0;
+    auto write = [&] (int to)
+    {
+        if (ts.take != nullptr && to > i)
+        {
+            const int have = ts.take->count, m = std::min (to - i, ts.take->audio.getNumSamples() - have);
+            if (m > 0)
+            {
+                auto& k = *ts.take;
+                if (std::abs (linc * k.samplesPerLine - 1.0) > 1.0e-6) k.moved = true;
+                if ((k.numWarp == 0 || have - k.warp[(size_t) k.numWarp - 1].frame >= 1024) && k.numWarp < (int) k.warp.size() - 1)
+                    k.warp[(size_t) k.numWarp++] = { k.lines, (double) have };
+                k.lines += linc * m;
+                ts.take->audio.copyFrom (0, have, l + i, m);
+                ts.take->audio.copyFrom (1, have, r + i, m);
+                ts.take->count.store (have + m, std::memory_order_release);
+            }
+        }
+        i = to;
+    };
+    while (ts.numSplits > 0 && ts.splits[0].time < clock + n)
+    {
+        const auto s = ts.splits[0];
+        write (juce::jlimit (0, n, (int) (s.time - clock)));
+        beginTake (t, s, linc);
+        for (int k = 1; k < ts.numSplits; ++k) ts.splits[(size_t) k - 1] = ts.splits[(size_t) k];
+        --ts.numSplits;
+    }
+    write (n);
+}
+
+double samplesPerLine (const Song& s, double rate) { return rate * 60.0 / (s.bpm * s.lpb); }
+double songLines (const Song& s)
+{
+    double n = 0;
+    for (int o : s.order) n += s.patterns[(size_t) o]->lines;
+    return std::max (1.0, n);
+}
+
+bool usesPlugins (const Song& s) { bool any = false; for (auto& i : s.instruments) any |= i && i->plugin; s.eachChain ([&] (int, int, const FxChain& c) { for (auto& x : c) any |= x.plugin != nullptr; }); return any; }
+bool usesTails (const Song& s)
+{
+    bool any = usesPlugins (s);
+    s.eachChain ([&] (int, int, const FxChain& c) { for (auto& x : c) any |= x.on && (x.type == fxDelay || x.type == fxReverb || x.type == fxChorus || x.type == fxCab); });
+    for (size_t t = 0; t < kTracks; ++t) if (s.tracks[t].overflow == ovSend && s.tracks[t].sendTo == 0) for (auto& p : s.patterns) for (auto& c : p->tracks[t].clips) any |= runsOver (c, p->lines);
+    return any;
+}
+
+std::function<std::shared_ptr<PluginShelf> (const Song&, double)>& offlineShelf() { static std::function<std::shared_ptr<PluginShelf> (const Song&, double)> f; return f; }
+juce::AudioBuffer<float> renderOffline (SongPtr s, double rate, bool songMode, int pattern, juce::int64 frames, juce::int64 tail, int channels)
+{
+    std::shared_ptr<PluginShelf> shelf; if (usesPlugins (*s) && offlineShelf()) shelf = offlineShelf() (*s, rate);
+    auto e = std::make_unique<Engine>();
+    e->setShelf (shelf.get()); e->prepare (rate, 512);
+    e->setSong (s); if (usesLibrary (*s)) if (auto h = LibraryHost::create (rate)) { h->ensure (*s, true); e->setHost (h); }
+    e->songMode = songMode; e->editPattern = pattern; e->ringOut = tail > 0;
+    e->play();
+    const int late = e->latencyOf (*s); frames += late; // plug-ins answer late, so render that much more and cut it off the front
+    juce::AudioBuffer<float> out (channels, (int) (frames + tail)), in (0, 512);
+    juce::MidiBuffer none;
+    for (int pos = 0, n = 0; pos < out.getNumSamples(); pos += n)
+    {
+        n = std::min (512, (pos < (int) frames ? (int) frames : out.getNumSamples()) - pos);
+        if (pos == (int) frames) e->stop(); // from here on only echoes and reverb are left
+        juce::AudioBuffer<float> view (out.getArrayOfWritePointers(), channels, pos, n);
+        e->process (view, in, none, {});
+    }
+    if (late > 0) { juce::AudioBuffer<float> cut (channels, out.getNumSamples() - late); for (int c = 0; c < channels; ++c) cut.copyFrom (c, 0, out, c, late, cut.getNumSamples()); return cut; }
+    return out;
+}
+
+Bounce bounceTriggers (const Song& s, int pattern, int track, double rate)
+{
+    auto copy = std::make_shared<Song> (s);
+    for (int t = 0; t < kTracks; ++t) { copy->tracks[(size_t) t].mute = t != track; copy->tracks[(size_t) t].solo = false; copy->tracks[(size_t) t].group = -1; } copy->groups = {};
+    auto& tr = copy->tracks[(size_t) track];
+    tr.audio = false; tr.sync = false;
+    for (auto& i : copy->instruments) if (i && i->rack) { auto n = std::make_shared<Instrument> (*i); auto k = std::make_shared<Rack> (*i->rack); for (auto& x : k->pads) x.out = -1; n->rack = k; i = n; } // everything its notes play, wherever the pads go
+    auto pat = std::make_shared<Pattern> (*s.patterns[(size_t) pattern]);
+    // Pitch, start and tempo are part of the performance; the rest of the strip and the effects stay live.
+    auto played = [] (int p) { return p == pPitch || p == pStart || p == pTempo || isSynKey (p); };
+    for (int p = 0; p < kParams; ++p) if (! played (p)) tr.params[(size_t) p] = paramDefault (p);
+    std::erase_if (pat->tracks[(size_t) track].curves, [&] (auto& c) { return ! played (c.first); });
+    for (auto& c : tr.fx) c.clear();
+    copy->patterns[(size_t) pattern] = pat;
+    // Walk the lane's clock once around to learn how long it takes.
+    Bounce b;
+    const auto& curve = std::as_const (pat->tracks[(size_t) track]).curves[pTempo];
+    const auto& lane = std::as_const (pat->tracks[(size_t) track]); const bool speedy = lane.hasSpeed();
+    const double normal = tr.ratio (s.bpm) / samplesPerLine (s, rate);
+    double line = 0, frame = 0;
+    auto map = std::make_shared<std::vector<Clip::Warp>>();
+    while (line < pat->lines)
+    {
+        map->push_back ({ line, frame }); const double base = normal * (speedy ? lane.speedAt ((int) (line + 1.0e-7)) : 1.0);
+        const double li = base * tempoScale (curve.empty() ? tr.params[pTempo] : evalCurve (curve, line + base * tempoScale (evalCurve (curve, line)) * 16.0));
+        double step = curve.empty() ? (pat->lines - line) / li : std::min (32.0, (pat->lines - line) / li);
+        if (speedy) step = std::min (step, (std::floor (line + 1.0e-7) + 1 - line) / li);
+        line += li * step; frame += step;
+        if (step < 1.0e-6) break;
+    }
+    map->push_back ({ (double) pat->lines, frame });
+    b.audio = renderOffline (copy, rate, false, pattern, std::llround (frame));
+    if (! curve.empty() || speedy) b.warp = map;
+    return b;
+}
+} // namespace tl

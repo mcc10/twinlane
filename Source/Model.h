@@ -1,0 +1,576 @@
+#pragma once
+#include <juce_audio_formats/juce_audio_formats.h>
+#include <array>
+#include <complex>
+#include <map>
+#include <memory>
+#include <vector>
+
+// The song model. The message thread edits it; the audio thread only ever sees
+// immutable snapshots (shared_ptr<const Song>), so nothing here needs a lock.
+#include "Lfo.h"
+namespace tl
+{
+constexpr int kTracks = 32, kMaster = kTracks, kCodeChannels = kTracks + 1, kCols = 8, kMaxInst = 64, kSliceBase = 36;
+constexpr int kEmpty = -1, kOff = -2;
+
+enum Param { pVolume, pPan, pCutoff, pReso, pPitch, pStart, pTempo, pWidth, pSurround, pCode, kParams }; // the lane strip; saved by number
+// Everything that can be automated has one number: a strip knob is its Param, and
+// knob k of effect slot id is 1000 + id * 8 + k.
+constexpr int kMix = 7;
+inline int fxKey (int id, int knob) { return 1000 + id * 8 + knob; }
+// Knob k of module m in instrument i is kSynBase + i * 256 + m * 8 + k.
+constexpr int kSynBase = 1000000;
+inline int synKey (int inst, int mod, int knob) { return kSynBase + inst * 256 + mod * 8 + knob; }
+inline bool isSynKey (int key) { return key >= kSynBase; }
+inline int synInst (int key) { return (key - kSynBase) / 256; }
+inline int synMod (int key) { return (key - kSynBase) % 256 / 8; }
+inline int synKnob (int key) { return (key - kSynBase) % 8; }
+inline bool isFxKey (int key) { return key >= 1000 && key < kSynBase; }
+inline int fxIdOf (int key) { return (key - 1000) / 8; }
+inline int fxKnobOf (int key) { return (key - 1000) % 8; }
+
+inline const char* paramName (int p)
+{
+    static const char* n[] = { "Volume", "Pan", "Cutoff", "Reso", "Pitch", "Start", "Tempo", "Width", "Surround", "Code" };
+    return n[p];
+}
+inline float paramDefault (int p)
+{
+    static const float d[] = { 0.8f, 0.5f, 1.0f, 0.0f, 0.5f, 0.0f, 0.5f, 0.5f, 0.0f, 0.8f };
+    return d[p];
+}
+
+// The Tempo control bends a lane's own clock from a quarter speed to four times speed.
+inline double tempoScale (float v) { return std::pow (2.0, (v - 0.5) * 4.0); }
+// Delay times are lengths on the lane, so echoes stay in time with the lane's own clock.
+inline double delayLines (float v)
+{
+    static const double steps[] = { 0.25, 0.5, 1, 1.5, 2, 3, 4, 6, 8, 12, 16 };
+    return steps[juce::jlimit (0, 10, (int) (v * 11.0f))];
+}
+inline juce::String paramText (int p, float v)
+{
+    switch (p)
+    {
+        case pVolume: case pCode: return v < 0.001f ? "-inf" : juce::String (40.0f * std::log10 (v / 0.8f), 1) + " dB";
+        case pPan:    { int x = juce::roundToInt ((v - 0.5f) * 200); return x == 0 ? "C" : (x < 0 ? "L" : "R") + juce::String (std::abs (x)); }
+        case pCutoff: { float f = 20.0f * std::pow (1000.0f, v); return f >= 1000 ? juce::String (f / 1000, 1) + " k" : juce::String ((int) f) + " Hz"; }
+        case pReso:   return juce::String (juce::roundToInt (v * 100)) + "%";
+        case pPitch:  return juce::String ((v - 0.5f) * 48.0f, 1) + " st";
+        case pWidth: return v < 0.005f ? juce::String ("Mono") : juce::String (juce::roundToInt (v * 200)) + "%";
+        case pSurround: return v < 0.005f ? juce::String ("Front") : v > 0.995f ? juce::String ("Behind") : juce::String (juce::roundToInt (v * 100)) + "%";
+        case pTempo:  return "x" + juce::String (tempoScale (v), 2);
+        default:      return juce::String (juce::roundToInt (v * 100)) + "%";
+    }
+}
+
+struct SampleData
+{
+    juce::AudioBuffer<float> audio;
+    double rate = 44100;
+    juce::String name;
+    std::vector<std::pair<float, float>> peaks; // min/max per 64 frames, for drawing
+
+    int length() const { return audio.getNumSamples(); }
+    void buildPeaks()
+    {
+        const int n = length(), ch = audio.getNumChannels();
+        peaks.assign ((size_t) (n / 64 + 1), { 0.0f, 0.0f });
+        for (int c = 0; c < ch; ++c)
+        {
+            auto* d = audio.getReadPointer (c);
+            for (int i = 0; i < n; ++i)
+            {
+                auto& p = peaks[(size_t) (i >> 6)];
+                p.first = std::min (p.first, d[i]);
+                p.second = std::max (p.second, d[i]);
+            }
+        }
+    }
+    std::pair<float, float> range (double from, double to) const
+    {
+        std::pair<float, float> r { 0.0f, 0.0f };
+        const int a = juce::jlimit (0, (int) peaks.size(), (int) from >> 6);
+        const int b = juce::jlimit (a, (int) peaks.size(), std::max (((int) to >> 6), a + 1));
+        for (int i = a; i < b; ++i) { r.first = std::min (r.first, peaks[(size_t) i].first); r.second = std::max (r.second, peaks[(size_t) i].second); }
+        return r;
+    }
+};
+using SamplePtr = std::shared_ptr<const SampleData>;
+
+// What one step can do to its own note, and to the lane.
+struct Step
+{
+    float prob = 1;              // chance that it plays
+    float len = 0;               // lines until it is let go; 0 = until the next note or OFF
+    float cut = 1, dec = 1;      // its own low-pass, and how fast it dies away; 1 leaves both alone
+    float pan = 0, bend = 0;     // -1..1, and semitones
+    float speed = 0;             // from here on the lane runs at this times its tempo, until its pattern restarts; 0 = no change
+    bool shaped() const { return len > 0 || cut < 1 || dec < 1 || pan != 0 || bend != 0; }
+    bool plain() const { return ! shaped() && prob >= 1 && speed <= 0; }
+};
+struct Cell
+{
+    int note = kEmpty, inst = -1, vol = -1, delay = 0; // vol 0..127, delay in 256ths of a line
+    Step step {};
+    bool empty() const { return note == kEmpty && inst < 0 && vol < 0 && delay == 0 && step.plain(); }
+};
+inline double decaySeconds (float d) { return 0.02 * std::pow (200.0, d); }
+
+// S offset | R hits per line | Y probability | C cut at xx/256 | B backwards
+struct Fx { char cmd = 0; int val = 0; };
+
+// A piece of audio on an audio lane. It is anchored to lines and remembers how many
+// samples it had per line, so it stays on the grid (tape style) if the tempo moves.
+struct Clip
+{
+    double startLine = 0, samplesPerLine = 1;
+    SamplePtr sample;
+    int offset = 0, length = 0;
+    float gain = 1;
+
+    // Only for audio recorded while the lane's tempo was moving: line -> frame, both
+    // counted from the start of the original take, which began at `origin`.
+    struct Warp { double line, frame; };
+    std::shared_ptr<const std::vector<Warp>> warp;
+    double origin = 0;
+
+    double frameAt (double line) const // frame inside the sample
+    {
+        if (! warp) return offset + (line - startLine) * samplesPerLine;
+        const double x = line - origin;
+        if (x < 0) return -1;
+        auto hi = std::upper_bound (warp->begin() + 1, warp->end() - 1, x, [] (double l, const Warp& w) { return l < w.line; });
+        auto lo = hi - 1;
+        return lo->frame + (x - lo->line) * (hi->frame - lo->frame) / std::max (1.0e-9, hi->line - lo->line);
+    }
+    double lineAt (double frame) const
+    {
+        if (! warp) return startLine + (frame - offset) / samplesPerLine;
+        auto hi = std::upper_bound (warp->begin() + 1, warp->end() - 1, frame, [] (double f, const Warp& w) { return f < w.frame; });
+        auto lo = hi - 1;
+        return origin + lo->line + (frame - lo->frame) * (hi->line - lo->line) / std::max (1.0e-9, hi->frame - lo->frame);
+    }
+    double endLine() const { return lineAt (offset + length); }
+};
+
+struct Point { double line = 0; float v = 0; };
+using Curve = std::vector<Point>;
+
+inline float evalCurve (const Curve& c, double line)
+{
+    if (line <= c.front().line) return c.front().v;
+    if (line >= c.back().line) return c.back().v;
+    auto hi = std::upper_bound (c.begin(), c.end(), line, [] (double l, const Point& p) { return l < p.line; });
+    auto lo = hi - 1;
+    const double w = hi->line - lo->line;
+    return w <= 0 ? hi->v : (float) (lo->v + (hi->v - lo->v) * (line - lo->line) / w);
+}
+// Replace everything in [from, to] with one point at `to`.
+inline void writeCurve (Curve& c, double from, double to, float v)
+{
+    c.erase (std::remove_if (c.begin(), c.end(), [&] (const Point& p) { return p.line >= from && p.line <= to; }), c.end());
+    auto at = std::upper_bound (c.begin(), c.end(), to, [] (double l, const Point& p) { return l < p.line; });
+    c.insert (at, { to, v });
+}
+
+struct CurveSet : std::map<int, Curve>
+{
+    using std::map<int, Curve>::operator[];
+    const Curve& operator[] (int key) const { static const Curve none; const auto it = find (key); return it == end() ? none : it->second; }
+    bool hasFx() const { const auto it = lower_bound (1000); return it != end() && isFxKey (it->first); }
+    bool hasSynth() const { return ! empty() && isSynKey (rbegin()->first); }
+};
+
+struct CodeStep { int line = 0, clip = 0; }; // the code lane: starts a clip, or with -1 stops the one that runs
+struct PatternTrack
+{
+    std::vector<Cell> cells; // lines * kCols
+    std::vector<Fx> fx;      // one per line
+    std::vector<Clip> clips;
+    CurveSet curves;         // by automation number
+    std::vector<CodeStep> code; // in no order, one per line at most
+    const CodeStep* codeAt (int line) const { for (auto& c : code) if (c.line == line) return &c; return nullptr; }
+    void setCode (int line, int clip) { clearCode (line); code.push_back ({ line, clip }); }
+    void clearCode (int line) { std::erase_if (code, [line] (auto& c) { return c.line == line; }); }
+
+    Cell& cell (int line, int col) { return cells[(size_t) (line * kCols + col)]; }
+    const Cell& cell (int line, int col) const { return cells[(size_t) (line * kCols + col)]; }
+
+    // Where a played note goes on a line: a free column, or over the same note at the same moment. 'cols' itself means the track needs one more.
+    int columnFor (int line, int note, int delay, int cols) const
+    {
+        for (int c = 0; c < cols; ++c) if (cell (line, c).note == note && std::abs (cell (line, c).delay - delay) < 48) return c;
+        for (int c = 0; c < cols; ++c) if (cell (line, c).note == kEmpty) return c;
+        return std::min (cols, kCols - 1);
+    }
+
+    // A speed set on a step: the first column that has one.
+    float speedOn (int line) const { for (int c = 0; c < kCols; ++c) if (const float v = cell (line, c).step.speed; v > 0) return v; return 0; }
+    bool hasSpeed() const { for (auto& c : cells) if (c.step.speed > 0) return true; return false; }
+    double speedAt (int line) const { for (int l = std::min (line, (int) fx.size() - 1); l >= 0; --l) if (const float v = speedOn (l); v > 0) return v; return 1; }
+
+    // Lay a clip over whatever is there, keeping the parts it does not cover.
+    void overlay (const Clip& n)
+    {
+        std::vector<Clip> out;
+        for (auto& o : clips)
+        {
+            if (o.endLine() <= n.startLine || o.startLine >= n.endLine()) { out.push_back (o); continue; }
+            if (o.startLine < n.startLine)
+            {
+                auto l = o; l.length = (int) (o.frameAt (n.startLine) - o.offset + 1.0e-6);
+                if (l.length > 256) out.push_back (l);
+            }
+            if (o.endLine() > n.endLine())
+            {
+                auto r = o; const int cut = (int) std::ceil (o.frameAt (n.endLine()) - o.offset - 1.0e-6);
+                r.offset += cut; r.length -= cut; r.startLine = o.lineAt (r.offset);
+                if (r.length > 256) out.push_back (r);
+            }
+        }
+        out.push_back (n);
+        clips = std::move (out);
+    }
+};
+
+struct Pattern
+{
+    int lines = 64;
+    std::array<PatternTrack, kTracks> tracks;
+    explicit Pattern (int n = 64) { resize (n); }
+    void resize (int n)
+    {
+        lines = juce::jlimit (1, 512, n);
+        for (auto& t : tracks) { t.cells.resize ((size_t) (lines * kCols)); t.fx.resize ((size_t) lines); }
+    }
+};
+using PatternPtr = std::shared_ptr<const Pattern>;
+
+// ---- Modular synth patch (see Synth.h) ----
+enum ModType { mKeys, mOut, mOsc, mNoise, mAudioIn, mString, mMixer, mFilter, mShaper, mRing, mEnv, mLfo, mVca, kModTypes }; // saved by number
+constexpr int kMaxModules = 24;
+struct SynthModule { int type = 0, id = 0; std::array<float, 6> v {}; int num = 0; };   // id 0..23, fixed for the module's life
+struct SynthCable { int from = 0, out = 0, to = 0, in = 0; float amount = 1; }; // up to 4 cables add up at an input
+struct SynthPatch
+{
+    std::vector<SynthModule> modules; std::vector<SynthCable> cables;
+    SynthModule* find (int id) { for (auto& m : modules) if (m.id == id) return &m; return nullptr; }
+    const SynthModule* find (int id) const { return const_cast<SynthPatch*> (this)->find (id); }
+    void number() // gives new modules the lowest free number of their kind: osc1, osc2...
+    {
+        for (auto& m : modules) if (m.num <= 0) { int n = 1; while (std::any_of (modules.begin(), modules.end(), [&] (auto& x) { return x.type == m.type && x.num == n; })) ++n; m.num = n; }
+    }
+    int freeId() const { for (int i = 0; i < kMaxModules; ++i) if (find (i) == nullptr) return i; return -1; }
+};
+
+// A library synth and where its settings are, 0 to 1 each (see SynthLibrary.h).
+struct LibPatch { juce::String name; int index = 0; std::vector<float> v; };
+
+// A VST3 plug-in from elsewhere. The song keeps what it is, its saved state, and which of its many
+// parameters sit on knobs, where they can be automated. The running copy is made by Plugins.cpp.
+constexpr int kPlugKnobs = 15; inline int plugSlot (int knob) { return knob < 7 ? knob : knob + 1; } // knob 7 of an effect is its Mix
+struct PluginRef { juce::String name, maker, xml, state; struct Knob { juce::String id, name; }; std::vector<Knob> knobs; };
+
+// A key zone of a multisample: notes lo..hi play this sample, tuned from root.
+struct Zone { int lo = 0, hi = 127, root = 60; SamplePtr sample; };
+
+// The drum rack: 64 pads in four banks, laid out for an MPD226.
+constexpr int kPads = 64;
+enum PadMode { padOneShot, padGate, padToggle };
+enum PadPlays { padSample, padSynth, padBoth };
+constexpr size_t kPadLayers = 16; // a pad you fill yourself takes four; a loaded kit may bring more
+struct Pad
+{
+    juce::String name; SamplePtr sample;
+    int mode = padOneShot, choke = 0;     // pads with the same choke number (1-8) cut each other off
+    int out = -1;                         // the track it plays on, by place; -1 = the rack's own
+    bool loop = false, reverse = false;
+    float level = 0.8f, pitch = 0, pan = 0, attack = 0, release = 0.02f; // pitch in semitones, pan -1..1
+    double start = 0, end = 1;
+    struct Layer { SamplePtr sample; juce::String name; float level = 0.8f, pitch = 0; }; std::vector<Layer> more; int layering = 0; // more samples: 0 all together, 1 by how hard it is hit, 2 taking turns, 3 at random, 4 by how hard, now and then the one beside it
+    // Besides its sample a pad can play a synth: one from the library, or SuperCollider code of its own.
+    int plays = padSample; std::shared_ptr<const LibPatch> lib; bool useCode = false; juce::String code; int keys = -1; // keys: the instrument that plays this pad across the keyboard
+    bool synthOn() const { return plays != padSample && (useCode ? code.isNotEmpty() : lib != nullptr); } bool sampleOn() const { return plays != padSynth && sample != nullptr; } bool sounds() const { return synthOn() || sampleOn(); }
+};
+struct Rack
+{
+    std::array<Pad, kPads> pads; std::array<int, kPads> notes; int home = 0; // home: the track that code plays it on
+    Rack() { for (int i = 0; i < kPads; ++i) notes[(size_t) i] = 36 + i; }   // four banks of sixteen, upwards from C2; "Learn pads" sets anything else
+    void fillNotes() { for (int i = 0; i < kPads; ++i) if (notes[(size_t) i] < 0) for (int n = 36; n < 128; ++n) if (padFor (n) < 0) { notes[(size_t) i] = n; break; } } // every pad has a number of its own in the patterns
+    int padFor (int note) const { for (int i = 0; i < kPads; ++i) if (notes[(size_t) i] == note) return i; return -1; }
+};
+
+enum LoopMode { loopOff, loopForward, loopPingPong };
+struct Instrument
+{
+    juce::String name;
+    SamplePtr sample;
+    std::shared_ptr<const SynthPatch> synth;   // set: this is a synth, and the sample settings are unused
+    std::shared_ptr<const LibPatch> lib;       // set: a synth from the SuperCollider library
+    std::shared_ptr<const PluginRef> plugin;   // set: a plug-in instrument; plugId names its running copy, plugV holds its knobs
+    int plugId = 0; std::array<float, kPlugKnobs> plugV {};
+    std::shared_ptr<const Rack> rack;          // set: a drum rack
+    std::shared_ptr<const std::vector<Zone>> zones; // set: a multisample
+    int fromRack = -1;                         // made with a pad's Keys button: the rack to go back to
+    bool piano = false;                        // the built-in piano: saved by name, not by its samples
+    int root = 60, loop = loopOff;
+    double start = 0, end = 1, loopStart = 0, loopEnd = 1; // fractions of the sample
+    float gain = 0.8f, fine = 0, attack = 0, decay = 0.2f, sustain = 1, release = 0.05f;
+    bool reverse = false, oneShot = true;
+    // A loop never ends by itself, so letting go of the key must stop it even with One-shot on.
+    bool stopsOnRelease() const { return synth || zones || rack || lib || ! oneShot || (loop != loopOff && slices.empty() && ! reverse); }
+    std::vector<int> slices; // start frames; slice n plays from MIDI note 36 + n
+};
+using InstPtr = std::shared_ptr<const Instrument>;
+
+// ---- Effect chains: a lane has a main chain and two parallel paths; four returns are shared by all lanes.
+enum FxType { fxDrive, fxCrush, fxFilter, fxEq, fxComp, fxChop, fxChorus, fxPhaser, fxDelay, fxReverb, fxCab, fxSend, fxReturn, fxEq10, fxPlugin, fxStereo, fxTune, kFxTypes }; // saved by number, so add new ones at the end
+// An effect has 8 settings, or up to 40; a big one takes several ids in a row so each setting keeps its own automation number.
+constexpr int kFxKnobs = 40, kEqBands = 10; inline int fxIds (int type) { return type == fxEq10 ? 5 : type == fxPlugin ? 2 : 1; }
+enum { eqOut = 0, eqLowType = 1, eqHighType = 2, eqGain = 8, eqFreq = 18, eqWidth = 28 }; // the 10-band EQ: each of the last three plus the band
+// The kind of filter on each band. The two end bands began with settings of their own (1 and 2), which still count until a kind is chosen;
+// two of the middle bands share a number.
+enum EqKind { eqBell, eqLowShelf, eqHighShelf, eqLowCut, eqHighCut, eqNotch, kEqKinds };
+inline int eqKind (const float* v, int b)
+{
+    if (b == 0 || b == kEqBands - 1) { const float x = v[b == 0 ? 38 : 39]; if (x > 0) return juce::jlimit (0, kEqKinds - 1, (int) (x * 7) - 1); const int old = juce::jlimit (0, 2, (int) (v[b == 0 ? eqLowType : eqHighType] * 3)); return old == 1 ? eqBell : old == 0 ? (b == 0 ? eqLowShelf : eqHighShelf) : (b == 0 ? eqLowCut : eqHighCut); }
+    const int code = juce::jlimit (0, 35, (int) (v[3 + (b - 1) / 2] * 36)); return (b - 1) % 2 ? code / 6 : code % 6;
+}
+inline void setEqKind (float* v, int b, int kind)
+{
+    if (b == 0 || b == kEqBands - 1) { v[b == 0 ? 38 : 39] = ((float) kind + 1.5f) / 7; return; } const int other = eqKind (v, (b - 1) % 2 ? b - 1 : b + 1), code = (b - 1) % 2 ? kind * 6 + other : other * 6 + kind; v[3 + (b - 1) / 2] = ((float) code + 0.5f) / 36;
+}
+inline const char* eqKindName (int k) { static const char* const n[] = { "Bell", "Low shelf", "High shelf", "Low cut", "High cut", "Notch" }; return n[juce::jlimit (0, kEqKinds - 1, k)]; }
+constexpr int kGroups = 8;
+constexpr int kPaths = 3, kReturns = 4;   // chain numbers: 0 main, 1 path B, 2 path C, 3..6 returns 1-4, 7.. groups
+constexpr int kGroupChain = kPaths + kReturns, kMasterChain = kGroupChain + kGroups;
+struct FxSlot
+{
+    int type = 0, id = 0; bool on = true;
+    std::array<float, kFxKnobs> v {};     // knobs, with kMix among them
+    bool owns (int key) const { return isFxKey (key) && key >= fxKey (id, 0) && key < fxKey (id + fxIds (type), 0); }
+    int knobOf (int key) const { return key - fxKey (id, 0); }
+    int target = 1;                       // Send, Return: the chain number it feeds or collects
+    SamplePtr ir;                         // Cab: your own impulse response
+    std::shared_ptr<const PluginRef> plugin; // Plug-in effect
+};
+using FxChain = std::vector<FxSlot>;
+struct ReturnBus { FxChain fx; float level = 0.8f; bool mute = false; };
+// Tracks in a group are mixed together, run through the group's own effects, then its fader.
+struct Group { bool used = false, mute = false, solo = false, folded = false; juce::String name; int colour = 0; float level = 0.8f; FxChain fx; };
+inline juce::String chainName (int c) { return c == kMasterChain ? juce::String ("Master") : c >= kGroupChain ? juce::String ("Group") : c == 0 ? "Main" : c == 1 ? "Path B" : c == 2 ? "Path C" : "Return " + juce::String (c - 2); }
+
+// What an audio lane does with a clip that runs past the end of its pattern.
+enum Overflow { ovStay, ovWrap, ovSend }; // cut it off; bring it round to the start; send it on
+
+// SuperCollider code on a channel: a few clips, one of which plays at a time, and an FX cell.
+// The first line, if it is a // comment, is the clip's name.
+constexpr int kClips = 4, kCodeRows = kClips + 1, kFxRow = kClips;
+struct CodeCells
+{
+    std::array<juce::String, kCodeRows> text; int playing = -1; bool fx = false; // playing, fx: what runs whenever the song plays
+    bool any() const { for (auto& t : text) if (t.containsNonWhitespaceChars()) return true; return false; }
+    bool runs (int row) const { return row == kFxRow ? fx : row == playing; }
+    bool running() const { return playing >= 0 || fx; }
+    juce::String name (int row) const { const auto l = text[(size_t) row].trimStart().upToFirstOccurrenceOf ("\n", false, false).trim(); return l.startsWith ("//") ? l.substring (2).trim() : l.isEmpty() ? juce::String ("-") : l.substring (0, 18); }
+};
+
+struct Track
+{
+    juce::String name;
+    CodeCells code;
+    // The lane's clock. Ratio mode follows the master BPM; otherwise it runs at its own BPM.
+    // `sync` restarts the lane with the master pattern; without it the lane drifts freely.
+    int num = 1, den = 1, cols = 1; bool wide = false; // wide: show every setting even with several note columns
+    bool compact() const { return cols > 1 && ! wide; } int stride() const { return compact() ? 8 : 18; } // characters across a note column: note and velocity, or everything
+    static int settle (int s) { return s < 3 ? 0 : s < 5 ? s : 4; } // the nearest setting that a compact column shows
+    bool ownBpm = false, sync = true;
+    double bpm = 120;
+    std::array<float, kParams> params;
+    bool mute = false, solo = false, triggers = true, audio = true;
+    int overflow = ovStay, sendTo = 0;  // sendTo: 0 = whatever plays next in the song, n = pattern n
+    bool sendToEnd = false;             // pattern n: line up with its start, or finish at its end
+    int group = -1;
+    bool recordOwnOutput = false;   // audio lane records: false = input, true = this track's triggers
+    bool recordCode = false;        // or only its SuperCollider code
+    struct Part { int as = 0, tuning = 0; juce::String strings; } part; // how it is written in sheet music (see Score.h); strings: a tuning of your own
+    std::array<FxChain, kPaths> fx;
+    double ratio (double masterBpm) const { return ownBpm ? bpm / masterBpm : (double) num / den; }
+};
+
+// Moves the notes that play one pad of a rack from wherever they are to another track, in every pattern. Returns how many.
+inline int movePadNotes (std::vector<PatternPtr>& patterns, std::array<Track, kTracks>& tracks, const std::vector<int>& layout, int slot, int note, int to)
+{
+    int moved = 0;
+    for (auto& ref : patterns)
+    {
+        auto p = std::make_shared<Pattern> (*ref); const int before = moved; auto& home = p->tracks[(size_t) to];
+        for (int t : layout) if (t != to) for (int c = 0; c < kCols; ++c)
+        {
+            auto& from = p->tracks[(size_t) t]; int inst = -1;
+            for (int l = 0; l < p->lines; ++l)
+            {
+                auto& x = from.cell (l, c); if (x.inst >= 0) inst = x.inst; if (x.note != note || inst != slot) continue;
+                auto& cols = tracks[(size_t) to].cols; const int k = home.columnFor (l, note, x.delay, cols); cols = std::max (cols, k + 1); home.cell (l, k) = x; home.cell (l, k).inst = slot; x = {}; ++moved;
+            }
+        }
+        if (moved > before) ref = p;
+    }
+    return moved;
+}
+
+struct CcMap { int cc, track, param; }; // track -1 = whichever track is selected
+
+// One controller may show up as several MIDI ports: an MPD226 is "MPD226", "MIDIIN2 (MPD226)" and so on, or "MPD226 Port A". This is the box itself.
+inline juce::String deviceName (const juce::String& port)
+{
+    auto n = port.trim(); if (n.startsWithIgnoreCase ("MIDIIN") && n.endsWithChar (')')) if (const auto in = n.fromFirstOccurrenceOf ("(", false, false).dropLastCharacters (1).trim(); in.isNotEmpty()) n = in;
+    if (const int k = n.lastIndexOfIgnoreCase (" Port "); k > 0 && n.length() - k <= 8) n = n.substring (0, k); return n.trim();
+}
+struct Board { juce::String name; int track = 0, inst = -1; }; // inst -1: whichever is chosen
+struct Song
+{
+    double bpm = 120;
+    int lpb = 4;
+    std::vector<PatternPtr> patterns;
+    std::vector<int> order;
+    std::array<Track, kTracks> tracks;
+    std::vector<InstPtr> instruments;
+    std::vector<CcMap> ccMap;
+    std::vector<Board> boards;    // MIDI controllers that stay on one instrument. One that is not here follows what is chosen
+    const Board* boardOf (const juce::String& name) const { for (auto& b : boards) if (b.name == name) return &b; return nullptr; }
+    std::vector<Lfo> lfos;        // up to kLfos
+    std::array<ReturnBus, kReturns> returns;
+    std::array<Group, kGroups> groups;
+    struct Sheet { juce::String title, composer; int beats = 4, unit = 4, key = 99; bool minor = false, swing = false; } sheet; // key: sharps, minus flats, 99 = work it out
+    int nextFx = 1; int newFx (int type) { const int id = nextFx; nextFx += fxIds (type); return id; }
+    // Everything goes through the master channel last.
+    struct CodeText { juce::String name, text, file; juce::int64 saved = 0; bool operator== (const CodeText& o) const { return name == o.name && text == o.text && file == o.file && saved == o.saved; } bool operator!= (const CodeText& o) const { return ! (*this == o); } }; // a document in the main terminal; saved: what its file held when it was last saved
+    struct Master { std::vector<CodeText> docs; int doc = 0; FxChain fx; float level = 0.8f, codeLevel = 0.8f; bool mute = false; CodeCells code; juce::String notebook; } master; // notebook: the terminal's text in songs from before it had several documents
+    CodeCells& codeOf (int t) { return t == kMaster ? master.code : tracks[(size_t) t].code; }
+    const CodeCells& codeOf (int t) const { return t == kMaster ? master.code : tracks[(size_t) t].code; }
+
+    // `tracks` are fixed places; `layout` lists the ones in use, in the order they are shown.
+    // A track keeps its place for life, so adding, moving or deleting others never disturbs it.
+    std::vector<int> layout;
+    int posOf (int t) const { for (size_t i = 0; i < layout.size(); ++i) if (layout[i] == t) return (int) i; return -1; }
+    bool has (int t) const { return posOf (t) >= 0; }
+    int addTrack (int position)     // returns its place, or -1 when all are taken
+    {
+        for (int t = 0; t < kTracks; ++t)
+            if (! has (t))
+            {
+                resetTrack (t); int n = (int) layout.size() + 1; auto taken = [&] (const juce::String& s) { for (int k : layout) if (tracks[(size_t) k].name == s) return true; return false; };
+                while (taken ("Track " + juce::String (n))) ++n;
+                tracks[(size_t) t].name = "Track " + juce::String (n); layout.insert (layout.begin() + juce::jlimit (0, (int) layout.size(), position), t); return t;
+            }
+        return -1;
+    }
+    void removeTrack (int t)
+    {
+        if (layout.size() < 2 || ! has (t)) return;
+        layout.erase (layout.begin() + posOf (t)); resetTrack (t);
+        for (auto& i : instruments) if (i && i->rack) { bool used = false; for (auto& p : i->rack->pads) used |= p.out == t; if (used) { auto n = std::make_shared<Instrument> (*i); auto k = std::make_shared<Rack> (*i->rack); for (auto& p : k->pads) if (p.out == t) p.out = -1; n->rack = k; i = n; } }
+        std::erase_if (ccMap, [t] (auto& m) { return m.track == t; }); std::erase_if (boards, [t] (auto& b) { return b.track == t; }); for (auto& l : lfos) { std::erase_if (l.to, [t] (auto& x) { return x.track == t && x.key < kParams; }); if (l.clock == t) l.clock = -1; } tidyGroups();
+    }
+    // Blocks are places in the song, sorted. The copies go in after the last of them; returns where, or -1 if the song is full.
+    // With `fresh` each pattern is copied once, so 1 1 2 becomes 3 3 4.
+    int duplicateBlocks (const std::vector<int>& at, bool fresh)
+    {
+        if (at.empty() || order.size() + at.size() > 999) return -1;
+        std::vector<int> add; std::map<int, int> made;
+        for (int i : at) { const int k = order[(size_t) i]; if (! fresh) { add.push_back (k); continue; } if (! made.count (k)) { made[k] = (int) patterns.size(); patterns.push_back (std::make_shared<Pattern> (*patterns[(size_t) k])); } add.push_back (made[k]); }
+        order.insert (order.begin() + at.back() + 1, add.begin(), add.end()); return at.back() + 1;
+    }
+    // Takes blocks out, and their patterns too once nothing else in the song plays them. Returns every pattern's new number, -1 for gone.
+    std::vector<int> removeBlocks (const std::vector<int>& at, bool keepPatterns)
+    {
+        std::vector<int> gone, map (patterns.size()); for (size_t i = 0; i < map.size(); ++i) map[i] = (int) i;
+        for (auto i = at.rbegin(); i != at.rend(); ++i) { gone.push_back (order[(size_t) *i]); order.erase (order.begin() + *i); }
+        std::sort (gone.begin(), gone.end()); gone.erase (std::unique (gone.begin(), gone.end()), gone.end());
+        const int lines = patterns[(size_t) gone.front()]->lines; bool fresh = false; if (order.empty()) { fresh = true; patterns.push_back (std::make_shared<Pattern> (lines)); order.push_back ((int) patterns.size() - 1); }
+        juce::ignoreUnused (fresh);
+        if (! keepPatterns) for (auto g = gone.rbegin(); g != gone.rend(); ++g) if (std::find (order.begin(), order.end(), *g) == order.end()) { removePattern (*g); for (auto& m : map) m = m == *g ? -1 : m > *g ? m - 1 : m; }
+        return map;
+    }
+    void removePattern (int k)
+    {
+        if (patterns.size() < 2) return; patterns.erase (patterns.begin() + k); std::erase (order, k); for (auto& o : order) if (o > k) --o; if (order.empty()) order.push_back (0);
+        for (auto& t : tracks) if (t.sendTo == k + 1) t.sendTo = 0; else if (t.sendTo > k + 1) --t.sendTo;
+    }
+    void resetTrack (int t)
+    {
+        tracks[(size_t) t] = {}; tracks[(size_t) t].name = "Track " + juce::String (t + 1); tracks[(size_t) t].overflow = ovSend;
+        for (int p = 0; p < kParams; ++p) tracks[(size_t) t].params[(size_t) p] = paramDefault (p);
+        for (auto& p : patterns) { auto n = std::make_shared<Pattern> (*p); n->tracks[(size_t) t] = PatternTrack(); n->resize (n->lines); p = n; }
+    }
+    // Keeps each group's tracks side by side, and frees groups nobody is in.
+    void tidyGroups()
+    {
+        std::vector<int> out; for (int t : layout) { if (std::find (out.begin(), out.end(), t) != out.end()) continue; const int g = tracks[(size_t) t].group; if (g < 0) { out.push_back (t); continue; } for (int k : layout) if (tracks[(size_t) k].group == g) out.push_back (k); }
+        layout = out;
+        for (int g = 0; g < kGroups; ++g) { bool any = false; for (int t : layout) any |= tracks[(size_t) t].group == g; if (! any) groups[(size_t) g] = {}; }
+    }
+    const Group* groupOf (int t) const { const int g = tracks[(size_t) t].group; return g >= 0 ? &groups[(size_t) g] : nullptr; }
+    bool silent (int t) const
+    {
+        const auto& tr = tracks[(size_t) t]; const auto* g = groupOf (t); if (tr.mute || (g && g->mute)) return true;
+        bool any = false; for (int k : layout) any |= tracks[(size_t) k].solo; for (auto& x : groups) any |= x.used && x.solo;
+        return any && ! tr.solo && ! (g && g->solo);
+    }
+
+    FxChain& chain (int track, int c) { return c < kPaths ? tracks[(size_t) track].fx[(size_t) c] : c == kMasterChain ? master.fx : c >= kGroupChain ? groups[(size_t) (c - kGroupChain)].fx : returns[(size_t) (c - kPaths)].fx; }
+    const FxChain& chain (int track, int c) const { return const_cast<Song*> (this)->chain (track, c); }
+    template <typename F> void eachChain (F&& f) { for (int t = 0; t < kTracks; ++t) for (int c = 0; c < kPaths; ++c) f (t, c, chain (t, c)); for (int c = 0; c < kReturns; ++c) f (-1, c + kPaths, returns[(size_t) c].fx); for (int c = 0; c < kGroups; ++c) f (-1, c + kGroupChain, groups[(size_t) c].fx); f (-1, kMasterChain, master.fx); }
+    template <typename F> void eachChain (F&& f) const { const_cast<Song*> (this)->eachChain ([&] (int t, int c, FxChain& x) { f (t, c, std::as_const (x)); }); }
+    FxSlot* slot (int id) { FxSlot* r = nullptr; eachChain ([&] (int, int, FxChain& x) { for (auto& s : x) if (id >= s.id && id < s.id + fxIds (s.type)) r = &s; }); return r; }
+    const FxSlot* slot (int id) const { return const_cast<Song*> (this)->slot (id); }
+
+    Song()
+    {
+        patterns.push_back (std::make_shared<Pattern>());
+        order.push_back (0);
+        for (int i = 0; i < 8; ++i) layout.push_back (i);
+        for (int i = 0; i < kTracks; ++i)
+        {
+            tracks[(size_t) i].name = "Track " + juce::String (i + 1);
+            for (int p = 0; p < kParams; ++p) tracks[(size_t) i].params[(size_t) p] = paramDefault (p);
+        }
+    }
+};
+using SongPtr = std::shared_ptr<const Song>;
+
+// Overflow that a pattern receives on one lane by layout alone (wrapped, or sent to a numbered
+// pattern). In the pattern, lines from..to play line + shift of the clip.
+// "Next in the song" depends on what played before, so the engine follows that one live.
+struct Arrival { const Clip* clip; double shift, from, to; };
+inline std::vector<Arrival> arrivals (const Song& s, int track, int pattern)
+{
+    std::vector<Arrival> out; const auto& tr = s.tracks[(size_t) track]; const double len = s.patterns[(size_t) pattern]->lines;
+    if (tr.overflow == ovWrap)
+    {
+        for (auto& c : s.patterns[(size_t) pattern]->tracks[(size_t) track].clips)
+            for (double lap = len; lap < c.endLine() - 1.0e-6; lap += len) out.push_back ({ &c, lap, 0, std::min (len, c.endLine() - lap) });
+    }
+    else if (tr.overflow == ovSend && tr.sendTo == pattern + 1)
+        for (auto& p : s.patterns)
+            for (auto& c : p->tracks[(size_t) track].clips)
+            {
+                const double end = c.endLine(), over = end - p->lines; if (over <= 1.0e-6) continue;
+                if (tr.sendToEnd) out.push_back ({ &c, end - len, std::max (0.0, len - over), len });
+                else              out.push_back ({ &c, (double) p->lines, 0, std::min (len, over) });
+            }
+    return out;
+}
+
+inline juce::String noteName (int n)
+{
+    if (n == kEmpty) return "---";
+    if (n == kOff) return "OFF";
+    static const char* s[] = { "C-", "C#", "D-", "D#", "E-", "F-", "F#", "G-", "G#", "A-", "A#", "B-" };
+    return juce::String (s[n % 12]) + juce::String (juce::jmax (0, n / 12 - 1));
+}
+inline juce::String hex2 (int v) { return juce::String::toHexString (v & 255).paddedLeft ('0', 2).toUpperCase(); }
+} // namespace tl

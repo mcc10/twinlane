@@ -1,0 +1,139 @@
+#include "Editor.h"
+using namespace tl; using juce::String; using juce::PopupMenu; using juce::Rectangle; using juce::Colour;
+
+// ---------------------------------------------------------------- editor and log
+juce::CPlusPlusCodeTokeniser& CodeBox::words() { static juce::CPlusPlusCodeTokeniser t; return t; }
+CodeBox::CodeBox() : juce::CodeEditorComponent (doc, &words())
+{
+    setFont (juce::Font (juce::FontOptions (juce::Font::getDefaultMonospacedFontName(), 16.0f, juce::Font::plain))); setTabSize (4, false); setColour (backgroundColourId, Colour (0xff141414)); setColour (defaultTextColourId, col::text); setColour (lineNumberBackgroundId, col::panel); setColour (lineNumberTextId, col::dim); setColour (highlightColourId, col::cursor.withAlpha (0.45f)); setColour (juce::CaretComponent::caretColourId, col::cursor);
+    juce::CodeEditorComponent::ColourScheme c; const std::pair<const char*, juce::uint32> set[] = { { "Error", 0xffeeeeee }, { "Comment", 0xff8a8a8a }, { "Keyword", 0xff7db4ff }, { "Operator", 0xffcfcfcf }, { "Identifier", 0xffeeeeee }, { "Integer", 0xff62d272 }, { "Float", 0xff62d272 }, { "String", 0xffff8a8e }, { "Bracket", 0xff4d8dff }, { "Punctuation", 0xffcfcfcf }, { "Preprocessor Text", 0xffeeeeee } }; for (auto& [n, v] : set) c.set (n, Colour (v)); setColourScheme (c);
+}
+bool CodeBox::keyPressed (const juce::KeyPress& k)
+{
+    using K = juce::KeyPress; const auto m = k.getModifiers(); if (suggestKey (k)) return true;
+    if ((k.getKeyCode() == 'D' || k.getKeyCode() == 'd') && m.isCommandDown()) { if (onHelp) onHelp (wordAtCaret()); return true; }
+    if (k.getKeyCode() == K::returnKey && m.isCommandDown()) { if (onRun) onRun(); return true; }
+    if (k.getKeyCode() == K::returnKey && m.isShiftDown()) { if (onEval) onEval(); return true; }
+    if (k.getKeyCode() == '.' && m.isCommandDown()) { if (onPanic) onPanic(); return true; }
+    if (k.getKeyCode() == K::escapeKey) { if (onLeave) onLeave(); return true; }
+    typed = k.getKeyCode() == K::backspaceKey || (k.getTextCharacter() > 32 && ! m.isCommandDown()); return juce::CodeEditorComponent::keyPressed (k);
+}
+// What Ctrl+Enter means in SuperCollider: the selection, or the ( block ) around the cursor, or the statement on the line. See codeToRun.
+String CodeBox::block()
+{
+    int a = 0, b = 0; if (const auto r = getHighlightedRegion(); getTextInRange (r).containsNonWhitespaceChars()) { light (juce::CodeDocument::Position (doc, r.getStart()).getLineNumber(), juce::CodeDocument::Position (doc, r.getEnd()).getLineNumber()); return getTextInRange (r); }
+    const auto c = codeToRun (doc.getAllContent(), getCaretPos().getLineNumber(), a, b); if (c.isNotEmpty()) { light (a, b); if (a < getFirstLineOnScreen() || a >= getFirstLineOnScreen() + getNumLinesOnScreen()) scrollToLine (std::max (0, a - 2)); } return c;
+}
+void CodeBox::light (int from, int to)
+{
+    litFrom = from; litTo = to; const int n = ++litCount; repaint(); juce::Component::SafePointer<CodeBox> me (this); juce::Timer::callAfterDelay (450, [me, n] { if (me != nullptr && me->litCount == n) { me->litFrom = -1; me->repaint(); } });
+}
+void CodeBox::paintOverChildren (juce::Graphics& g)
+{
+    if (litFrom < 0) return; const int h = getLineHeight(), y = (litFrom - getFirstLineOnScreen()) * h; g.setColour (col::code.withAlpha (0.22f)); g.fillRect (0, y, getWidth(), (litTo - litFrom + 1) * h);
+}
+LogBox::LogBox() { setMultiLine (true, true); setReadOnly (true); setScrollbarsShown (true); setCaretVisible (false); setFont (juce::Font (juce::FontOptions (juce::Font::getDefaultMonospacedFontName(), 13.0f, juce::Font::plain))); setColour (backgroundColourId, Colour (0xff101010)); setColour (textColourId, col::text.withAlpha (0.85f)); setColour (outlineColourId, col::line); }
+void LogBox::show (Processor& p) { if (seen == p.code.logCount) return; seen = p.code.logCount; setText (p.code.log.isNotEmpty() ? p.code.log : juce::String ("What SuperCollider says appears here.\n\nA clip is a pattern, Pbind(...), or a sound, { SinOsc.ar(220, 0, 0.1) }.   An FX cell is { |in| ... } and changes the channel's whole sound.\nPress Examples for something to start from. Pressing Run starts SuperCollider if it is not on."), false); moveCaretToEnd(); }
+
+// ---------------------------------------------------------------- the clip launcher
+constexpr int colW = 176, rowH2 = 27, sceneW = 112;
+CodeView::CodeView (Processor& pr) : p (pr)
+{
+    for (juce::Component* c : { (juce::Component*) &box, (juce::Component*) &log, (juce::Component*) &run, (juce::Component*) &stop, (juce::Component*) &when, (juce::Component*) &power, (juce::Component*) &examples, (juce::Component*) &close }) addAndMakeVisible (c);
+    box.onHelp = [this] (const String& w) { showHelp (p, w); }; box.names = [this] { return codeNames (p); };
+    box.onRun = [this] { store(); p.launchCode (ch, row); }; box.onEval = [this] { if (p.code.state != CodeBridge::ready) p.startCode(); else p.code.eval (box.block()); }; box.onPanic = [this] { p.code.eval ("CmdPeriod.run"); }; box.onLeave = [this] { store(); if (auto* e = findParentComponentOfClass<juce::AudioProcessorEditor>()) e->grabKeyboardFocus(); };
+    addAndMakeVisible (bar); bar.setAutoHide (false); bar.addListener (this); run.onClick = box.onRun; stop.onClick = [this] { p.stopCode (ch, row); }; close.onClick = [this] { if (onClose) onClose(); }; examples.onClick = [this] { samples(); };
+    when.onClick = [this] { auto& q = p.code.quantBars; q = q == 0 ? 1 : q == 1 ? 2 : q == 2 ? 4 : 0; refresh(); }; when.setTooltip ("When a clip starts, counted on its own channel's clock");
+    power.onClick = [this]
+    {
+        if (p.code.state == CodeBridge::ready || p.code.state == CodeBridge::starting) { p.code.shutdown(); refresh(); return; }
+        if (p.code.state == CodeBridge::missing) return help(); if (p.code.state == CodeBridge::failed) p.code.shutdown(); p.startCode();
+    };
+}
+int CodeView::channelAt (int i) const { const auto& l = p.song().layout; return i < (int) l.size() ? l[(size_t) i] : kMaster; }
+void CodeView::store() { if (loaded && (ch == kMaster || p.song().has (ch))) p.setCodeText (ch, row, box.doc.getAllContent()); }
+void CodeView::open (int c, int r)
+{
+    store(); ch = c; const auto& x = p.song().codeOf (c); if (r < 0) { r = 0; for (int k = kCodeRows; --k >= 0;) if (x.text[(size_t) k].isNotEmpty()) r = k; if (x.playing >= 0) r = x.playing; } row = r;
+    box.loadContent (x.text[(size_t) r]); loaded = true; const int i = c == kMaster ? (int) p.song().layout.size() : p.song().posOf (c); scrollX = juce::jlimit (0, std::max (0, i * colW), scrollX); if ((i + 1) * colW - scrollX > grid.getWidth() && grid.getWidth() > 0) scrollX = (i + 1) * colW - grid.getWidth();
+    if (c == kMaster) p.selectMaster(); else p.selectTrack (c); refresh();
+}
+void CodeView::refresh()
+{
+    if (loaded && ch != kMaster && ! p.song().has (ch)) { loaded = false; open (p.song().layout[0], 0); return; }
+    if (loaded && ! box.hasKeyboardFocus (true)) if (const auto& t = p.song().codeOf (ch).text[(size_t) row]; t != box.doc.getAllContent()) box.loadContent (t); // undo, or another project
+    const auto st = p.code.state; power.setButtonText (st == CodeBridge::ready ? "SuperCollider: on" : st == CodeBridge::starting ? "Starting..." : st == CodeBridge::missing ? "Find SuperCollider..." : "Start SuperCollider"); power.setToggleState (st == CodeBridge::ready, juce::dontSendNotification); power.setColour (Btn::buttonOnColourId, col::code);
+    const int q = p.code.quantBars; when.setButtonText (q == 0 ? "Start: now" : "Start: every " + String (q) + (q == 1 ? " bar" : " bars")); tick(); repaint();
+}
+void CodeView::tick() { log.show (p); repaint (grid.withHeight (grid.getHeight() + 30)); }
+int CodeView::widest() const { return ((int) p.song().layout.size() + 1) * colW; }
+void CodeView::resized()
+{
+    auto r = getLocalBounds().reduced (8, 4); grid = r.removeFromTop (24 + kCodeRows * rowH2 + rowH2 + 4); this->bar.setBounds (r.removeFromTop (15).withTrimmedRight (sceneW + 6)); r.removeFromTop (3); auto bar = r.removeFromTop (34).withTrimmedBottom (6); run.setBounds (bar.removeFromLeft (140)); bar.removeFromLeft (4); stop.setBounds (bar.removeFromLeft (56)); bar.removeFromLeft (4); when.setBounds (bar.removeFromLeft (140)); bar.removeFromLeft (4); examples.setBounds (bar.removeFromLeft (90));
+    close.setBounds (bar.removeFromRight (128)); bar.removeFromRight (4); power.setBounds (bar.removeFromRight (160)); auto l = r.removeFromBottom (std::max (110, r.getHeight() * 3 / 10)); r.removeFromBottom (5); box.setBounds (r); log.setBounds (l);
+}
+void CodeView::paint (juce::Graphics& g)
+{
+    { const int seen = std::max (1, grid.getWidth() - sceneW - 6); scrollX = juce::jlimit (0, std::max (0, widest() - seen), scrollX); bar.setRangeLimits (0, std::max (seen, widest()), juce::dontSendNotification); bar.setCurrentRange (scrollX, seen, juce::dontSendNotification); }
+    g.fillAll (col::panel); hits.clear(); const auto& s = p.song(); const int n = (int) s.layout.size() + 1; auto area = grid.withTrimmedRight (sceneW + 6);
+    auto cell = [&] (Rectangle<int> q, const String& t, Colour back, Colour ink, bool left = false) { q = q.reduced (1); g.setColour (back); g.fillRect (q); g.setColour (ink); g.setFont (sans (13)); g.drawFittedText (t, q.reduced (5, 0), left ? juce::Justification::centredLeft : juce::Justification::centred, 1, 0.75f); };
+    {
+        juce::Graphics::ScopedSaveState ss (g); g.reduceClipRegion (area);
+        for (int i = 0; i < n; ++i)
+        {
+            const int c = channelAt (i); const auto& x = s.codeOf (c); Rectangle<int> q (area.getX() + i * colW - scrollX, area.getY(), colW - 6, area.getHeight()); if (q.getRight() < area.getX() || q.getX() > area.getRight()) continue; const auto first = hits.size();
+            auto h = q.removeFromTop (24); const float lv = c == kMaster ? p.engine.masterLevel.load() : p.engine.level[(size_t) c].load(); cell (h, c == kMaster ? String ("Master") : String (i + 1) + "  " + s.tracks[(size_t) c].name, c == ch ? Colour (0xff545454) : col::bar, juce::Colours::white, true); g.setColour (col::audio); g.fillRect (h.getX() + 1, h.getBottom() - 3, (int) ((float) (h.getWidth() - 2) * std::sqrt (std::min (1.0f, lv))), 2); hits.push_back ({ h, c, -1, pick });
+            for (int r = 0; r < kCodeRows; ++r)
+            {
+                auto b = q.removeFromTop (rowH2); const int st = p.code.cells[(size_t) c][(size_t) r]; const bool has = x.text[(size_t) r].containsNonWhitespaceChars(), sel = c == ch && r == row, live = st == CodeBridge::playing;
+                auto go = b.removeFromLeft (26); const bool wait = st == CodeBridge::queued && (juce::Time::getMillisecondCounter() / 200) % 2 == 0;
+                cell (go, r == kFxRow ? (live ? "on" : "fx") : live ? String::charToString (0x25a0) : String::charToString (0x25b6), live || wait ? col::code : st == CodeBridge::broken || (st == CodeBridge::waiting && has) ? col::rec : col::raised, live || wait || st == CodeBridge::broken ? col::bg : has ? col::text : col::dim.withAlpha (0.5f)); if (x.runs (r) && has && ! live) { g.setColour (st == CodeBridge::waiting ? col::rec : col::code); g.drawRect (go.reduced (1), 2); } // it will run with Play
+                hits.push_back ({ go, c, r, live ? halt : launch });
+                cell (b, x.name (r), has ? (live ? col::now : col::raised) : col::beat, has ? juce::Colours::white : col::dim.withAlpha (0.6f), true); if (sel) { g.setColour (col::cursor); g.drawRect (b.reduced (1), 2); } hits.push_back ({ b, c, r, pick });
+            }
+            auto f = q.removeFromTop (rowH2).withTrimmedTop (3); auto a = f.removeFromLeft (f.getWidth() / 3); cell (a, "Stop", col::raised, col::text); hits.push_back ({ a, c, -1, halt }); a = f.removeFromLeft (f.getWidth() / 2); const bool rolling = p.codeRecording (c); cell (a, rolling ? "Rec on" : "Rec", rolling ? col::rec : col::raised, rolling ? col::bg : col::text); hits.push_back ({ a, c, c == ch ? row : -1, tape }); const bool m = c == kMaster ? s.master.mute : s.tracks[(size_t) c].mute; cell (f, "Mute", m ? col::rec : col::raised, m ? col::bg : col::text); hits.push_back ({ f, c, -1, muted });
+            for (size_t k = first; k < hits.size(); ++k) hits[k].r = hits[k].r.getIntersection (area);
+        }
+    }
+    auto q = grid.withLeft (grid.getRight() - sceneW); cell (q.removeFromTop (24), "Scenes", col::panel, col::dim, true);
+    for (int r = 0; r < kClips; ++r) { auto b = q.removeFromTop (rowH2); cell (b, "Scene " + String (r + 1) + "  " + String::charToString (0x25b6), col::raised, col::text); hits.push_back ({ b, 0, r, scene }); }
+    { auto b = q.removeFromTop (rowH2); const bool on = p.anyCodeRecording(); cell (b, on ? "Stop recording" : "Rec all code", on ? col::rec : col::raised, on ? col::bg : col::text); hits.push_back ({ b, 0, 0, tapeAll }); }
+    auto b = q.removeFromTop (rowH2).withTrimmedTop (3); cell (b, "Stop all code", col::raised, col::text); hits.push_back ({ b, 0, 0, stopAll });
+}
+void CodeView::mouseDown (const juce::MouseEvent& e)
+{
+    for (auto& h : std::vector<Hit> (hits)) if (h.r.contains (e.getPosition())) switch (h.action)
+    {
+        case pick: open (h.channel, h.row); if (h.row >= 0) box.grabKeyboardFocus(); return;
+        case launch: store(); if (p.song().codeOf (h.channel).text[(size_t) h.row].containsNonWhitespaceChars()) p.launchCode (h.channel, h.row); else open (h.channel, h.row); return;
+        case halt: if (h.row >= 0) p.stopCode (h.channel, h.row); else for (int r = 0; r < kClips; ++r) p.stopCode (h.channel, r); return;
+        case tape: store(); if (const auto why = p.recordCode (h.channel, h.row); why.isNotEmpty()) tell ("Nothing to record", why); return;
+        case tapeAll: { bool any = p.anyCodeRecording(); for (int t : p.song().layout) any |= p.song().codeOf (t).playing >= 0; if (any) p.recordAllCode(); else tell ("Nothing to record", "Start some clips first. Rec all code records every channel whose clip is playing."); return; }
+        case muted: p.edit ([c = h.channel] (Song& s) { auto& m = c == kMaster ? s.master.mute : s.tracks[(size_t) c].mute; m = ! m; }); return;
+        case scene: store(); for (int i = 0; i <= (int) p.song().layout.size(); ++i) { const int c = channelAt (i); if (p.song().codeOf (c).text[(size_t) h.row].containsNonWhitespaceChars()) p.launchCode (c, h.row); else if (c != kMaster) for (int r = 0; r < kClips; ++r) p.stopCode (c, r); } return;
+        case stopAll: for (int i = 0; i <= (int) p.song().layout.size(); ++i) for (int r = 0; r < kCodeRows; ++r) if (p.song().codeOf (channelAt (i)).runs (r)) p.stopCode (channelAt (i), r); p.code.eval ("CmdPeriod.run"); return;
+        default: return;
+    }
+}
+void CodeView::mouseWheelMove (const juce::MouseEvent& e, const juce::MouseWheelDetails& w) { if (! grid.contains (e.getPosition())) return; const float d = std::abs (w.deltaX) > std::abs (w.deltaY) ? w.deltaX : w.deltaY; scrollX = juce::jlimit (0, std::max (0, ((int) p.song().layout.size() + 1) * colW - (grid.getWidth() - sceneW - 6)), scrollX - (int) (d * 300)); repaint(); }
+void CodeView::help()
+{
+    PopupMenu m; m.addSectionHeader ("Terminals need SuperCollider installed");
+    m.addItem ("Show me where sclang is...", [this] { static std::unique_ptr<juce::FileChooser> f; f = std::make_unique<juce::FileChooser> ("Find sclang in your SuperCollider folder", juce::File::getSpecialLocation (juce::File::globalApplicationsDirectory), "sclang*"); f->launchAsync (juce::FileBrowserComponent::openMode | juce::FileBrowserComponent::canSelectFiles, [this] (const juce::FileChooser& c) { if (c.getResult().existsAsFile()) { settings().setValue ("sclang", c.getResult().getFullPathName()); CodeBridge::chosenLanguage() = c.getResult(); p.code.shutdown(); p.startCode(); } }); });
+    m.addItem ("Download it (supercollider.github.io)", [] { juce::URL ("https://supercollider.github.io/downloads").launchInDefaultBrowser(); }); m.addItem ("Look again", [this] { p.code.shutdown(); p.startCode(); }); m.showMenuAsync (PopupMenu::Options().withTargetComponent (power));
+}
+void CodeView::samples()
+{
+    struct E { const char* name; const char* code; bool fx; }; static const E es[] = {
+        { "Break", "// break\nPpar([\n\tPbind(\\instrument, \\cc_kick, \\dur, 0.25,\n\t\t\\amp, Pseq([1,0,0,0, 0,0,0,0, 0,0,1,0, 0,0,0,0] * 0.7, inf)),\n\tPbind(\\instrument, \\cc_snare, \\dur, 0.25,\n\t\t\\amp, Pseq([0,0,0,0, 1,0,0,0.3, 0,0.3,0,0, 1,0,0,0] * 0.5, inf)),\n\tPbind(\\instrument, \\cc_hat, \\dur, 0.5, \\amp, Pwhite(0.08, 0.2))\n])", false },
+        { "Random bass walk", "// random walk\nPbind(\\instrument, \\cc_bass, \\scale, Scale.minor, \\octave, 3,\n\t\\degree, Pbrown(-3, 7, 2),\n\t\\dur, Prand([0.25, 0.5], inf), \\amp, 0.35)", false },
+        { "Slow chords", "// slow chords\nPbind(\\instrument, \\cc_pad, \\scale, Scale.minor, \\octave, 4,\n\t\\degree, Pseq([[0, 2, 4, 6], [5, 7, 9, 11]], inf),\n\t\\dur, 8, \\legato, 0.9, \\amp, 0.08)", false },
+        { "Drone (a synth function)", "// drone\n{\n\tvar f = 55 * [1, 1.005];\n\tLPF.ar(Saw.ar(f), SinOsc.kr(0.1).exprange(200, 1200)) * 0.12\n}", false },
+        { "Drum rack beat", "// pads\nPpar([\n\tPbind(\\type, \\pad, \\dur, 0.25,\n\t\t\\pad, Pseq([1,Rest(),Rest(),1, 2,Rest(),1,Rest(), Rest(),Rest(),1,Rest(), 2,Rest(),Rest(),3], inf),\n\t\t\\velocity, 110),\n\tPbind(\\type, \\pad, \\dur, 0.5, \\pad, Pwrand([5, 7], [0.85, 0.15], inf),\n\t\t\\velocity, Pwhite(50, 100))\n])", false },
+        { "Reverb", "// reverb\n{ |in| FreeVerb2.ar(in[0], in[1], 0.4, 0.8, 0.4) }", true }, { "Tremolo in time", "// tremolo\n{ |in| in * LFPulse.kr(~clock.tempo * 4, 0, 0.5).lag(0.005) }", true }, { "Spectral freeze", "// smear\n{ |in|\n\tvar chain = FFT(LocalBuf(2048 ! 2), in);\n\tchain = PV_MagSmear(chain, 12);\n\tIFFT(chain) * 0.7 + (in * 0.3)\n}", true } };
+    PopupMenu m; const bool fx = row == kFxRow; m.addSectionHeader (fx ? "Effects for this FX cell" : "Clips for this cell");
+    auto put = [this] (String c) { return [this, c] { box.loadContent (c); store(); box.grabKeyboardFocus(); }; }; for (auto& e : es) if (e.fx == fx) m.addItem (e.name, put (e.code));
+    if (! fx) { m.addSeparator(); PopupMenu mine; int n = 0; for (auto& i : p.song().instruments) if (i && i->sample) { String k; for (auto c : i->name.toStdString()) k += std::isalnum ((unsigned char) c) ? c : '_'; if (k.isEmpty() || ! std::isalpha ((unsigned char) k[0])) k = "s" + k; k = k.substring (0, 1).toLowerCase() + k.substring (1); const int sl = (int) i->slices.size(); const double beats = std::max (1.0, std::pow (2.0, std::round (std::log2 (std::max (1.0, i->sample->length() / i->sample->rate * p.song().bpm / 60))))); ++n;
+        mine.addItem (i->name, put (sl > 1 ? "// " + i->name + " chop\nPbind(\\type, \\sample, \\sample, \\" + k + ",\n\t\\slice, Pseq((0.." + String (sl - 1) + "), inf),\n\t\\loopBeats, " + String ((int) beats) + ", \\dur, " + String (std::max (0.125, std::round (beats / sl * 8) / 8)) + ", \\amp, 0.6)" : "// " + i->name + " loop\nPbind(\\type, \\sample, \\sample, \\" + k + ",\n\t\\loopBeats, " + String ((int) beats) + ", \\dur, " + String ((int) beats) + ", \\amp, 0.6)")); } m.addSubMenu ("Play one of your samples", mine, n > 0); }
+    m.showMenuAsync (PopupMenu::Options().withTargetComponent (examples));
+}

@@ -1,0 +1,600 @@
+#include "ProjectIO.h"
+#include "UserSynths.h"
+#include "Engine.h"
+#include "Kits.h"
+#include "SynthLibrary.h"
+#include <juce_data_structures/juce_data_structures.h>
+#include <map>
+
+namespace tl
+{
+using juce::ValueTree; using juce::Identifier; using juce::String;
+
+struct StepField { const char* key; float Step::* m; float def; };
+static const StepField stepFields[] = { { "pr", &Step::prob, 1 }, { "ln", &Step::len, 0 }, { "cu", &Step::cut, 1 }, { "de", &Step::dec, 1 }, { "pa", &Step::pan, 0 }, { "be", &Step::bend, 0 }, { "sp", &Step::speed, 0 } };
+
+static void saveCode (ValueTree& v, const CodeCells& c)
+{
+    if (! c.any()) return; ValueTree k ("CODE"); k.setProperty ("playing", c.playing, nullptr).setProperty ("fx", c.fx, nullptr);
+    for (int i = 0; i < kCodeRows; ++i) if (c.text[(size_t) i].isNotEmpty()) k.setProperty (Identifier ("c" + String (i)), c.text[(size_t) i], nullptr);
+    v.appendChild (k, nullptr);
+}
+static void loadCode (const ValueTree& v, CodeCells& c)
+{
+    const auto k = v.getChildWithName ("CODE"); if (! k.isValid()) return;
+    c.playing = juce::jlimit (-1, kClips - 1, (int) k["playing"]); c.fx = k["fx"]; for (int i = 0; i < kCodeRows; ++i) c.text[(size_t) i] = k[Identifier ("c" + String (i))].toString();
+}
+
+// A library synth is kept by its name and its settings' names, so that the library can grow.
+static void savePlug (ValueTree& v, const PluginRef& r) { String k; for (auto& x : r.knobs) k << x.id << "\t" << x.name << "\n"; v.setProperty ("plug", r.name, nullptr).setProperty ("plugMaker", r.maker, nullptr).setProperty ("plugInfo", r.xml, nullptr).setProperty ("plugState", r.state, nullptr).setProperty ("plugKnobs", k, nullptr); }
+static std::shared_ptr<const PluginRef> loadPlug (const ValueTree& v)
+{
+    if (! v.hasProperty ("plug")) return nullptr; auto r = std::make_shared<PluginRef>(); r->name = v["plug"].toString(); r->maker = v["plugMaker"].toString(); r->xml = v["plugInfo"].toString(); r->state = v["plugState"].toString();
+    for (auto& l : juce::StringArray::fromLines (v["plugKnobs"].toString())) if (l.containsChar ('\t') && r->knobs.size() < kPlugKnobs) r->knobs.push_back ({ l.upToFirstOccurrenceOf ("\t", false, false), l.fromFirstOccurrenceOf ("\t", false, false) }); return r;
+}
+static Identifier libKey (const LibParam& p) { return Identifier ("lib_" + p.name.retainCharacters ("abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789_")); }
+static void saveLib (ValueTree& v, const LibPatch& l) { v.setProperty ("lib", l.name, nullptr); if (const auto& x = synthLibrary()[(size_t) l.index]; x.user) v.setProperty ("libDef", x.original.toBase64Encoding(), nullptr).setProperty ("libFrom", x.source, nullptr); const auto& ps = synthLibrary()[(size_t) l.index].params; for (size_t k = 0; k < ps.size() && k < l.v.size(); ++k) v.setProperty (libKey (ps[k]), l.v[k], nullptr); }
+static std::shared_ptr<const LibPatch> loadLib (const ValueTree& v)
+{
+    int k = v.hasProperty ("lib") ? librarySynth (v["lib"].toString()) : -1; if (v.hasProperty ("libDef")) { juce::MemoryBlock m; if (m.fromBase64Encoding (v["libDef"].toString())) k = addUserSynth (v["lib"].toString(), m, v["libFrom"].toString()); } /* your own synths travel with the song */ if (k < 0) return nullptr; auto q = std::make_shared<LibPatch> (*makeLibrary (k)->lib); const auto& ps = synthLibrary()[(size_t) k].params;
+    for (size_t n = 0; n < q->v.size(); ++n) q->v[n] = juce::jlimit (0.0f, 1.0f, (float) v.getProperty (libKey (ps[n]), q->v[n])); return q;
+}
+
+void saveSong (const Song& s, juce::OutputStream& out)
+{
+    ValueTree root ("TWINLANE");
+    root.setProperty ("version", 7, nullptr).setProperty ("bpm", s.bpm, nullptr).setProperty ("lpb", s.lpb, nullptr); { const auto& x = s.sheet; root.appendChild (ValueTree ("SHEET").setProperty ("title", x.title, nullptr).setProperty ("composer", x.composer, nullptr).setProperty ("beats", x.beats, nullptr).setProperty ("unit", x.unit, nullptr).setProperty ("key", x.key, nullptr).setProperty ("minor", x.minor, nullptr).setProperty ("swing", x.swing, nullptr), nullptr); }
+    juce::StringArray ord; for (int o : s.order) ord.add (String (o));
+    root.setProperty ("order", ord.joinIntoString (","), nullptr);
+    juce::StringArray lay; for (int t : s.layout) lay.add (String (t)); root.setProperty ("layout", lay.joinIntoString (","), nullptr);
+    for (int g = 0; g < kGroups; ++g) if (const auto& x = s.groups[(size_t) g]; x.used) root.appendChild (ValueTree ("GROUP").setProperty ("i", g, nullptr).setProperty ("name", x.name, nullptr).setProperty ("colour", x.colour, nullptr)
+        .setProperty ("level", x.level, nullptr).setProperty ("mute", x.mute, nullptr).setProperty ("solo", x.solo, nullptr).setProperty ("folded", x.folded, nullptr), nullptr);
+
+    for (auto& b : s.boards) root.appendChild (ValueTree ("BOARD").setProperty ("name", b.name, nullptr).setProperty ("t", b.track, nullptr).setProperty ("i", b.inst, nullptr), nullptr);
+    for (auto& l : s.lfos)
+    {
+        ValueTree v ("LFO"); v.setProperty ("name", l.name, nullptr).setProperty ("on", l.on, nullptr).setProperty ("shape", lfoShapeText (l.shape), nullptr).setProperty ("shapeName", l.shape.name, nullptr).setProperty ("len", l.length, nullptr).setProperty ("hz", l.hz, nullptr).setProperty ("free", l.free, nullptr)
+            .setProperty ("clock", l.clock, nullptr).setProperty ("restart", l.restart, nullptr).setProperty ("once", l.once, nullptr).setProperty ("smooth", l.smooth, nullptr).setProperty ("phase", l.phase, nullptr);
+        for (auto& x : l.to) v.appendChild (ValueTree ("To").setProperty ("t", x.track, nullptr).setProperty ("p", x.key, nullptr).setProperty ("a", x.from, nullptr).setProperty ("b", x.to, nullptr).setProperty ("on", x.on, nullptr), nullptr); root.appendChild (v, nullptr);
+    }
+    for (auto& m : s.ccMap) root.appendChild (ValueTree ("CC").setProperty ("cc", m.cc, nullptr).setProperty ("t", m.track, nullptr).setProperty ("p", m.param, nullptr), nullptr);
+
+    ValueTree samples ("SAMPLES");
+    std::map<const SampleData*, int> ids;
+    auto idOf = [&] (const SamplePtr& p) -> int
+    {
+        if (! p) return -1;
+        if (auto f = ids.find (p.get()); f != ids.end()) return f->second;
+        const int id = (int) ids.size(); ids[p.get()] = id;
+        juce::MemoryBlock mb;
+        for (int c = 0; c < p->audio.getNumChannels(); ++c) mb.append (p->audio.getReadPointer (c), sizeof (float) * (size_t) p->length());
+        ValueTree v ("S");
+        v.setProperty ("name", p->name, nullptr).setProperty ("rate", p->rate, nullptr)
+         .setProperty ("ch", p->audio.getNumChannels(), nullptr).setProperty ("n", p->length(), nullptr).setProperty ("data", mb, nullptr);
+        samples.appendChild (v, nullptr);
+        return id;
+    };
+
+    s.eachChain ([&] (int t, int c, const FxChain& chain)
+    {
+        for (auto& x : chain)
+        {
+            ValueTree v ("FX");
+            v.setProperty ("t", t, nullptr).setProperty ("c", c, nullptr).setProperty ("type", x.type, nullptr).setProperty ("id", x.id, nullptr).setProperty ("on", x.on, nullptr).setProperty ("to", x.target, nullptr);
+            for (int k = 0; k < fxIds (x.type) * 8; ++k) v.setProperty (Identifier ("v" + String (k)), x.v[(size_t) k], nullptr);
+            if (x.ir) v.setProperty ("ir", idOf (x.ir), nullptr); if (x.plugin) savePlug (v, *x.plugin);
+            root.appendChild (v, nullptr);
+        }
+    });
+    for (auto& b : s.returns) root.appendChild (ValueTree ("RETURN").setProperty ("level", b.level, nullptr).setProperty ("mute", b.mute, nullptr), nullptr);
+
+    { ValueTree v ("MASTER"); v.setProperty ("level", s.master.level, nullptr).setProperty ("code", s.master.codeLevel, nullptr).setProperty ("mute", s.master.mute, nullptr); if (s.master.notebook.isNotEmpty()) v.setProperty ("notebook", s.master.notebook, nullptr); saveCode (v, s.master.code); v.setProperty ("doc", s.master.doc, nullptr); for (auto& d : s.master.docs) { ValueTree x ("DOC"); x.setProperty ("name", d.name, nullptr).setProperty ("text", d.text, nullptr).setProperty ("file", d.file, nullptr).setProperty ("saved", d.saved, nullptr); v.appendChild (x, nullptr); } root.appendChild (v, nullptr); }
+    for (auto& t : s.tracks)
+    {
+        ValueTree v ("TRACK");
+        v.setProperty ("name", t.name, nullptr).setProperty ("num", t.num, nullptr).setProperty ("den", t.den, nullptr).setProperty ("cols", t.cols, nullptr).setProperty ("wide", t.wide, nullptr)
+         .setProperty ("mute", t.mute, nullptr).setProperty ("solo", t.solo, nullptr).setProperty ("trig", t.triggers, nullptr)
+         .setProperty ("audio", t.audio, nullptr).setProperty ("own", t.recordOwnOutput, nullptr).setProperty ("ownCode", t.recordCode, nullptr)
+         .setProperty ("ownBpm", t.ownBpm, nullptr).setProperty ("bpm", t.bpm, nullptr).setProperty ("sync", t.sync, nullptr)
+         .setProperty ("over", t.overflow, nullptr).setProperty ("overTo", t.sendTo, nullptr).setProperty ("overEnd", t.sendToEnd, nullptr).setProperty ("group", t.group, nullptr);
+        if (t.part.as != 0 || t.part.tuning != 0 || t.part.strings.isNotEmpty()) v.setProperty ("partAs", t.part.as, nullptr).setProperty ("partTuning", t.part.tuning, nullptr).setProperty ("partStrings", t.part.strings, nullptr);
+        for (int p = 0; p < kParams; ++p) v.setProperty (Identifier ("p" + String (p)), t.params[(size_t) p], nullptr);
+        saveCode (v, t.code);
+        root.appendChild (v, nullptr);
+    }
+    for (auto& i : s.instruments)
+    {
+        ValueTree v ("INST");
+        if (i)
+        {
+            juce::StringArray sl; for (int x : i->slices) sl.add (String (x));
+            v.setProperty ("name", i->name, nullptr).setProperty ("sample", idOf (i->sample), nullptr).setProperty ("root", i->root, nullptr)
+             .setProperty ("loop", i->loop, nullptr).setProperty ("start", i->start, nullptr).setProperty ("end", i->end, nullptr)
+             .setProperty ("ls", i->loopStart, nullptr).setProperty ("le", i->loopEnd, nullptr).setProperty ("gain", i->gain, nullptr)
+             .setProperty ("fine", i->fine, nullptr).setProperty ("a", i->attack, nullptr).setProperty ("d", i->decay, nullptr)
+             .setProperty ("s", i->sustain, nullptr).setProperty ("r", i->release, nullptr).setProperty ("rev", i->reverse, nullptr)
+             .setProperty ("one", i->oneShot, nullptr).setProperty ("slices", sl.joinIntoString (","), nullptr);
+            if (i->fromRack >= 0) v.setProperty ("fromRack", i->fromRack, nullptr);
+            if (i->piano) v.setProperty ("piano", true, nullptr);
+            if (i->lib) saveLib (v, *i->lib);
+            if (i->plugin) { savePlug (v, *i->plugin); v.setProperty ("plugId", i->plugId, nullptr); for (int k = 0; k < kPlugKnobs; ++k) v.setProperty (Identifier ("pv" + String (k)), i->plugV[(size_t) k], nullptr); }
+            if (i->rack)
+            {
+                juce::StringArray notes; for (int x : i->rack->notes) notes.add (String (x)); v.setProperty ("rack", notes.joinIntoString (","), nullptr).setProperty ("home", i->rack->home, nullptr);
+                for (int k = 0; k < kPads; ++k)
+                {
+                    const auto& p = i->rack->pads[(size_t) k]; if (! p.sample && p.name.isEmpty() && p.out < 0 && ! p.lib && p.code.isEmpty()) continue; ValueTree x ("PAD");
+                    x.setProperty ("i", k, nullptr).setProperty ("name", p.name, nullptr).setProperty ("s", idOf (p.sample), nullptr).setProperty ("mode", p.mode, nullptr).setProperty ("choke", p.choke, nullptr).setProperty ("out", p.out, nullptr).setProperty ("loop", p.loop, nullptr).setProperty ("rev", p.reverse, nullptr)
+                     .setProperty ("level", p.level, nullptr).setProperty ("pitch", p.pitch, nullptr).setProperty ("pan", p.pan, nullptr).setProperty ("a", p.attack, nullptr).setProperty ("r", p.release, nullptr).setProperty ("start", p.start, nullptr).setProperty ("end", p.end, nullptr);
+                    if (p.plays != padSample) x.setProperty ("plays", p.plays, nullptr); if (p.useCode) x.setProperty ("useCode", true, nullptr); if (p.code.isNotEmpty()) x.setProperty ("code", p.code, nullptr); if (p.keys >= 0) x.setProperty ("keys", p.keys, nullptr); if (p.lib) saveLib (x, *p.lib);
+                    if (p.layering) x.setProperty ("layering", p.layering, nullptr); for (auto& l : p.more) x.appendChild (ValueTree ("LAYER").setProperty ("s", idOf (l.sample), nullptr).setProperty ("name", l.name, nullptr).setProperty ("level", l.level, nullptr).setProperty ("pitch", l.pitch, nullptr), nullptr);
+                    v.appendChild (x, nullptr);
+                }
+            }
+            if (i->synth)
+            {
+                v.setProperty ("synth", true, nullptr);
+                for (auto& m : i->synth->modules) { ValueTree x ("M"); x.setProperty ("t", m.type, nullptr).setProperty ("n", m.num, nullptr).setProperty ("id", m.id, nullptr); for (int k = 0; k < 6; ++k) x.setProperty (Identifier ("v" + String (k)), m.v[(size_t) k], nullptr); v.appendChild (x, nullptr); }
+                for (auto& c : i->synth->cables) v.appendChild (ValueTree ("W").setProperty ("f", c.from, nullptr).setProperty ("o", c.out, nullptr).setProperty ("t", c.to, nullptr).setProperty ("i", c.in, nullptr).setProperty ("a", c.amount, nullptr), nullptr);
+            }
+        }
+        root.appendChild (v, nullptr);
+    }
+    for (auto& p : s.patterns)
+    {
+        ValueTree v ("PATTERN");
+        v.setProperty ("lines", p->lines, nullptr);
+        for (int t = 0; t < kTracks; ++t)
+        {
+            const auto& pt = p->tracks[(size_t) t];
+            ValueTree tv ("PT");
+            for (int l = 0; l < p->lines; ++l)
+            {
+                for (int c = 0; c < kCols; ++c)
+                    if (auto& e = pt.cell (l, c); ! e.empty())
+                    {
+                        ValueTree n ("N"); n.setProperty ("l", l, nullptr).setProperty ("c", c, nullptr).setProperty ("n", e.note, nullptr)
+                                            .setProperty ("i", e.inst, nullptr).setProperty ("v", e.vol, nullptr).setProperty ("d", e.delay, nullptr);
+                        for (auto& [k, m, d] : stepFields) if (e.step.*m != d) n.setProperty (Identifier (k), e.step.*m, nullptr);
+                        tv.appendChild (n, nullptr);
+                    }
+                if (auto& f = pt.fx[(size_t) l]; f.cmd != 0)
+                    tv.appendChild (ValueTree ("F").setProperty ("l", l, nullptr).setProperty ("c", (int) f.cmd, nullptr).setProperty ("v", f.val, nullptr), nullptr);
+            }
+            for (auto& c : pt.code) tv.appendChild (ValueTree ("S").setProperty ("l", c.line, nullptr).setProperty ("c", c.clip, nullptr), nullptr);
+            for (auto& c : pt.clips)
+            {
+                ValueTree cv ("C");
+                if (c.warp) cv.setProperty ("warp", juce::MemoryBlock (c.warp->data(), c.warp->size() * sizeof (Clip::Warp)), nullptr).setProperty ("org", c.origin, nullptr);
+                tv.appendChild (cv.setProperty ("l", c.startLine, nullptr).setProperty ("spl", c.samplesPerLine, nullptr).setProperty ("s", idOf (c.sample), nullptr)
+                                 .setProperty ("o", c.offset, nullptr).setProperty ("n", c.length, nullptr).setProperty ("g", c.gain, nullptr), nullptr);
+            }
+            for (auto& [k, curve] : pt.curves)
+                for (auto& pnt : curve)
+                    tv.appendChild (ValueTree ("A").setProperty ("p", k, nullptr).setProperty ("l", pnt.line, nullptr).setProperty ("v", pnt.v, nullptr), nullptr);
+            v.appendChild (tv, nullptr);
+        }
+        root.appendChild (v, nullptr);
+    }
+    root.appendChild (samples, nullptr);
+    juce::GZIPCompressorOutputStream gz (out, 3);
+    root.writeToStream (gz);
+}
+
+std::shared_ptr<Song> loadSong (juce::InputStream& in)
+{
+    juce::GZIPDecompressorInputStream gz (in);
+    auto root = ValueTree::readFromStream (gz);
+    if (! root.hasType ("TWINLANE")) return nullptr;
+    auto s = std::make_shared<Song>();
+    s->patterns.clear(); s->order.clear();
+    s->bpm = juce::jlimit (20.0, 999.0, (double) root["bpm"]); s->lpb = juce::jlimit (1, 32, (int) root["lpb"]);
+
+    std::vector<SamplePtr> smp;
+    for (auto v : root.getChildWithName ("SAMPLES"))
+    {
+        auto d = std::make_shared<SampleData>();
+        d->name = v["name"].toString(); d->rate = juce::jmax (1000.0, (double) v["rate"]);
+        const int ch = juce::jlimit (1, 2, (int) v["ch"]), n = juce::jmax (0, (int) v["n"]);
+        d->audio.setSize (ch, n); d->audio.clear();
+        if (auto* mb = v["data"].getBinaryData(); mb != nullptr && mb->getSize() >= sizeof (float) * (size_t) n * (size_t) ch)
+            for (int c = 0; c < ch; ++c) std::memcpy (d->audio.getWritePointer (c), static_cast<const float*> (mb->getData()) + (size_t) c * (size_t) n, sizeof (float) * (size_t) n);
+        d->buildPeaks();
+        smp.push_back (d);
+    }
+    auto sampleAt = [&] (int i) { return i >= 0 && i < (int) smp.size() ? smp[(size_t) i] : SamplePtr(); };
+    auto ints = [] (const String& str) { std::vector<int> r; for (auto& x : juce::StringArray::fromTokens (str, ",", "")) if (x.isNotEmpty()) r.push_back (x.getIntValue()); return r; };
+
+    int ti = 0, ri = 0; std::array<std::array<float, 7>, kTracks> old {}; // effect knobs of a 0.2 project
+    for (auto v : root)
+    {
+        if (v.hasType ("TRACK") && ti < kTracks)
+        {
+            auto& t = s->tracks[(size_t) ti++];
+            t.name = v["name"].toString(); t.num = juce::jlimit (1, 64, (int) v["num"]); t.den = juce::jlimit (1, 64, (int) v["den"]); t.cols = juce::jlimit (1, kCols, (int) v["cols"]); t.wide = v["wide"];
+            t.mute = v["mute"]; t.solo = v["solo"]; t.triggers = v["trig"]; t.audio = v["audio"]; t.recordOwnOutput = v["own"]; t.recordCode = v["ownCode"];
+            t.ownBpm = v["ownBpm"]; t.bpm = juce::jlimit (5.0, 999.0, (double) v["bpm"]); t.sync = v["sync"];
+            t.overflow = juce::jlimit (0, 2, (int) v["over"]); t.sendTo = juce::jmax (0, (int) v["overTo"]); t.sendToEnd = v["overEnd"]; t.group = juce::jlimit (-1, kGroups - 1, (int) v.getProperty ("group", -1));
+            for (int p = 0; p < kParams; ++p) t.params[(size_t) p] = juce::jlimit (0.0f, 1.0f, (float) v.getProperty (Identifier ("p" + String (p)), paramDefault (p)));
+            if ((int) root["version"] < 3) for (int p = pWidth; p < kParams; ++p) t.params[(size_t) p] = paramDefault (p); // those numbers meant other knobs then
+            t.part = { juce::jlimit (0, 30, (int) v["partAs"]), juce::jlimit (0, 30, (int) v["partTuning"]), v["partStrings"].toString() }; loadCode (v, t.code); if (const auto n = deviceName (v["midiFrom"].toString()); n.isNotEmpty() && s->boardOf (n) == nullptr) s->boards.push_back ({ n, ti - 1, juce::jlimit (-1, kMaxInst - 1, (int) v.getProperty ("midiInst", -1)) }); // up to 0.12
+            static const float was[] = { 0, 0, 0, 0.45f, 0.4f, 0, 0.5f };
+            for (int p = 0; p < 7; ++p) old[(size_t) ti - 1][(size_t) p] = (float) v.getProperty (Identifier ("p" + String (p + 7)), was[p]);
+        }
+        else if (v.hasType ("FX"))
+        {
+            const int t = v["t"], c = juce::jlimit (0, kMasterChain, (int) v["c"]);
+            FxSlot x; x.type = v["type"]; if (x.type < 0 || x.type >= kFxTypes || (c < kPaths && (t < 0 || t >= kTracks))) continue; // from a newer version: skip it
+            x.id = juce::jmax (1, (int) v["id"]); x.on = v["on"]; x.target = juce::jlimit (1, kPaths + kReturns - 1, (int) v["to"]);
+            for (int k = 0; k < fxIds (x.type) * 8; ++k) x.v[(size_t) k] = juce::jlimit (0.0f, 1.0f, (float) v[Identifier ("v" + String (k))]);
+            if (v.hasProperty ("ir")) x.ir = sampleAt (v["ir"]); x.plugin = loadPlug (v); if (x.type == fxPlugin && ! x.plugin) continue;
+            if (s->slot (x.id) != nullptr) x.id = s->nextFx;
+            s->nextFx = juce::jmax (s->nextFx, x.id + fxIds (x.type)); s->chain (juce::jmax (0, t), c).push_back (x);
+        }
+        else if (v.hasType ("SHEET")) s->sheet = { v["title"].toString(), v["composer"].toString(), juce::jlimit (1, 32, (int) v["beats"]), (int) v["unit"] == 8 ? 8 : 4, (int) v["key"] == 99 ? 99 : juce::jlimit (-7, 7, (int) v["key"]), (bool) v["minor"], (bool) v["swing"] };
+        else if (v.hasType ("GROUP")) { auto& x = s->groups[(size_t) juce::jlimit (0, kGroups - 1, (int) v["i"])]; x.used = true; x.name = v["name"].toString(); x.colour = v["colour"]; x.level = v["level"]; x.mute = v["mute"]; x.solo = v["solo"]; x.folded = v["folded"]; }
+        else if (v.hasType ("MASTER")) { auto& m = s->master; m.level = juce::jlimit (0.0f, 1.0f, (float) v["level"]); m.codeLevel = juce::jlimit (0.0f, 1.0f, (float) v["code"]); m.mute = v["mute"]; loadCode (v, m.code); m.notebook = v["notebook"].toString(); m.doc = v["doc"]; for (auto x : v) if (x.hasType ("DOC")) m.docs.push_back ({ x["name"].toString(), x["text"].toString(), x["file"].toString(), (juce::int64) x["saved"] }); }
+        else if (v.hasType ("RETURN") && ri < kReturns) { auto& b = s->returns[(size_t) ri++]; b.level = v["level"]; b.mute = v["mute"]; }
+        else if (v.hasType ("BOARD") && s->boards.size() < 32) { if (const auto n = deviceName (v["name"].toString()); n.isNotEmpty() && s->boardOf (n) == nullptr) s->boards.push_back ({ n, juce::jlimit (0, kTracks - 1, (int) v["t"]), juce::jlimit (-1, kMaxInst - 1, (int) v["i"]) }); }
+        else if (v.hasType ("LFO") && s->lfos.size() < (size_t) kLfos)
+        {
+            Lfo l; auto num = [&] (const char* n, double d, double lo, double hi) { const double x = v.getProperty (n, d); return std::isfinite (x) ? juce::jlimit (lo, hi, x) : d; };
+            l.name = v["name"].toString(); l.on = v.getProperty ("on", true); readLfoShape (v["shape"].toString(), l.shape); l.shape.name = v["shapeName"].toString(); l.length = num ("len", 16, 0.25, 1024); l.hz = (float) num ("hz", 1, 0.01, 40); l.free = v["free"];
+            l.clock = (int) num ("clock", -1, -1, kTracks - 1); l.restart = (int) num ("restart", lfoPattern, 0, 2); l.once = v["once"]; l.smooth = (float) num ("smooth", 0.1, 0, 1); l.phase = (float) num ("phase", 0, 0, 1);
+            for (auto x : v) l.to.push_back ({ juce::jlimit (0, kTracks - 1, (int) x["t"]), (int) x["p"], juce::jlimit (0.0f, 1.0f, (float) x["a"]), juce::jlimit (0.0f, 1.0f, (float) x["b"]), (bool) x.getProperty ("on", true) }); s->lfos.push_back (std::move (l));
+        }
+        else if (v.hasType ("CC")) s->ccMap.push_back ({ v["cc"], juce::jlimit (-1, kTracks - 1, (int) v["t"]), (int) v["p"] });
+        else if (v.hasType ("INST"))
+        {
+            if (! v.hasProperty ("name")) { s->instruments.push_back (nullptr); continue; }
+            auto i = std::make_shared<Instrument>();
+            i->name = v["name"].toString(); i->sample = sampleAt (v["sample"]); i->root = v["root"]; i->loop = v["loop"];
+            i->start = v["start"]; i->end = v["end"]; i->loopStart = v["ls"]; i->loopEnd = v["le"]; i->gain = v["gain"]; i->fine = v["fine"];
+            i->attack = v["a"]; i->decay = v["d"]; i->sustain = v["s"]; i->release = v["r"]; i->reverse = v["rev"]; i->oneShot = v["one"];
+            i->slices = ints (v["slices"].toString());
+            i->plugin = loadPlug (v); if (i->plugin) { i->plugId = juce::jmax (0, (int) v["plugId"]); for (int k = 0; k < kPlugKnobs; ++k) i->plugV[(size_t) k] = juce::jlimit (0.0f, 1.0f, (float) v[Identifier ("pv" + String (k))]); s->nextFx = juce::jmax (s->nextFx, i->plugId + fxIds (fxPlugin)); }
+            i->lib = loadLib (v); i->fromRack = juce::jlimit (-1, kMaxInst - 1, (int) v.getProperty ("fromRack", -1));
+            if (v["piano"]) { const auto q = makePiano(); i->piano = true; i->zones = q->zones; }
+            if (v.hasProperty ("rack"))
+            {
+                auto k = std::make_shared<Rack>(); const auto notes = ints (v["rack"].toString()); for (size_t q = 0; q < notes.size() && q < (size_t) kPads; ++q) k->notes[q] = juce::jlimit (-1, 127, notes[q]); k->home = juce::jlimit (0, kTracks - 1, (int) v["home"]);
+                for (auto x : v) if (x.hasType ("PAD") && (int) x["i"] >= 0 && (int) x["i"] < kPads)
+                {
+                    auto& p = k->pads[(size_t) (int) x["i"]]; p.name = x["name"].toString(); p.sample = sampleAt (x["s"]); p.mode = juce::jlimit (0, 2, (int) x["mode"]); p.choke = juce::jlimit (0, 8, (int) x["choke"]); p.out = juce::jlimit (-1, kTracks - 1, (int) x.getProperty ("out", -1)); p.loop = x["loop"]; p.reverse = x["rev"];
+                    p.level = juce::jlimit (0.0f, 1.0f, (float) x["level"]); p.pitch = juce::jlimit (-48.0f, 48.0f, (float) x["pitch"]); p.pan = juce::jlimit (-1.0f, 1.0f, (float) x["pan"]); p.attack = juce::jlimit (0.0f, 4.0f, (float) x["a"]); p.release = juce::jlimit (0.0f, 4.0f, (float) x["r"]); p.start = juce::jlimit (0.0, 1.0, (double) x["start"]); p.end = juce::jlimit (p.start, 1.0, (double) x.getProperty ("end", 1.0));
+                    p.plays = juce::jlimit (0, 2, (int) x["plays"]); p.useCode = x["useCode"]; p.code = x["code"].toString(); p.keys = juce::jlimit (-1, kMaxInst - 1, (int) x.getProperty ("keys", -1)); p.lib = loadLib (x);
+                    p.layering = juce::jlimit (0, 4, (int) x["layering"]); for (auto l : x) if (l.hasType ("LAYER") && p.more.size() < kPadLayers - 1) if (auto q = sampleAt (l["s"])) p.more.push_back ({ q, l["name"].toString(), juce::jlimit (0.0f, 1.0f, (float) l["level"]), juce::jlimit (-48.0f, 48.0f, (float) l["pitch"]) });
+                }
+                i->rack = k;
+            }
+            if (v["synth"])
+            {
+                auto sp = std::make_shared<SynthPatch>();
+                for (auto x : v)
+                {
+                    if (x.hasType ("M")) { SynthModule m; m.type = x["t"]; m.id = x["id"]; m.num = x["n"]; if (m.type < 0 || m.type >= kModTypes || m.id < 0 || m.id >= kMaxModules || sp->find (m.id)) continue; for (int k = 0; k < 6; ++k) m.v[(size_t) k] = juce::jlimit (0.0f, 1.0f, (float) x[Identifier ("v" + String (k))]); sp->modules.push_back (m); }
+                    else if (x.hasType ("W"))
+                    {
+                        const SynthCable c { x["f"], x["o"], x["t"], x["i"], juce::jlimit (-1.0f, 1.0f, (float) x["a"]) }; const auto *a = sp->find (c.from), *b = sp->find (c.to);
+                        if (a && b && c.out >= 0 && c.out < (int) modSpec (a->type).outs.size() && c.in >= 0 && c.in < (int) modSpec (b->type).ins.size()) sp->cables.push_back (c);
+                    }
+                }
+                sp->number(); i->synth = sp;
+            }
+            s->instruments.push_back (i);
+        }
+        else if (v.hasType ("PATTERN"))
+        {
+            auto p = std::make_shared<Pattern> ((int) v["lines"]);
+            for (int t = 0; t < std::min (kTracks, v.getNumChildren()); ++t)
+            {
+                auto& pt = p->tracks[(size_t) t];
+                for (auto e : v.getChild (t))
+                {
+                    const int l = juce::jlimit (0, p->lines - 1, (int) e["l"]);
+                    if (e.hasType ("N"))
+                    {
+                        auto& x = pt.cell (l, juce::jlimit (0, kCols - 1, (int) e["c"])); x = { juce::jlimit (-2, 127, (int) e["n"]), e["i"], e["v"], e["d"] };
+                        for (auto& [k, m, d] : stepFields) x.step.*m = e.getProperty (Identifier (k), d);
+                        x.step.speed = juce::jlimit (0.0f, 8.0f, x.step.speed); x.step.len = std::max (0.0f, x.step.len);
+                    }
+                    else if (e.hasType ("S")) pt.setCode (l, juce::jlimit (-1, kClips - 1, (int) e["c"]));
+                    else if (e.hasType ("F")) pt.fx[(size_t) l] = { (char) (int) e["c"], e["v"] };
+                    else if (e.hasType ("C"))
+                    {
+                        Clip c; c.startLine = e["l"]; c.samplesPerLine = juce::jmax (1.0, (double) e["spl"]); c.sample = sampleAt (e["s"]); c.offset = e["o"]; c.length = e["n"]; c.gain = e["g"];
+                        if (auto* mb = e["warp"].getBinaryData(); mb != nullptr && mb->getSize() >= 2 * sizeof (Clip::Warp))
+                        {
+                            auto w = std::make_shared<std::vector<Clip::Warp>> (mb->getSize() / sizeof (Clip::Warp));
+                            std::memcpy (w->data(), mb->getData(), w->size() * sizeof (Clip::Warp));
+                            c.warp = w; c.origin = e["org"];
+                        }
+                        if (c.sample) pt.clips.push_back (c);
+                    }
+                    else if (e.hasType ("A")) pt.curves[(int) e["p"]].push_back ({ (double) e["l"], (float) e["v"] });
+                }
+            }
+            s->patterns.push_back (p);
+        }
+    }
+    if (s->patterns.empty()) s->patterns.push_back (std::make_shared<Pattern>());
+    if ((int) root["version"] < 3) // 0.2 had one fixed chain per lane: drive, crush, filter, delay, reverb
+        for (int t = 0; t < kTracks; ++t)
+        {
+            enum { drive = 7, crush, delay, delayTime, feedback, reverb, size };
+            const auto& o = old[(size_t) t]; auto& tr = s->tracks[(size_t) t]; auto& chain = tr.fx[0];
+            auto used = [&] (int key) { for (auto& p : s->patterns) for (auto& q : p->tracks[(size_t) t].curves[key]) if (q.v > 0) return true; return key >= 7 && o[(size_t) key - 7] > 0; };
+            auto move = [&] (int from, int id, int knob) // carry a knob's automation over to the new effect
+            {
+                for (auto& p : s->patterns) if (! p->tracks[(size_t) t].curves[from].empty()) { auto n = std::make_shared<Pattern> (*p); n->tracks[(size_t) t].curves[fxKey (id, knob)] = std::as_const (*p).tracks[(size_t) t].curves[from]; p = n; }
+                for (auto& m : s->ccMap) if (m.param == from && (m.track == t || m.track < 0)) m.param = fxKey (id, knob);
+            };
+            auto add = [&] (int type) -> FxSlot& { chain.push_back (makeFx (type, s->newFx (type))); return chain.back(); };
+            const bool dirt = used (drive) || used (crush);
+            if (used (drive)) { auto& x = add (fxDrive); x.v[0] = o[0]; move (drive, x.id, 0); }
+            if (used (crush)) { auto& x = add (fxCrush); x.v[0] = x.v[1] = o[1]; move (crush, x.id, 0); move (crush, x.id, 1); }
+            bool filtered = tr.params[pCutoff] < 0.999f || tr.params[pReso] > 0; for (auto& p : s->patterns) filtered |= ! p->tracks[(size_t) t].curves[pCutoff].empty() || ! p->tracks[(size_t) t].curves[pReso].empty();
+            if (dirt && filtered) // the strip filter now comes first, so keep its old place after the dirt with a Filter effect
+            {
+                auto& x = add (fxFilter); x.v[0] = tr.params[pCutoff]; x.v[1] = tr.params[pReso]; move (pCutoff, x.id, 0); move (pReso, x.id, 1);
+                tr.params[pCutoff] = 1; tr.params[pReso] = 0;
+                for (auto& p : s->patterns) { auto n = std::make_shared<Pattern> (*p); n->tracks[(size_t) t].curves.erase (pCutoff); n->tracks[(size_t) t].curves.erase (pReso); p = n; }
+            }
+            if (used (delay)) { auto& x = add (fxDelay); x.v[kMix] = o[2]; x.v[0] = o[3]; x.v[1] = o[4]; move (delay, x.id, kMix); move (delayTime, x.id, 0); move (feedback, x.id, 1); }
+            if (used (reverb)) { auto& x = add (fxReverb); x.v[kMix] = o[5]; x.v[0] = o[6]; move (reverb, x.id, kMix); move (size, x.id, 0); }
+            for (auto& p : s->patterns) { auto n = std::make_shared<Pattern> (*p); std::erase_if (n->tracks[(size_t) t].curves, [] (auto& c) { return c.first >= 7 && c.first < 1000; }); p = n; }
+        }
+    s->layout.clear(); for (int t : ints (root["layout"].toString())) if (t >= 0 && t < kTracks && ! s->has (t)) s->layout.push_back (t);
+    if (s->layout.empty()) // before 0.6 there were always eight tracks: keep the ones with something on them
+    {
+        for (int t = 0; t < 8; ++t)
+        {
+            const auto& tr = s->tracks[(size_t) t]; bool mine = tr.name != "Track " + String (t + 1) || tr.ownBpm || tr.num != tr.den; for (auto& c : tr.fx) mine |= ! c.empty(); for (int p = 0; p < kParams; ++p) mine |= std::abs (tr.params[(size_t) p] - paramDefault (p)) > 1.0e-4f;
+            for (auto& p : s->patterns) { const auto& q = p->tracks[(size_t) t]; mine |= ! q.clips.empty(); for (auto& c : q.curves) mine |= ! c.second.empty(); for (auto& c : q.cells) mine |= ! c.empty(); for (auto& f : q.fx) mine |= f.cmd != 0; }
+            if (mine) s->layout.push_back (t);
+        }
+        if (s->layout.empty()) s->layout.push_back (0);
+    }
+    for (auto& t : s->tracks) if (t.group >= 0 && ! s->groups[(size_t) t.group].used) t.group = -1;
+    s->tidyGroups();
+    std::erase_if (s->ccMap, [] (auto& m) { return m.param < 0 || (m.param >= kParams && m.param < 1000 && ! isBusKey (m.param)); });
+    if ((int) root["version"] < 4) // up to 0.3 every new project held four demo sounds; drop the ones nobody used
+    {
+        static const std::pair<const char*, int> kit[] = { { "Kick", 15360 }, { "Snare", 12480 }, { "Hat", 3360 }, { "Bass", 43200 } };
+        for (int k = 0; k < std::min (4, (int) s->instruments.size()); ++k)
+        {
+            auto& i = s->instruments[(size_t) k]; if (! i || ! i->sample || i->name != kit[k].first || i->sample->length() != kit[k].second || i->sample->rate != 48000) continue;
+            bool used = false; for (auto& p : s->patterns) for (auto& t : p->tracks) for (auto& c : t.cells) used |= c.inst == k;
+            if (! used) i = nullptr;
+        }
+        bool blank = true; for (auto& p : s->patterns) for (auto& t : p->tracks) { blank &= t.clips.empty(); for (auto& c : t.cells) blank &= c.empty(); }
+        if (blank) for (int k = 0; k < 4; ++k) if (s->tracks[(size_t) k].name == kit[k].first) { s->tracks[(size_t) k].name = "Track " + String (k + 1); s->tracks[(size_t) k].params[pVolume] = paramDefault (pVolume); }
+        while (! s->instruments.empty() && ! s->instruments.back()) s->instruments.pop_back();
+        if (s->instruments.empty()) s->instruments.push_back (makeSynth (0));
+    }
+    for (int o : ints (root["order"].toString())) if (o >= 0 && o < (int) s->patterns.size()) s->order.push_back (o);
+    if (s->order.empty()) s->order.push_back (0);
+    return s;
+}
+
+juce::String audioWildcard() { juce::AudioFormatManager fm; fm.registerBasicFormats(); return fm.getWildcardForAllFormats(); }
+
+SamplePtr loadAudioFile (const juce::File& f, double maxSeconds)
+{
+    juce::AudioFormatManager fm; fm.registerBasicFormats();
+    std::unique_ptr<juce::AudioFormatReader> r (fm.createReaderFor (f));
+    if (! r || r->lengthInSamples < 2 || r->sampleRate <= 0) return nullptr;
+    const auto len = maxSeconds > 0 ? std::min (r->lengthInSamples, (juce::int64) (maxSeconds * r->sampleRate)) : r->lengthInSamples;
+    if (len > (juce::int64) 1 << 28) return nullptr;
+    auto d = std::make_shared<SampleData>();
+    d->audio.setSize (juce::jlimit (1, 2, (int) r->numChannels), (int) len);
+    r->read (&d->audio, 0, (int) len, 0, true, true);
+    d->rate = r->sampleRate; d->name = f.getFileNameWithoutExtension(); d->buildPeaks();
+    return d;
+}
+
+bool writeWav (const juce::File& f, const juce::AudioBuffer<float>& b, double rate)
+{
+    const auto shape = b.getNumChannels() == 6 ? juce::AudioChannelSet::create5point1() : b.getNumChannels() == 1 ? juce::AudioChannelSet::mono() : juce::AudioChannelSet::stereo();
+    f.deleteFile();
+    auto os = f.createOutputStream();
+    if (! os) return false;
+    juce::WavAudioFormat wav;
+    std::unique_ptr<juce::AudioFormatWriter> w (wav.createWriterFor (os.get(), rate, shape, 24, {}, 0));
+    if (! w) return false;
+    os.release();
+    return w->writeFromAudioSampleBuffer (b, 0, b.getNumSamples());
+}
+
+static String safeName (int t, const String& n) { return String (t + 1).paddedLeft ('0', 2) + " " + juce::File::createLegalFileName (n); }
+
+constexpr double ppq = 960;
+static juce::MidiMessageSequence trackMidi (const Song& s, int t, std::vector<Played>* played = nullptr)
+{
+        const auto& tr = s.tracks[(size_t) t];
+        juce::MidiMessageSequence seq;
+        const double tick = ppq / s.lpb;
+        struct On { int note = -1; double at = 0; int vel = 100; double until = 1.0e18; int inst = -1; }; std::array<int, kCols> insts; insts.fill (-1); int anyInst = -1; bool ccs = false;
+        for (auto& p : s.patterns) for (auto& c : p->tracks[(size_t) t].cells) ccs |= c.step.cut < 1 || c.step.pan != 0;
+        std::array<On, kCols> held;
+        double base = 0;
+        auto close = [&] (int c, double at)
+        {
+            auto& h = held[(size_t) c];
+            if (h.note < 0) return;
+            seq.addEvent (juce::MidiMessage::noteOn (1, h.note, (juce::uint8) h.vel), h.at);
+            seq.addEvent (juce::MidiMessage::noteOff (1, h.note), std::max (h.at + 1, std::min (at, h.until)));
+            if (played) played->push_back ({ h.at / ppq, std::max (h.at + 1, std::min (at, h.until)) / ppq, h.note, h.vel, h.inst }); h.note = -1;
+        };
+        std::array<Cell, kCols> last;
+        double lane = 0; // the lane's own position, which may run on across patterns
+        for (int o : s.order)
+        {
+            const auto& p = *s.patterns[(size_t) o];
+            const auto& pt = p.tracks[(size_t) t];
+            const auto& tempo = pt.curves[pTempo];
+            if (tr.sync) lane = 0;
+            constexpr int div = 32; // follow tempo moves in 1/32-line steps of the master
+            const bool speedy = pt.hasSpeed();
+            for (double now = 0, next = 0; now < p.lines - 1.0e-9; now = next)
+            {
+                const double rate = tr.ratio (s.bpm) * tempoScale (tempo.empty() ? tr.params[pTempo] : evalCurve (tempo, std::fmod (lane, (double) p.lines))) * (speedy ? pt.speedAt ((int) ((long) std::floor (lane + 1.0e-7) % p.lines)) : 1.0);
+                next = (std::floor (now * div + 1.0e-6) + 1) / div;
+                if (speedy) next = std::min (next, std::max (now + 1.0e-6, now + (std::floor (lane + 1.0e-7) + 1 - lane) / rate));
+                const double end = lane + rate * (next - now);
+                for (long k = (long) std::floor (lane); (double) k < end; ++k)
+                {
+                    const int l = (int) (k % p.lines);
+                    const auto fx = pt.fx[(size_t) l];
+                    for (int c = 0; c < tr.cols; ++c)
+                    {
+                        auto e = pt.cell (l, c);
+                        const bool re = fx.cmd == 'R' && fx.val > 0;
+                        if (e.note == kEmpty && re) e = last[(size_t) c];
+                        if (e.note == kEmpty) continue;
+                        const int hits = re && e.note >= 0 ? std::min (fx.val, 64) : 1;
+                        for (int h = 0; h < hits; ++h)
+                        {
+                            const double line = k + e.delay / 256.0 + (double) h / hits;
+                            if (line < lane || line >= end || line >= k + 1) continue;
+                            const double at = std::round (base + (now + (line - lane) / rate) * tick);
+                            close (c, at);
+                            if (e.inst >= 0) insts[(size_t) c] = anyInst = e.inst;
+                            if (e.note >= 0) { held[(size_t) c] = { e.note, at, e.vol < 0 ? 100 : juce::jlimit (1, 127, e.vol), e.step.len > 0 ? at + e.step.len / rate * tick : 1.0e18, insts[(size_t) c] >= 0 ? insts[(size_t) c] : anyInst }; last[(size_t) c] = e;
+                                if (ccs) { seq.addEvent (juce::MidiMessage::controllerEvent (1, 74, juce::roundToInt (e.step.cut * 127)), at); seq.addEvent (juce::MidiMessage::controllerEvent (1, 10, juce::jlimit (0, 127, juce::roundToInt (64 + e.step.pan * 63))), at); } }
+                        }
+                    }
+                }
+                lane = end;
+            }
+            base += p.lines * tick;
+        }
+        for (int c = 0; c < kCols; ++c) close (c, base);
+        seq.sort(); seq.updateMatchedPairs(); return seq;
+}
+std::vector<Played> playedNotes (const Song& s, int t) { std::vector<Played> v; trackMidi (s, t, &v); std::stable_sort (v.begin(), v.end(), [] (auto& a, auto& b) { return a.at != b.at ? a.at < b.at : a.note < b.note; }); return v; }
+int exportMidi (const Song& s, const juce::File& folder, int how, std::vector<int> only)
+{
+    folder.createDirectory(); int written = 0; juce::MidiFile all; all.setTicksPerQuarterNote ((int) ppq); int channel = 0;
+    auto save = [&] (const juce::MidiFile& mf, const String& name) { auto f = folder.getChildFile (name + ".mid"); f.deleteFile(); if (auto os = f.createOutputStream(); os && mf.writeTo (*os, 1)) ++written; };
+    auto tempo = [&] (juce::MidiMessageSequence& q) { q.addEvent (juce::MidiMessage::tempoMetaEvent ((int) std::llround (60000000.0 / s.bpm)), 0); q.addEvent (juce::MidiMessage::timeSignatureMetaEvent (s.sheet.beats, s.sheet.unit), 0); };
+    if (how == midiTogether) { juce::MidiMessageSequence q; tempo (q); double at = 0; for (int o : s.order) { q.addEvent (juce::MidiMessage::textMetaEvent (6, "Block " + String (o + 1)), at); at += s.patterns[(size_t) o]->lines * ppq / s.lpb; } all.addTrack (q); }
+    for (int t : s.layout)
+    {
+        if (! only.empty() && std::find (only.begin(), only.end(), t) == only.end()) continue; auto seq = trackMidi (s, t); if (seq.getNumEvents() == 0) continue; const auto& tr = s.tracks[(size_t) t]; juce::MidiMessageSequence head; head.addEvent (juce::MidiMessage::textMetaEvent (3, tr.name), 0);
+        if (how == midiTogether) { const int ch = channel % 16 + 1; ++channel; for (auto* e : seq) e->message.setChannel (ch); head.addSequence (seq, 0); all.addTrack (head); continue; }
+        tempo (head); head.addSequence (seq, 0); juce::MidiFile mf; mf.setTicksPerQuarterNote ((int) ppq); mf.addTrack (head); save (mf, safeName (s.posOf (t), tr.name));
+    }
+    if (how == midiTogether && all.getNumTracks() > 1) save (all, s.sheet.title.isNotEmpty() ? juce::File::createLegalFileName (s.sheet.title) : String ("Song")); return written;
+}
+
+// How long the longest sent clip runs past its pattern, in frames.
+static juce::int64 overhang (const Song& s, double rate)
+{
+    double most = 0;
+    for (size_t t = 0; t < kTracks; ++t) if (s.tracks[t].overflow == ovSend && s.tracks[t].sendTo == 0)
+        for (auto& p : s.patterns) for (auto& c : p->tracks[t].clips) most = std::max (most, (c.endLine() - p->lines) * samplesPerLine (s, rate) / s.tracks[t].ratio (s.bpm));
+    return (juce::int64) std::min (most, rate * 600);
+}
+
+int exportStems (const Song& s, const juce::File& folder, double rate)
+{
+    folder.createDirectory();
+    const auto frames = (juce::int64) (songLines (s) * samplesPerLine (s, rate));
+    // Let echoes and reverb ring out past the end, then trim the silence.
+    auto render = [&] (std::shared_ptr<Song> song, int channels = 2)
+    {
+        auto b = renderOffline (song, rate, true, 0, frames, usesTails (*song) ? (juce::int64) (rate * 12) + overhang (*song, rate) : 0, channels);
+        int end = b.getNumSamples();
+        while (end - 1024 > (int) frames && b.getMagnitude (end - 1024, 1024) < 1.0e-4f) end -= 1024;
+        b.setSize (channels, end, true);
+        return b;
+    };
+    int written = 0;
+    if (writeWav (folder.getChildFile ("00 Mix.wav"), render (std::make_shared<Song> (s)), rate)) ++written;
+    bool behind = false; for (int t : s.layout) { behind |= s.tracks[(size_t) t].params[pSurround] > 0; for (auto& p : s.patterns) for (auto& q : p->tracks[(size_t) t].curves[pSurround]) behind |= q.v > 0; }
+    if (behind && writeWav (folder.getChildFile ("00 Mix 5.1.wav"), render (std::make_shared<Song> (s), 6), rate)) ++written; // six channels: left, right, centre, sub, left and right surround
+    for (int t : s.layout)
+    {
+        auto c = std::make_shared<Song> (s);
+        for (int k = 0; k < kTracks; ++k) { c->tracks[(size_t) k].solo = false; if (k != t) c->tracks[(size_t) k].mute = true; } for (auto& g : c->groups) g.solo = false;
+        auto b = render (c);
+        if (b.getMagnitude (0, b.getNumSamples()) > 1.0e-5f && writeWav (folder.getChildFile (safeName (s.posOf (t), s.tracks[(size_t) t].name) + ".wav"), b, rate)) ++written;
+    }
+    return written;
+}
+
+InstPtr makeInstrument (SamplePtr s)
+{
+    auto i = std::make_shared<Instrument>();
+    i->name = s->name; i->sample = std::move (s);
+    return i;
+}
+
+std::vector<int> findTransients (const SampleData& s)
+{
+    // Energy rise between short frames, with a minimum gap of 45 ms.
+    const int hop = std::max (32, (int) (s.rate * 0.004)), frames = s.length() / hop;
+    std::vector<float> e ((size_t) std::max (frames, 1));
+    for (int f = 0; f < frames; ++f) e[(size_t) f] = std::log (1.0e-4f + s.audio.getRMSLevel (0, f * hop, hop));
+    std::vector<int> out { 0 };
+    for (int f = 2; f < frames; ++f)
+    {
+        const float rise = e[(size_t) f] - std::min (e[(size_t) f - 1], e[(size_t) f - 2]);
+        if (rise > 0.9f && e[(size_t) f] > -5.0f && f * hop - out.back() > s.rate * 0.045 && out.size() < 64) out.push_back (std::max (0, (f * hop) - hop / 2));
+    }
+    return out;
+}
+
+std::shared_ptr<Song> starterSong (bool demo)
+{
+    auto s = std::make_shared<Song>();
+    s->bpm = 170;
+    for (auto& t : s->tracks) t.overflow = ovSend; // new songs: long audio runs on into the next block
+    if (! demo) { s->layout = { 0 }; s->instruments = { makeSynth (0) }; return s; }
+    s->layout = { 0, 1, 2, 3, 4 };
+
+    // The demo is played by the modular synth throughout.
+    enum { bass = 1, kick = 8, snare = 9, hat = 10 };
+    s->instruments = { makeSynth (kick), makeSynth (snare), makeSynth (hat), makeSynth (bass) };
+    const char* names[] = { "Kick", "Snare", "Hat", "Bass" };
+    for (int i = 0; i < 4; ++i) { s->tracks[(size_t) i].name = names[i]; s->tracks[(size_t) i].params[pVolume] = 0.54f; }
+    s->tracks[4].name = "Guitar";
+    { auto& g = s->groups[0]; g.used = true; g.name = "Drums"; for (size_t i = 0; i < 3; ++i) s->tracks[i].group = 0; }
+
+    auto p = std::make_shared<Pattern> (64);
+    auto put = [&] (int t, int l, int n, int v = -1) { p->tracks[(size_t) t].cell (l, 0) = { n, t, v, 0 }; };
+    for (int b = 0; b < 64; b += 16)
+    {
+        for (int l : { 0, 2, 10, 11 }) put (0, b + l, 60);
+        for (int l : { 4, 12 }) put (1, b + l, 60, 110);
+        for (int l : { 7, 9, 15 }) put (1, b + l, 60, 34);
+        for (int l = 0; l < 16; l += 2) put (2, b + l, 60, l % 4 ? 50 : 90);
+        for (int l : { 0, 3, 6, 10, 13 }) put (3, b + l, std::array<int, 4> { 36, 36, 39, 34 }[(size_t) (b / 16)] + (l == 6 ? 12 : 0));
+    }
+    p->tracks[1].fx[31] = { 'R', 6 }; p->tracks[1].fx[62] = { 'R', 3 }; p->tracks[1].fx[63] = { 'R', 8 };
+    p->tracks[2].fx[14] = { 'R', 4 }; for (int l = 3; l < 64; l += 8) { put (2, l, 60, 60); p->tracks[2].fx[(size_t) l] = { 'Y', 0x90 }; }
+    s->tracks[2].num = 3; s->tracks[2].den = 2; s->tracks[2].sync = false;
+    s->tracks[3].params[pReso] = 0.45f;
+    p->tracks[3].curves[pCutoff] = { { 0, 0.42f }, { 30, 0.78f }, { 32, 0.4f }, { 56, 0.9f }, { 63, 0.5f } };
+    // Effects: driven bass, crushed hats, snares split into a crushed parallel path, and single
+    // snare hits thrown into a delay that sits on a return shared by every lane.
+    auto add = [&] (int t, int c, int type, bool wet = false) -> FxSlot& { auto& ch = s->chain (t, c); ch.push_back (makeFx (type, s->newFx (type), wet)); return ch.back(); };
+    s->tracks[3].params[pVolume] = 0.43f; add (3, 0, fxDrive).v[0] = 0.3f;
+    { auto& x = add (2, 0, fxCrush); x.v[0] = 0.25f; x.v[1] = 0.25f; }
+    { auto& x = add (1, 0, fxSend); x.target = 1; x.v[kMix] = 0.5f; }
+    { auto& x = add (1, 1, fxCrush); x.v[0] = 0.8f; x.v[1] = 0.45f; } add (1, 1, fxComp);
+    auto& thrown = add (1, 0, fxSend); thrown.target = 3; thrown.v[kMix] = 0;
+    p->tracks[1].curves[fxKey (thrown.id, kMix)] = { { 0, 0 }, { 27.9, 0 }, { 28, 0.7f }, { 28.9, 0.7f }, { 29, 0 }, { 59.9, 0 }, { 60, 0.7f }, { 60.9, 0.7f }, { 61, 0 } };
+    { auto& x = add (0, 3, fxDelay, true); x.v[1] = 0.5f; x.v[3] = 1; } add (0, 3, fxReverb).v[kMix] = 0.25f;
+    s->patterns[0] = p;
+    // Code clips, from the user's own code clips file. None runs until it is launched.
+    s->tracks[0].code.text[0] = "// break\nPpar([\n\tPbind(\\instrument, \\cc_kick, \\dur, 0.25,\n\t\t\\amp, Pseq([1,0,0,0, 0,0,0,0, 0,0,1,0, 0,0,0,0] * 0.7, inf)),\n\tPbind(\\instrument, \\cc_snare, \\dur, 0.25,\n\t\t\\amp, Pseq([0,0,0,0, 1,0,0,0.3, 0,0.3,0,0, 1,0,0,0] * 0.5, inf)),\n\tPbind(\\instrument, \\cc_hat, \\dur, 0.5, \\amp, Pwhite(0.08, 0.2))\n])";
+    s->tracks[3].code.text[0] = "// root bass\nPbind(\\instrument, \\cc_bass, \\scale, Scale.minor, \\octave, 3,\n\t\\degree, Pseq([0, 0, 2, 0, 5, 4], inf),\n\t\\dur, Pseq([0.75, 0.75, 0.5, 1, 0.5, 0.5], inf),\n\t\\amp, 0.35)";
+    s->tracks[3].code.text[1] = "// random walk\nPbind(\\instrument, \\cc_bass, \\scale, Scale.minor, \\octave, 3,\n\t\\degree, Pbrown(-3, 7, 2),\n\t\\dur, Prand([0.25, 0.5], inf), \\amp, 0.35)";
+    s->tracks[4].code.text[0] = "// slow chords\nPbind(\\instrument, \\cc_pad, \\scale, Scale.minor, \\octave, 4,\n\t\\degree, Pseq([[0, 2, 4, 6], [5, 7, 9, 11]], inf),\n\t\\dur, 8, \\legato, 0.9, \\amp, 0.08)";
+    s->tracks[4].code.text[1] = "// drone (a synth function)\n{\n\tvar f = 55 * [1, 1.005];\n\tLPF.ar(Saw.ar(f), SinOsc.kr(0.1).exprange(200, 1200)) * 0.12\n}";
+    s->tracks[4].code.text[(size_t) kFxRow] = "// reverb\n{ |in| FreeVerb2.ar(in[0], in[1], 0.4, 0.8, 0.4) }";
+    return s;
+}
+} // namespace tl

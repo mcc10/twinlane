@@ -1,0 +1,264 @@
+#pragma once
+#include "Synth.h"
+#include <atomic>
+#include <bitset>
+
+namespace tl
+{
+// One recording pass into an audio lane. Allocated on the message thread,
+// filled on the audio thread, turned into a Clip on the message thread.
+struct Take
+{
+    enum State { idle, writing, done };
+    juce::AudioBuffer<float> audio;
+    std::atomic<int> count { 0 }, state { idle };
+    int track = 0, pattern = 0;
+    double startLine = 0, samplesPerLine = 1, rate = 44100;
+    // Where the lane's clock was as the audio came in, so moving tempos stay aligned.
+    std::vector<Clip::Warp> warp; int numWarp = 0;
+    double lines = 0; bool moved = false;
+};
+
+struct NoteEvent { int track, pattern, line, delay, note, vel; bool on, stepInput; int inst = -1; };
+struct CcEvent { int cc, value; };
+
+struct HostInfo { bool valid = false, playing = false; double bpm = 120, ppq = 0; };
+
+// What the audio thread plays: a song plus the sound memory of its effects.
+struct Node { const FxSlot* slot; std::shared_ptr<Device> dev; std::shared_ptr<const CabIR> ir; };
+struct PluginBox; struct PluginShelf;
+struct Graph
+{
+    SongPtr song;
+    std::array<std::array<std::vector<Node>, kPaths>, kTracks> lanes;
+    std::vector<std::shared_ptr<PluginBox>> plugs; bool anyPlug = false;                    // by instrument
+    struct Line { std::vector<float> l, r; int at = 0; }; std::array<std::shared_ptr<Line>, kTracks> lines; int latency = 0; // tracks without slow plug-ins wait for those with them
+    std::array<std::vector<Node>, kReturns> returns; std::array<std::vector<Node>, kGroups> groups; std::vector<Node> master;
+    std::array<std::vector<std::vector<Arrival>>, kTracks> incoming; // by lane and pattern
+    std::array<std::vector<char>, kTracks> speedy;                   // by lane and pattern: some step changes the speed
+    std::vector<std::shared_ptr<const SynthPlan>> synths; // by instrument number; null for samples
+};
+using GraphPtr = std::shared_ptr<const Graph>;
+
+// Code running beside the song: SuperCollider's server, or a stand-in in the tests. It works in
+// blocks of 64 samples, on the audio thread.
+struct CodeClock
+{
+    juce::uint32 epoch = 0;                          // goes up at every start and stop
+    bool running = false;                            // the song is playing, or about to
+    std::array<double, kCodeChannels> beat {}, perSecond {}, start {}; // each lane's own clock; start = its position when the song began
+    std::array<bool, kCodeChannels> used {};       // the last channel is the master
+};
+// Where the song is, for looking ahead from outside the audio thread.
+struct SongPlace { bool running = false; juce::uint32 epoch = 0; int pattern = 0, pos = 0; bool songMode = false; double free = 0, perSecond = 0; std::array<double, kTracks> local {}, shift {}, speed {}; }; // shift: a lane's code clock minus its place in the pattern; speed: its lines for each of the master's
+struct CodeCue { int track = 0, clip = 0; double line = 0; }; // line: on the lane's code clock, which never goes back while the song plays
+std::vector<CodeCue> cuesAhead (const Song&, const SongPlace&, double seconds);
+struct CodeSource
+{
+    static constexpr int kBlock = 64;
+    virtual ~CodeSource() = default;
+    // in and out: two channels per track, then two for the master. A channel nobody needs is null.
+    // live: the audio input. Pads that code plays go into `hits`, up to maxHits; returns how many.
+    struct PadHit { int offset = 0, pad = 0, velocity = 100, track = -1; bool on = true; };
+    static constexpr int kMaxHits = 64;
+    virtual int run (const float* const* in, float* const* out, const float* const* live, const CodeClock&, PadHit* hits) = 0;
+    // A drum pad whose sound is code: offset is within the next block.
+    virtual void padOn (int /*offset*/, int /*track*/, int /*slot*/, int /*pad*/, float /*level*/, float /*note*/, float /*pan*/) {} virtual void padOff (int /*offset*/, int /*slot*/, int /*pad*/, bool /*cut*/) {}
+};
+
+// Plays the library synths, a block of 64 at a time, on the audio thread.
+struct SynthHost
+{
+    static constexpr int kBlock = 64; virtual ~SynthHost() = default;
+    virtual void on (int offset, int track, int id, int synth, float note, float level, float pan, const float* values, int n) = 0; virtual void off (int offset, int id) = 0; virtual void kill (int offset, int id) = 0; virtual void set (int id, int synth, int param, float value) = 0;
+    virtual void run (float* const* out) = 0;         // two channels per track; one nobody needs is null
+};
+
+// A running plug-in. It is always run in blocks of 64 samples, whatever the engine is doing.
+struct PluginBox
+{
+    static constexpr int kBlock = 64; virtual ~PluginBox() = default;
+    virtual void midi (int offset, int status, int a, int b) = 0;      // for the next block
+    virtual void run (float* l, float* r, double bpm, double beat, bool playing) = 0; // an effect changes them, an instrument fills them
+    virtual void set (int knob, float v) = 0; virtual int latency() const = 0;
+    int track = -1; std::array<std::atomic<float>, kPlugKnobs> sent {}; // sent: what each knob was last set to, by us or by its own window
+};
+struct PluginShelf { virtual ~PluginShelf() = default; virtual std::shared_ptr<PluginBox> box (int id) = 0; }; // message thread
+
+class Engine
+{
+public:
+    Engine();
+    void prepare (double rate, int block);
+    void setShelf (PluginShelf* s) { shelf = s; }  // message thread; before setSong
+    int latencyOf (const Song&) { const juce::ScopedLock bl (buildLock); return lastLatency; } // message thread: of the song last set
+    void setSong (SongPtr);                       // message thread
+    void process (juce::AudioBuffer<float>& out, const juce::AudioBuffer<float>& in,
+                  const juce::MidiBuffer& midi, const HostInfo& host);
+    // More keyboards, each with its own place to play: set these before process().
+    // Which pad of a rack each key of the controller plays: by channel * 128 + note, -1 for none. It belongs to the controller, not to a rack,
+    // so a rack's patterns stay as they are when it changes.
+    std::array<std::atomic<int>, 2048> padMap; std::atomic<int> rawHit { -1 }, rawCount { 0 }, rawFrom { -1 }; juce::MidiBuffer padScratch;
+    void mapPads (juce::MidiBuffer& hardware, int inst, int from, bool mapped); // audio thread, before process
+    struct Player { const juce::MidiBuffer* midi = nullptr; int track = -1, inst = -1; }; std::array<Player, 8> players; int numPlayers = 0; // track -1: the selected one
+    std::array<std::atomic<juce::uint32>, kPads> padLit {}; std::atomic<int> heardNote { -1 }, heardCount { 0 }, litSlot { -1 }; // for the rack's lights and for learning pads
+
+    // Commands (any thread)
+    void play (double fromLine = 0) { startLine = fromLine; command = 1; }
+    void stop() { command = 2; }
+    void panic() { panicFlag = true; }
+
+    std::atomic<bool> playing { false }, recording { false }, songMode { false }, quantise { true }, metronome { false };
+    std::atomic<bool> ringOut { false };              // on Stop, let sent audio finish (used by export)
+    std::atomic<int> editPattern { 0 }, seqPos { 0 }, midiTrack { 0 }, currentInst { 0 }, recordLatency { 0 };
+    std::array<std::atomic<bool>, kTracks> armed {}, monitor {}; // armed: recording goes to the twinlane, not the note lane
+    std::array<std::atomic<int>, kTracks> touched {};  // bit per param: a hand is on the knob
+
+    SongPlace whereNow() { const juce::SpinLock::ScopedLockType l (placeLock); return place; }
+    std::array<std::atomic<float>, kLfos> lfoValue {}, lfoPlace {}; // each LFO now: its height, and how far through its cycle
+    std::array<std::atomic<int>, 8> heldKeys {};       // effect knobs under a hand, by automation number
+
+    // Sample recorder: raw audio out through a FIFO; the message thread trims and files it.
+    enum CaptureSource { fromInput, fromOutput };
+    std::atomic<bool> capturing { false }; std::atomic<int> captureSource { fromInput }, captureActive { fromInput }; // the setting, and what this recording uses
+    std::atomic<double> captureLine { -1 }, captureLinc { 0 }; std::atomic<int> capturePattern { 0 };
+    int readCapture (std::vector<float>& l, std::vector<float>& r); // message thread; returns frames read
+
+    void setHost (std::shared_ptr<SynthHost>);         // the same for the library synths
+    void setCode (std::shared_ptr<CodeSource>);        // message thread; null turns it off
+    static constexpr double kCodeLead = 0.2;           // seconds of notice that code gets before the song starts
+
+    void audition (SamplePtr, bool again = false);                         // message thread; null stops it
+    std::atomic<float> auditionGain { 0.7f }; std::atomic<bool> auditioning { false }, auditionLoop { false }; std::atomic<double> auditionAt { 0 };
+
+    // Read-outs for the interface
+    std::atomic<double> masterLine { 0 }, linesPerSample { 0 };
+    std::array<std::atomic<double>, kTracks> trackLine {}, trackBpm {};
+    std::array<std::atomic<float>, kTracks> level {};
+    std::array<std::atomic<float>, kGroups> groupLevel {};
+    std::atomic<float> masterLevel { 0 }, inputLevel { 0 }; std::array<std::atomic<float>, 2> masterPeak {};
+    // The last second or so of the master channel, for the scopes. One writer, any number of readers.
+    static constexpr int kTap = 1 << 16; std::array<std::array<std::atomic<float>, kTap>, 2> tap {}; std::atomic<juce::int64> tapped { 0 };
+    void dropCode();                                   // message thread: frees a server the audio thread has let go
+    std::array<std::array<std::atomic<float>, kParams>, kTracks> live {};
+
+    bool popNote (NoteEvent&);
+    bool popCc (CcEvent&);
+
+    static constexpr int kTakes = kTracks * 3;
+    std::array<std::atomic<Take*>, kTakes> takes {};
+    void ensureTakes (int needed, int frames);    // message thread, before recording starts
+    double sampleRate() const { return rate; }
+
+private:
+    struct Shape { bool on = false; float cut = 1, dec = 1, pan = 0, bend = 0, env = 1, z[4] {}; double life = 0; }; // a step's own sound
+    struct Voice
+    {
+        bool active = false, looping = false, dying = false;
+        int col = -1, note = 0, stage = 0, dir = 1;
+        InstPtr inst; const SampleData* data = nullptr; int pad = -1, slot = -1; // data is owned by inst; pad, slot: which pad of which rack
+        float attack = 0, decay = 0, sustain = 1, release = 0; int loop = loopOff; bool oneShot = true;
+        double pos = 0, inc = 1, start = 0, end = 0, ls = 0, le = 0;
+        float gain = 1, env = 0, fade = 1;
+        juce::int64 age = 0; Shape shape;
+    };
+    struct Event { int offset, type, col, note, inst, vol, slice; float startOfs; bool reverse; Step step {}; }; // type 0 on, 1 off, 2 cut, 3 pad on, 4 pad let go, 5 pads cut (vol: choke number, note: pad)
+    struct Split { juce::int64 time; double line; int pattern; };
+    struct Tail { bool on = false, dying = false; Clip clip; double line = 0; float fade = 1; }; // a clip still sounding after its pattern ended
+    static constexpr int kLibParams = 48; struct LibVoice { int id = 0, inst = -1, col = -1, note = 0, synth = 0; bool active = false, held = false; juce::int64 age = 0; double life = 0; std::array<float, kLibParams> v {}; int pad = -1, plugNote = 0; };
+    struct TrackState
+    {
+        double local = 0, scan = 0, linc = 0; // the lane's own clock, in lines
+        juce::uint32 pass = 0;
+        std::array<Event, 512> events; int numEvents = 0;
+        std::array<Voice, 20> voices; std::vector<SynthVoice> synths { 8 }; std::array<Shape, 8> shapes; std::array<LibVoice, 24> libs; bool libHere = false; float lastPitch = 0; bool everPlayed = false;
+        std::array<Cell, kCols> last;
+        StripFilter filter; Space space; bool used = false;
+        double from = 0; float sendGain = 0; // position and fader at the start of this segment
+        float gL = -1, gR = -1; // -1: jump straight to the first value, so an opening hit keeps its attack
+        double speed = 1; long speedLine = -1; double codeLines = 0; float codeGain = -1;
+        long skipLine = -1; std::bitset<128> skipNotes;
+        Take* take = nullptr;
+        bool recActive = false;
+        std::array<Tail, 12> tails; long lap = 0; int laps = 0; // laps: ends of the lane passed since play
+        std::array<Split, 8> splits; int numSplits = 0;
+    };
+
+    void locate (double absLines, int blockSize);
+    double laneInc (int t) const;
+    void stopNow(); void followSpeed (int t); void runCode(); void startCode (bool now); void applyShape (Shape&, const float* l, const float* r, float* toL, float* toR, int n) const; static void setShape (Shape&, const Step&);
+    void segment (juce::AudioBuffer<float>& out, const juce::AudioBuffer<float>& in, const juce::MidiBuffer&, int pos, int n, double endsAt);
+    void renderTrack (int t, juce::AudioBuffer<float>& out, const juce::AudioBuffer<float>& in, int pos, int n, double endsAt);
+    void collect (int t, const PatternTrack&, int len, double scanEnd, double linc, int n);
+    void addEvent (int t, Event); void begin (Voice&, const InstPtr&, const SampleData&, const Event&, double startParam);
+    void fire (TrackState&, const Event&, float startParam);
+    void renderVoice (Voice&, float* l, float* r, int n, double pitch);
+    void fireSynth (TrackState&, const Event&, int inst);
+    void renderSynths (int t, const PatternTrack&, const juce::AudioBuffer<float>& in, int inPos, float* l, float* r, int n, double line, double linc, float bend);
+    void renderClips (int t, int pattern, double local, double linc, float* l, float* r, int n);
+    void renderTails (int t, double linc, float* l, float* r, int n);
+    void carry (int t, const Pattern&, double line); // hand clips that run past the end to the tails
+    void chaseTails (int t);
+    void record (int t, const float* l, const float* r, int n, int len, double linc);
+    void beginTake (int t, const Split&, double linc);
+    void endTake (int t);
+    void buildGraph (Graph&);
+    void values (const Node&, const PatternTrack*, double line, float* v) const;
+    void returnValues (const Node&, int offset, float* v) const;
+    void runLane (int t, const PatternTrack&, float* l, float* r, int offset, int n, double line, double linc, float gainFrom, float gainTo);
+    void runBus (const std::vector<Node>&, int chain, float* l, float* r, int offset, int i, int n, float sendGain);
+    void renderGroups (juce::AudioBuffer<float>& out, int pos, int n);
+    void renderReturns (juce::AudioBuffer<float>& out, int pos, int n);
+    bool held (int key) const { for (auto& h : heldKeys) if (h == key) return true; return false; }
+    struct LfoState { double lines = 0; float value = 0; bool fresh = true, done = false; std::vector<float> now; }; std::array<LfoState, kLfos> lfoState; int tick = 0; // now: a value for every 32 samples of this segment
+    void runLfos (int n), placeLfos (bool started); void applyLfo (int track, int firstKey, int count, float* v) const; // turns v, whose controls are numbered from firstKey
+    float busLevel (int key, float level, int offset) const; int lfoTicks = 1; float* fxRear[2] {}; bool fxRearUsed = false; // for the Stereo effect: where the back speakers' share goes
+    SongPlace place; juce::SpinLock placeLock;
+    int currentPattern() const;
+    double master() const { return inc * rate * 60.0 / song->lpb; }
+
+    double rate = 44100;
+    SongPtr song, latest; GraphPtr graph, pending;
+    juce::CriticalSection buildLock; std::map<int, std::shared_ptr<Device>> devices;
+    std::vector<std::pair<SamplePtr, std::shared_ptr<const CabIR>>> irs; std::vector<std::shared_ptr<const SynthPlan>> plans;
+    SamplePtr clip, nextClip; bool hasNextClip = false; double clipPos = 0;
+    juce::AudioBuffer<float> post, sends[kReturns]; juce::AudioBuffer<float> groupBus[kGroups]; std::array<float, kGroups> groupGain { -1, -1, -1, -1, -1, -1, -1, -1 };
+    std::array<float, kReturns> returnGain { -1, -1, -1, -1 };
+    juce::AbstractFifo capFifo { 1 << 19 }; juce::AudioBuffer<float> capBuf { 2, 1 << 19 }; bool wasCapturing = false;
+    bool hasPending = false;
+    juce::SpinLock swapLock;
+    std::vector<std::shared_ptr<const void>> keep; // stops the audio thread ever freeing memory
+    std::vector<std::unique_ptr<Take>> takeStore;
+
+    std::array<TrackState, kTracks> tracks;
+    struct Live { int offset, note, velocity, track, inst; bool on; }; std::array<Live, 256> live_; int numLive = 0; // notes played by hand in this segment
+    std::array<std::bitset<128>, 9> pedalled; std::array<bool, 9> pedal {}; std::array<std::array<bool, kPads>, kMaxInst> padOn {}; std::array<CodeSource::PadHit, CodeSource::kMaxHits> codeHits; int numCodeHits = 0;
+    void gather (int t, int n, double endsAt); void routePads (int t); int padTurn (int slot, int pad, int layers) { return (int) (turns[(size_t) slot][(size_t) pad]++ % (unsigned) layers); } std::array<std::array<unsigned, kPads>, kMaxInst> turns {}; void hitPad (int t, int offset, int slot, int pad, int vel, const Step&); void letGo (int offset, int slot, int pad); void readLive (const juce::MidiBuffer&, int pos, int n);
+    double free = 0, absLines = 0, inc = 0; // free = lines since the pattern (or loop) began
+    juce::int64 clock = 0; juce::uint32 seed = 1;
+    std::atomic<int> command { 0 };
+    std::atomic<double> startLine { 0 };
+    std::atomic<bool> panicFlag { false };
+    bool hostWasPlaying = false;
+    double clickPhase = 0, clickEnv = 0, clickFreq = 1000;
+    PluginShelf* shelf = nullptr; bool hosting = false; int lastLatency = 0; std::array<std::shared_ptr<Graph::Line>, kTracks> delayLines_; void libOff (int offset, LibVoice&); void libKill (int offset, LibVoice&); void runPlugins();
+    std::shared_ptr<SynthHost> synthHost, nextHost; bool hasNextHost = false; unsigned hostBlock = 0; int hostPos = 0, libId = 1 << 24; juce::AudioBuffer<float> hostOut { kTracks * 2, SynthHost::kBlock }; int hostAt (int offset) const { return std::min (SynthHost::kBlock - 1, hostPos + offset); }
+    void fireLib (int t, const Event&, int inst, const LibPatch&, float note, float level, float pan, int pad = -1); void renderLibs (int t, const PatternTrack&, float* l, float* r, int n, double line, double linc); void letLibsGo (TrackState&, bool now); float libValue (const Instrument&, int inst, int param, const PatternTrack*, double line) const;
+    std::shared_ptr<CodeSource> code, nextCode; bool hasNextCode = false; CodeClock codeClock; int codePos = 0, lead = 0; double masterLines = 0; float masterGain = -1, masterCode = -1;
+    void renderMaster (juce::AudioBuffer<float>& out, int pos, int n); void mixCode (int channel, float& gain, float to, float* l, float* r, int n, float* tapeL = nullptr, float* tapeR = nullptr);
+    juce::AudioBuffer<float> codeIn { kCodeChannels * 2, CodeSource::kBlock }, codeWas { kCodeChannels * 2, CodeSource::kBlock }, codeOut { kCodeChannels * 2, CodeSource::kBlock }, codeLive { 2, CodeSource::kBlock }, codeLiveWas { 2, CodeSource::kBlock };
+    juce::AudioBuffer<float> work;
+
+    juce::AbstractFifo noteFifo { 512 }, ccFifo { 512 };
+    std::array<NoteEvent, 512> noteBuf; std::array<CcEvent, 512> ccBuf;
+};
+
+// Offline rendering, used for bouncing and export.
+std::function<std::shared_ptr<PluginShelf> (const Song&, double rate)>& offlineShelf(); // copies of the song's plug-ins for an export
+juce::AudioBuffer<float> renderOffline (SongPtr, double rate, bool songMode, int pattern, juce::int64 frames, juce::int64 tail = 0, int channels = 2); // 6 channels: 5.1
+bool usesPlugins (const Song&); bool usesTails (const Song&);
+double songLines (const Song&);
+double samplesPerLine (const Song&, double rate);
+struct Bounce { juce::AudioBuffer<float> audio; std::shared_ptr<std::vector<Clip::Warp>> warp; };
+Bounce bounceTriggers (const Song&, int pattern, int track, double rate); // dry, one pass of the lane
+} // namespace tl

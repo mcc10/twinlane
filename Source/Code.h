@@ -1,0 +1,60 @@
+#pragma once
+#include "Engine.h"
+#include <mutex>
+#include <thread>
+class ScServer;
+
+namespace tl
+{
+// The ( block ) that a line is in: a bracket that starts a line, up to the one that closes it. Empty if there is none.
+juce::String codeBlockAt (const juce::String& code, int line);
+juce::String codeToRun (const juce::String& code, int line, int& fromLine, int& toLine); // what Run runs there
+
+// A drum pad played by a message. pad and track count from 0 here; time is OSC time, 0 for at once.
+struct PadCall { juce::int64 time = 0; int pad = 0, velocity = 100, track = -1; bool on = true; };
+// Takes those messages out of an OSC packet into `found` and returns the rest of it.
+juce::MemoryBlock takePads (const char* data, int size, juce::int64 time, std::vector<PadCall>& found, int depth = 0);
+
+// SuperCollider beside the song. The sound server is built in and runs on Twinlane's audio
+// thread; the language (sclang) comes from the user's own SuperCollider and runs as a helper program.
+class CodeBridge
+{
+public:
+    enum State { off, starting, ready, missing, failed };
+    enum Cell { stopped, queued, playing, armed, broken, waiting }; // waiting: code from a file that nobody has allowed yet
+
+    explicit CodeBridge (Engine& e) : engine (e) {}
+    ~CodeBridge() { shutdown(); }
+
+    void start (double sampleRate);     // message thread, like everything here
+    void shutdown();
+    static juce::Array<juce::File> helpFolders(); juce::StringArray sampleNames() const { juce::StringArray n; for (auto& x : sent) n.add (x.first); return n; }
+    bool triedPlain = false; bool withPlugins = true; // sc3-plugins' classes beside the user's own
+    juce::File config; juce::Time configTime; int polls = 0; void keepConfig();
+    void run (int channel, int row, const juce::String& code, bool armOnly = false);
+    void makeReady (int c, int row, const juce::String& code), cue (juce::uint32 epoch, int c, int row, double beat); // for clips that steps start: read ahead, then started on a beat; row -1 stops
+    std::map<std::pair<int, int>, juce::String> readied;
+    void stop (int channel, int row);
+    void eval (const juce::String& code);
+    void compileDef (int id, const juce::String& code, const juce::File& out); std::function<void (int id, bool ok, juce::String text)> onDef;
+    void sendPad (int slot, int pad, const juce::String& code); // makes a pad's code ready to be hit
+    std::map<std::pair<int, int>, juce::String> padCode, padErrors; // what each pad was last given; and what was wrong with it
+    void sendSamples (const Song&);     // each sample instrument, by name, for \type, \sample
+    void poll();                        // call often: collects what the language said
+
+    State state = off; juce::String version, problem;
+    std::array<std::array<int, kCodeRows>, kCodeChannels> cells {}; std::array<std::array<juce::String, kCodeRows>, kCodeChannels> errors;
+    juce::String log; int logCount = 0; // logCount goes up whenever the log changes
+    int quantBars = 1;
+    std::function<void()> onReady, onChange;
+    double rate = 0;
+
+    static juce::File findLanguage();   // sclang, or a file that does not exist
+    static juce::File& chosenLanguage(); // set by the user; wins over the search
+
+private:
+    struct Session; std::shared_ptr<Session> session; Engine& engine;
+    std::map<juce::String, std::pair<const void*, juce::File>> sent; juce::File folder; int fileCount = 0; juce::uint32 startedAt = 0;
+    void line (const juce::String&); juce::File write (const juce::String&);
+};
+} // namespace tl

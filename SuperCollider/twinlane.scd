@@ -1,0 +1,396 @@
+// Twinlane's side of SuperCollider. Twinlane starts sclang with this file and sends it OSC.
+// The clip launcher, the sample events and the cc_ sounds follow the user's own codeclips.scd.
+(
+var port = "TWINLANE_PORT".getenv.asInteger, key = "TWINLANE_KEY".getenv.asSymbol;
+var channels = 33, master = 32, clips = 4, fxRow = 4, beatsPerBar = 4;
+var outs = channels * 2, ins = outs + 2;                 // the first pair of inputs is the audio input
+var chans, shared = Environment.new, pool = IdentityDictionary.new, defCount = 0;
+var epoch = -1, running = false, quantBars = 1, masterGroup, options, tell, evalCode, make, prepare, start, launch;
+var setClock, stop, applyFx, busOf, dryOf, makeGroups, regionOf, receive, cue;
+
+// Channel 32 is the master and sits on outputs 0 and 1, so a plain { }.play goes there.
+busOf = { |c| if(c == master) { 0 } { c * 2 + 2 } };
+dryOf = { |c| outs + 2 + busOf.(c) };
+
+// Lines that start with @tl are for Twinlane, not for the reader.
+tell = { |what, c, row, text = ""| ("@tl % % % %".format(what, c, row, text.asString.split(Char.nl)[0])).postln };
+
+options = ServerOptions.new;
+options.numOutputBusChannels = outs; options.numInputBusChannels = ins;
+options.numAudioBusChannels = 1024; options.numControlBusChannels = 16384;
+options.numBuffers = 1024; options.maxNodes = 4096; options.maxSynthDefs = 4096; options.maxLogins = 8;
+options.memSize = 131072; options.numWireBufs = 512;
+s = Server.remote(\twinlane, NetAddr("127.0.0.1", port), options);
+Server.default = s;
+s.latency = 0.1;
+
+// ---------- samples: every sample in Twinlane's instrument list, by name ----------
+regionOf = { |smp, slice|
+	var a = smp[\trim][0], b = smp[\trim][1], pts;
+	if(slice.isNil) { [a, b] } {
+		pts = [a] ++ smp[\slices].select { |x| x > a and: { x < b } } ++ [b];
+		slice = slice.asInteger.mod(pts.size - 1);
+		[pts[slice], pts[slice + 1]]
+	}
+};
+Event.addEventType(\sample, { |server|
+	var tempo = thisThread.clock.tempo, group = ~group.asControlInput, out = ~out;
+	var bundle = [~sample, ~slice, ~rate ? 1, ~pitch ? 0, ~amp.value, ~pan.value, ~offset ? 0].flop.collect { |args|
+		var name, slice, rate, pitch, amp, pan, offset, smp, region, len, begin, secs;
+		#name, slice, rate, pitch, amp, pan, offset = args;
+		smp = pool[name.asSymbol];
+		if(smp.isNil) { ("No sample called " ++ name ++ ". There are: " ++ pool.keys.asArray.sort.join(", ")).postln; nil } {
+			region = regionOf.(smp, slice);
+			rate = rate * pitch.midiratio;
+			~loopBeats !? { rate = rate * ((smp[\trim][1] - smp[\trim][0]) / smp[\sr]) / (~loopBeats / tempo) };
+			len = (region[1] - region[0]) * (1 - offset.clip(0, 0.999));
+			begin = if(rate < 0) { region[0] + len - 1 } { region[1] - len };
+			secs = len / smp[\sr] / rate.abs.max(0.001);
+			if((~cut ? true) != false) { secs = min(secs, ~dur.value.asFloat * (~stretch.value ? 1) / tempo) };
+			[\s_new, \cc_sample, server.nextNodeID, 0, group, \out, out, \buf, smp[\buf].bufnum, \rate, rate,
+				\start, begin, \secs, secs, \amp, amp, \pan, pan, \attack, ~attack ? 0.001, \release, ~release ? 0.005]
+		}
+	}.reject(_.isNil);
+	if(bundle.size > 0) { ~schedBundleArray.value(~lag, ~timingOffset, server, bundle, ~latency) };
+});
+
+// ---------- drum rack ----------
+// Pbind(\type, \pad, \pad, Pseq([1, 5, 2, 5], inf), \dur, 0.5, \velocity, 100).play
+// The same as an OSC message, from any code:  s.addr.sendMsg("/twinlane/pad", 1, 100)
+// \track sends it to a track by number; without it a pad plays on its own track.
+Event.addEventType(\pad, { |server|
+	var hits = [~pad ? 1, ~velocity ? 100, ~track ? 0].flop.collect { |x| ["/twinlane/pad", x[0].asInteger, x[1].asInteger, x[2].asInteger] };
+	var offs = [~pad ? 1].flop.collect { |x| ["/twinlane/padoff", x[0].asInteger] };
+	~schedBundleArray.value(~lag, ~timingOffset, server, hits, ~latency);
+	~schedBundleArray.value(~lag, ~sustain.value.asFloat + ~timingOffset, server, offs, ~latency);
+});
+
+// ---------- channels ----------
+makeGroups = {
+	masterGroup = Group.tail(s.defaultGroup);
+	chans.do { |ch, c|
+		ch[\group] = if(c == master) { masterGroup } { Group.before(masterGroup) };
+		ch[\src] = Group.head(ch[\group]);
+		ch[\fxGroup] = Group.after(ch[\src]);
+		ch[\fx] = nil; ch[\synth] = nil;
+		ch[\env].use { ~group = ch[\src] };
+	};
+};
+
+evalCode = { |c, code|
+	var func, result, err;
+	func = code.compile;
+	if(func.isNil) { err = "Syntax error. The lines above say where" } {
+		try { chans[c][\env].use { result = func.value } } { |e| err = e.errorString; e.reportError };
+	};
+	[result, err]
+};
+
+// Turns a clip's text into something that can start on a beat.
+prepare = { |c, code|
+	var ch = chans[c], res, err, name;
+	#res, err = evalCode.(c, code);
+	if(err.isNil and: { res.isKindOf(Pattern).not } and: { res.isKindOf(Function).not }) {
+		err = "A clip must end in a pattern or a function. This one gave: " ++ res.class;
+	};
+	if(err.isNil and: { res.isKindOf(Function) } and: { res.def.argNames.notNil } and: { res.def.argNames[0] == \in }) {
+		err = "{ |in| ... } changes a channel's sound, so it belongs in the FX cell";
+	};
+	if(err.isNil and: { res.isKindOf(Function) }) {
+		name = ("tl_clip" ++ (defCount = defCount + 1)).asSymbol;
+		try {
+			SynthDef(name, { |out|
+				var sig = ch[\env].use { SynthDef.wrap(res) }.asArray.flat;
+				var env = EnvGen.kr(Env.asr(0.02, 1, 0.1), \tlgate.kr(1), doneAction: 2);
+				sig = sig.collect { |x| if(x.rate == \audio) { x } { K2A.ar(x) } };
+				if(sig.size < 2) { sig = sig[0] ! 2 };
+				Out.ar(out, sig.keep(2) * env);
+			}).add;
+		} { |e| err = e.errorString };
+	};
+	[res, name, err]
+};
+
+stop = { |c|
+	var ch = chans[c];
+	ch[\token] = ch[\token] + 1;                     // cancels a launch that is still waiting
+	ch[\player] !? { ch[\player].stop };
+	ch[\synth] !? { ch[\synth].set(\tlgate, 0) };
+	ch[\player] = nil; ch[\synth] = nil;
+};
+
+// Starts a prepared clip on the given beat of its channel's own clock, in place of the old one.
+start = { |c, row, made, beat|
+	var ch = chans[c], res = made[0], name = made[1], token = ch[\token] + 1, clock = ch[\clock];
+	ch[\token] = token;
+	clock.schedAbs(beat - 0.02, {
+		if(ch[\token] == token) {
+			var secs = clock.beats2secs(beat), player;
+			ch[\player] !? { ch[\player].stop }; ch[\player] = nil;
+			if(res.isKindOf(Pattern)) {
+				ch[\synth] !? { ch[\synth].set(\tlgate, 0) }; ch[\synth] = nil;
+				player = EventStreamPlayer(Penvir(ch[\env], res).asStream,
+					Event.default.copy.put(\out, busOf.(c)).put(\group, ch[\src]));
+				ch[\player] = player;
+				clock.schedAbs(beat, { if(ch[\player] === player) { player.play(clock, false, 0) }; nil });
+			} {
+				s.makeBundle(s.latency + (secs - thisThread.seconds), {
+					ch[\synth] !? { ch[\synth].set(\tlgate, 0) };
+					ch[\synth] = Synth.head(ch[\src], name, [\out, busOf.(c)]);
+				});
+			};
+			tell.("playing", c, row);
+		};
+		nil
+	});
+};
+
+// A step in the song says: this clip on this beat, or silence (row -1). Twinlane sends it a little early.
+// Several may be waiting at once, so they do not cancel each other as launches do; stopping the song cancels them all.
+cue = { |ep, c, row, beat, tries = 0|
+	var ch = chans[c], clock = ch[\clock], made, gen = ch[\gen];
+	if(ep != epoch) {
+		if(ep > epoch and: { tries < 60 }) { SystemClock.sched(0.005, { cue.(ep, c, row, beat, tries + 1); nil }) };  // the song's start has not been heard of here yet
+	} {
+		made = if(row >= 0) { ch[\cues][row] };
+		if(row < 0 or: { made.notNil }) {
+			clock.schedAbs(beat - 0.021, {
+				if(epoch == ep and: { running } and: { ch[\gen] == gen }) {
+					if(row >= 0) { start.(c, row, made, beat) } {
+						ch[\token] = ch[\token] + 1;
+						ch[\player] !? { ch[\player].stop }; ch[\player] = nil;
+						s.makeBundle(s.latency + (clock.beats2secs(beat) - thisThread.seconds), { ch[\synth] !? { ch[\synth].set(\tlgate, 0) } });
+						ch[\synth] = nil; tell.("stopped", c, -1);
+					};
+				};
+				nil
+			});
+		};
+	};
+};
+
+launch = { |c, row, code, armOnly = false|
+	var ch = chans[c], made = prepare.(c, code), beat;
+	if(made[2].notNil) { tell.("error", c, row, made[2]) } {   // a broken edit never stops what is playing
+		ch[\want] = row; ch[\made] = made;
+		if(armOnly.not) {
+			beat = ch[\clock].beats + 0.05;
+			if(running and: { quantBars > 0 }) { beat = beat.roundUp(quantBars * beatsPerBar) };
+			tell.("queued", c, row);
+			start.(c, row, made, beat);
+		} { tell.("armed", c, row) };
+	};
+};
+
+applyFx = { |c, code|
+	var ch = chans[c], res, err, name, old;
+	#res, err = evalCode.(c, code);
+	if(err.isNil and: { res.isKindOf(Function).not }) { err = "FX must be a function: { |in| ... }" };
+	if(err.isNil) {
+		name = ("tl_fx" ++ (defCount = defCount + 1)).asSymbol;
+		try {
+			// Twinlane adds the untouched sound itself, so this sends the difference.
+			SynthDef(name, { |bus, dryBus|
+				var made = In.ar(bus, 2), dry = In.ar(dryBus, 2), wet, env;
+				wet = ch[\env].use { SynthDef.wrap(res, prependArgs: [made + dry]) }.asArray.flat;
+				wet = wet.collect { |x| if(x.rate == \audio) { x } { K2A.ar(x) } };
+				if(wet.size < 2) { wet = wet[0] ! 2 };
+				env = EnvGen.kr(Env.asr(0.05, 1, 0.05), \tlgate.kr(1), doneAction: 2);
+				ReplaceOut.ar(bus, made + ((Sanitize.ar(wet.keep(2)) - dry - made) * env));
+			}).add;
+		} { |e| err = e.errorString };
+	};
+	if(err.notNil) { tell.("error", c, fxRow, err) } {
+		fork {
+			s.sync; old = ch[\fx];
+			old !? { old.set(\tlgate, 0) };
+			ch[\fx] = Synth.head(ch[\fxGroup], name, [\bus, busOf.(c), \dryBus, dryOf.(c)]);
+			tell.("playing", c, fxRow);
+		};
+	};
+};
+
+// This clock reads `beat` at `secs`, and runs on from there.
+setClock = { |clock, tempo, beat, secs|
+	clock.setTempoAtSec(tempo, secs);
+	clock.beats = beat + ((thisThread.seconds - secs) * tempo);
+};
+
+// ---------- messages from Twinlane ----------
+receive = { |path, func|
+	OSCdef(path, { |msg, time, addr| if(msg[1] == key) { func.(msg.drop(2), time) } }, path).permanent = true;
+};
+
+make = {
+	chans = channels.collect { |c|
+		var ch = IdentityDictionary.new;
+		ch[\clock] = TempoClock(2).permanent_(true);
+		ch[\token] = 0; ch[\gen] = 0; ch[\cues] = IdentityDictionary.new;
+		ch[\env] = Environment.new;
+		ch[\env].use {
+			~track = c; ~bus = Bus(\audio, busOf.(c), 2, s); ~clock = ch[\clock]; ~song = shared;
+			~buf = { |name| pool[name.asSymbol] !? { pool[name.asSymbol][\buf] } };
+		};
+		ch
+	};
+	chans.do { |ch| ch[\env].use { ~master = chans[master][\clock] } };
+	TempoClock.default = chans[master][\clock];
+	makeGroups.value;
+
+	// The song's clocks. `time` is exactly when this beat is heard; code works s.latency ahead of that.
+	receive.('/tl/clock', { |m, time|
+		var now = m[0], was = running, at = time - s.latency;
+		quantBars = m[2];
+		m.drop(3).clump(4).do { |q|
+			chans[q[0].asInteger] !? { |ch| if(q[2] > 0) { setClock.(ch[\clock], q[2], q[1], at) } };
+		};
+		if(now != epoch) {
+			epoch = now; running = m[1] > 0;
+			chans.do { |ch, c| if(was or: { running }) { stop.(c) } };
+			if(running.not) {                       // Stop means silence, not "after this note"
+				chans.do { |ch| ch[\src].set(\gate, 0, \tlgate, 0, \ccgate, 0) };
+				SystemClock.sched(0.12, { if(epoch == now) { chans.do { |ch| ch[\src].freeAll } }; nil });
+			};
+			if(running) {
+				m.drop(3).clump(4).do { |q|
+					var ch = chans[q[0].asInteger];
+					if(ch[\want].notNil and: { ch[\made].notNil }) { start.(q[0].asInteger, ch[\want], ch[\made], q[3]) };
+				};
+			};
+		};
+	});
+	receive.('/tl/run', { |m|
+		var c = m[0], row = m[1], code = File.readAllString(m[3].asString);
+		AppClock.sched(0, { if(row == fxRow) { applyFx.(c, code) } { launch.(c, row, code, m[2] > 0) }; nil });
+	});
+	receive.('/tl/ready', { |m|                         // a clip that steps in the song start: read once, ahead of time
+		var c = m[0], row = m[1], code = File.readAllString(m[2].asString);
+		AppClock.sched(0, { var made = prepare.(c, code); if(made[2].notNil) { tell.("error", c, row, made[2]) } { chans[c][\cues][row] = made; tell.("cueready", c, row) }; nil });
+	});
+	receive.('/tl/cue', { |m| cue.(m[0], m[1], m[2], m[3]) });
+	receive.('/tl/stop', { |m|
+		var ch = chans[m[0]];
+		ch[\gen] = ch[\gen] + 1;
+		if(m[1] == fxRow) { ch[\fx] !? { ch[\fx].set(\tlgate, 0) }; ch[\fx] = nil } { stop.(m[0]); ch[\want] = nil; ch[\made] = nil };
+		tell.("stopped", m[0], m[1]);
+	});
+	receive.('/tl/eval', { |m|                          // the big terminal: a line, a selection or a ( block )
+		var code = File.readAllString(m[0].asString);
+		AppClock.sched(0, { code.interpretPrint; nil });
+	});
+	receive.('/tl/pad', { |m|                           // a drum pad's own code: { |freq, amp| ... } or a SynthDef, made ready so that a hit is instant
+		var slot = m[0], pad = m[1], name = ("tl_pad_" ++ slot ++ "_" ++ pad).asSymbol, func, made, err;
+		func = File.readAllString(m[2].asString).compile;
+		if(func.isNil) { err = "Syntax error. The log says where" } {
+			try { made = func.value;
+				if(made.isKindOf(Symbol)) {      // \mykick: a SynthDef made elsewhere, in the pool or a terminal
+					var desc = SynthDescLib.global.at(made); if(desc.isNil or: { desc.def.isNil }) { Error("There is no SynthDef called " ++ made ++ " yet").throw };
+					made = desc.def.copy;   // it is given the pad's own name below, so the original stays as it is
+				};
+				made = case
+				{ made.isKindOf(SynthDef) } { made.name = name.asString; made }
+				{ made.isKindOf(Function) } {
+					SynthDef(name, { |out = 0, tlpan = 0, tlamp = 0.5|
+						var sig = SynthDef.wrap(made), named = made.def.argNames ? #[];
+						if(sig.isKindOf(UGen).not and: { sig.isKindOf(Collection).not }) { Error("The function should give back a sound").throw };
+						sig = sig.asArray.flat; sig = if(sig.size > 1) { Balance2.ar(sig[0], sig[1], tlpan) } { Pan2.ar(sig[0], tlpan) };
+						if(named.includes(\amp).not) { sig = sig * tlamp };
+						DetectSilence.ar(sig.asArray.sum + Line.ar(1, 0, 0.02), 0.0003, 0.2, doneAction: 2);     // ends by itself once it is quiet
+						Out.ar(out, sig);
+					})
+				} { Error("Give a function such as { |freq, amp| ... } or a SynthDef").throw };
+				made.add;
+			} { |e| err = e.errorString; e.reportError };
+		};
+		tell.(if(err.isNil) { "padok" } { "paderror" }, slot, pad, err ? "");
+	});
+	receive.('/tl/def', { |m|                           // one of the user's own SynthDefs: made known by name, and compiled into a file for the instrument list
+		var id = m[0], def, err, func = File.readAllString(m[1].asString).compile;
+		if(func.isNil) { err = "Syntax error" } {
+			try { def = func.value; if(def.isKindOf(SynthDef).not) { Error("This is not a SynthDef").throw }; def.add; File.use(m[2].asString, "wb", { |f| f.write(def.asBytes) }) } { |e| err = e.errorString.replace("ERROR: ", ""); e.reportError };
+		};
+		tell.(if(err.isNil) { "def" } { "deferror" }, id, 0, err ? "");
+	});
+	receive.('/tl/sample', { |m|                        // name, path, frames, rate, channels, start, end, slices...
+		var name = m[0], old = pool[name], smp;
+		smp = (path: m[1].asString, frames: m[2], sr: m[3], trim: [m[5], m[6]], slices: m.drop(7));
+		smp[\buf] = if(old.notNil and: { old[\path] == smp[\path] }) { old[\buf] } {
+			old !? { old[\buf].free };
+			Buffer.readChannel(s, smp[\path], channels: if(m[4] == 1) { [0, 0] } { [0, 1] })
+		};
+		pool[name] = smp;
+	});
+	receive.('/tl/quit', { 0.exit });
+
+	// Ctrl+. frees everything; put the groups back so the next clip works.
+	CmdPeriod.add({
+		chans.do { |ch, c| ch[\token] = ch[\token] + 1; ch[\gen] = ch[\gen] + 1; ch[\player] = nil; ch[\synth] = nil; ch[\fx] = nil; ch[\want] = nil; ch[\made] = nil };
+		AppClock.sched(0.1, { s.bind { makeGroups.value }; nil });
+		tell.("allstopped", 0, 0);
+	});
+	tell.("ready", 0, 0, Main.version);
+
+	// Every class and method by name, for the editors' suggestions. A little at a time, so that playing never waits for it.
+	{
+		var path = thisProcess.nowExecutingPath.dirname +/+ "names.txt", file, count = 0, args;
+		args = { |m|
+			var names = m.argNames, defs = m.prototypeFrame, last;
+			if(names.isNil) { "" } {
+				last = names.size - 1;
+				names.asArray.collect { |n, i|
+					var d = defs !? { defs[i] };
+					if(i == 0) { nil } {
+						if((i == last) and: { m.varArgs == true }) { "..." ++ n } {
+							if(d.isNil) { n.asString } { n.asString ++ " = " ++ d.asCompileString.replace("\n", " ").replace("\t", " ").keep(40) }
+						}
+					}
+				}.reject(_.isNil).join(", ")
+			}
+		};
+		file = File(path, "w");
+		Class.allClasses.do { |c|
+			if(c.isMetaClass.not) {
+				file.write("C " ++ c.name ++ "\t" ++ (c.superclass !? { c.superclass.name } ? "") ++ "\n");
+				c.class.methods.do { |m| file.write("S " ++ m.name ++ "\t" ++ args.(m) ++ "\n") };
+				c.methods.do { |m| file.write("M " ++ m.name ++ "\t" ++ args.(m) ++ "\n") };
+				count = count + 1; if(count % 12 == 0) { 0.002.wait };
+			}
+		};
+		file.close; tell.("names", 0, 0, path);
+	}.fork(SystemClock);
+};
+
+s.doWhenBooted({
+	fork {
+		SynthDef(\cc_sample, { |out, buf, rate = 1, start = 0, secs = 1, amp = 0.5, pan = 0, attack = 0.001, release = 0.005, ccgate = 1|
+			var sig = PlayBuf.ar(2, buf, rate * BufRateScale.kr(buf), 1, start);
+			var env = EnvGen.ar(Env([0, 1, 1, 0], [attack, (secs - attack - release).max(0), release]), doneAction: 2);
+			Out.ar(out, Balance2.ar(sig[0], sig[1], pan, amp) * env * EnvGen.kr(Env.asr(0, 1, 0.02), ccgate, doneAction: 2));
+		}).add;
+		SynthDef(\cc_kick, { |out, amp = 0.5, pan = 0|
+			var env = EnvGen.kr(Env.perc(0.001, 0.25), doneAction: 2);
+			Out.ar(out, Pan2.ar((SinOsc.ar(XLine.kr(220, 48, 0.06)) * env * 2).tanh, pan, amp));
+		}).add;
+		SynthDef(\cc_snare, { |out, amp = 0.5, pan = 0|
+			var env = EnvGen.kr(Env.perc(0.001, 0.15), doneAction: 2);
+			var sig = HPF.ar(WhiteNoise.ar, 1200) + (SinOsc.ar(XLine.kr(330, 180, 0.04)) * 0.8);
+			Out.ar(out, Pan2.ar(sig * env, pan, amp));
+		}).add;
+		SynthDef(\cc_hat, { |out, amp = 0.2, pan = 0|
+			var env = EnvGen.kr(Env.perc(0.001, 0.05), doneAction: 2);
+			Out.ar(out, Pan2.ar(HPF.ar(WhiteNoise.ar, 7000) * env, pan, amp));
+		}).add;
+		SynthDef(\cc_bass, { |out, freq = 55, amp = 0.3, gate = 1, pan = 0|
+			var env = EnvGen.kr(Env.adsr(0.005, 0.1, 0.7, 0.05), gate, doneAction: 2);
+			var sig = RLPF.ar(Saw.ar(freq) + Pulse.ar(freq * 0.5, 0.4), freq * 8, 0.4);
+			Out.ar(out, Pan2.ar((sig * env).tanh, pan, amp));
+		}).add;
+		SynthDef(\cc_pad, { |out, freq = 220, amp = 0.1, gate = 1, pan = 0|
+			var env = EnvGen.kr(Env.asr(0.4, 1, 1), gate, doneAction: 2);
+			Out.ar(out, Pan2.ar(LPF.ar(Mix(Saw.ar(freq * [0.995, 1, 1.006])), 1800) * env, pan, amp));
+		}).add;
+		s.sync;
+		make.value;
+	};
+}, 200);
+)

@@ -1,0 +1,876 @@
+#include "Processor.h"
+#include "SynthLibrary.h"
+#include "Editor.h"
+#include <juce_cryptography/juce_cryptography.h>
+#if JucePlugin_Build_Standalone
+ #include <juce_audio_plugin_client/Standalone/juce_StandaloneFilterWindow.h>
+#endif
+using namespace tl;
+
+Processor::Processor()
+    : AudioProcessor (BusesProperties().withInput ("Input", juce::AudioChannelSet::stereo(), true).withOutput ("Output", juce::AudioChannelSet::stereo(), true))
+{
+    ui.curve.fill (-1); ui.groupCurve.fill (-1); if (const auto f = settings().getValue ("sclang"); f.isNotEmpty()) CodeBridge::chosenLanguage() = juce::File (f);
+    keys.reset (44100);
+    userSynthFolder() = settings().getValue ("synthFolder"); code.onDef = [this] (int id, bool ok, juce::String t) { mySynths.heard (id, ok, t); }; loadPadMap(); model = *starterSong (false);
+    if (wrapperType == wrapperType_Standalone) { plugins.enabled = true; engine.setShelf (&plugins); offlineShelf() = [this] (const Song& s, double r) { return plugins.copies (s, r); }; plugins.scan (false); crashed = runningMark().existsAsFile() && recoveryFile().existsAsFile(); if (crashed) recoveryFile().moveFileTo (recoveryFile().getSiblingFile ("recovered.twinlane")); runningMark().replaceWithText ("1"); }
+    publish();
+    startTimerHz (60);
+}
+
+void Processor::loadPadMap()
+{
+    padCodes.fill (-1); auto kept = juce::StringArray::fromTokens (settings().getValue ("padMap"), ",", ""); padsFrom = deviceName (settings().getValue ("padMapFrom")); if (kept.size() == kPads) for (int i = 0; i < kPads; ++i) padCodes[(size_t) i] = juce::jlimit (-1, 4095, kept[i].getIntValue());
+    else if (kept = juce::StringArray::fromTokens (settings().getValue ("padNotes"), ",", ""); kept.size() == kPads) for (int i = 0; i < kPads; ++i) if (const int n = kept[i].getIntValue(); n >= 0 && n < 128) padCodes[(size_t) i] = 2048 + n; // learned with 0.9
+    sharePadMap();
+}
+void Processor::sharePadMap() { for (auto& b : boards) b.mapped = padsFrom.isEmpty() || b.name == padsFrom; for (auto& x : engine.padMap) x = -1; for (int i = 0; i < kPads; ++i) if (const int c = padCodes[(size_t) i]; c >= 2048) { for (int ch = 0; ch < 16; ++ch) engine.padMap[(size_t) (ch * 128 + c % 128)] = i; } for (int i = 0; i < kPads; ++i) if (const int c = padCodes[(size_t) i]; c >= 0 && c < 2048) engine.padMap[(size_t) c] = i; }
+static void keepPadMap (const std::array<int, kPads>& c, const juce::String& from) { juce::StringArray a; for (int x : c) a.add (juce::String (x)); settings().setValue ("padMap", a.joinIntoString (",")); settings().setValue ("padMapFrom", from); }
+void Processor::setPadCode (int pad, int code) { for (auto& x : padCodes) if (x == code || (x >= 2048 && x % 128 == code % 128)) x = -1; padCodes[(size_t) pad] = code; sharePadMap(); keepPadMap (padCodes, padsFrom); }
+void Processor::clearPadMap() { padCodes.fill (-1); padsFrom = {}; sharePadMap(); keepPadMap (padCodes, padsFrom); }
+juce::File Processor::recoveryFile() { return settings().getFile().getSiblingFile ("recovery.twinlane"); }
+juce::File Processor::runningMark() { return settings().getFile().getSiblingFile ("running"); }
+// A plug-in can take the whole program down, so the song is kept on disk every minute that it changed. Quitting normally removes it.
+void Processor::keepRecovery()
+{
+    const auto now = juce::Time::getMillisecondCounter(); if (! plugins.enabled || now < nextKeep || published == recovered) return; nextKeep = now + 60000; if (recovered == nullptr) { recovered = published; return; } recovered = published;
+    auto s = std::make_shared<Song> (songToSave()); juce::Thread::launch ([s, f = recoveryFile()] { juce::TemporaryFile t (f); bool ok = false; if (auto o = t.getFile().createOutputStream()) { saveSong (*s, *o); o->flush(); ok = o->getStatus().wasOk(); } if (ok) t.overwriteTargetFileWithTemporary(); });
+}
+void Processor::addPlugin (const juce::PluginDescription& d, int slot)
+{
+    if (slot < 0) return; nextKeep = 0; keepRecovery(); const int id = model.nextFx; std::array<float, kPlugKnobs> v {}; juce::String e; const auto r = plugins.make (d, id, v, e); if (! r) { juce::AlertWindow::showMessageBoxAsync (juce::MessageBoxIconType::WarningIcon, d.name + " could not be opened", e); return; }
+    auto i = std::make_shared<Instrument>(); i->name = d.name; i->plugin = r; i->plugId = id; i->plugV = v; i->oneShot = false; edit ([&] (Song& s) { s.newFx (fxPlugin); if (slot >= (int) s.instruments.size()) s.instruments.resize ((size_t) slot + 1); s.instruments[(size_t) slot] = i; }); selectInstrument (slot); plugins.open (id, d.name);
+}
+void Processor::addPluginEffect (const juce::PluginDescription& d, int t, int c)
+{
+    nextKeep = 0; keepRecovery(); const int id = model.nextFx; std::array<float, kPlugKnobs> v {}; juce::String e; const auto r = plugins.make (d, id, v, e); if (! r) { juce::AlertWindow::showMessageBoxAsync (juce::MessageBoxIconType::WarningIcon, d.name + " could not be opened", e); return; }
+    edit ([&] (Song& s) { s.newFx (fxPlugin); auto x = makeFx (fxPlugin, id); x.plugin = r; for (int k = 0; k < kPlugKnobs; ++k) x.v[(size_t) plugSlot (k)] = v[(size_t) k]; s.chain (t, c).push_back (x); }); plugins.open (id, d.name);
+}
+// Which plug-in, and which of its knobs, an automation number belongs to.
+const PluginRef* Processor::pluginOf (int key, int& id, int& knob) const
+{
+    if (isSynKey (key)) { const auto i = (size_t) synInst (key); if (i >= model.instruments.size() || ! model.instruments[i] || ! model.instruments[i]->plugin) return nullptr; id = model.instruments[i]->plugId; knob = synMod (key) * 6 + synKnob (key); return model.instruments[i]->plugin.get(); }
+    if (isFxKey (key)) if (const auto* s = model.slot (fxIdOf (key)); s && s->plugin) { const int k = s->knobOf (key); if (k == kMix) return nullptr; id = s->id; knob = k < kMix ? k : k - 1; return s->plugin.get(); } return nullptr;
+}
+void Processor::changePlugin (int id, const std::function<void (PluginRef&, std::array<float, kPlugKnobs>&)>& f)
+{
+    edit ([&] (Song& s)
+    {
+        std::array<float, kPlugKnobs> v {}; if (auto* x = s.slot (id); x && x->plugin) { for (int k = 0; k < kPlugKnobs; ++k) v[(size_t) k] = x->v[(size_t) plugSlot (k)]; auto r = std::make_shared<PluginRef> (*x->plugin); f (*r, v); x->plugin = r; for (int k = 0; k < kPlugKnobs; ++k) x->v[(size_t) plugSlot (k)] = v[(size_t) k]; return; }
+        for (auto& i : s.instruments) if (i && i->plugin && i->plugId == id) { auto n = std::make_shared<Instrument> (*i); auto r = std::make_shared<PluginRef> (*i->plugin); f (*r, n->plugV); n->plugin = r; i = n; }
+    });
+}
+
+void Processor::publish()
+{
+    if (! model.has (ui.track)) { ui.track = model.layout.front(); engine.midiTrack = ui.track; ui.sub = 0; } // it was deleted, or undo took it away
+    plugins.sync (model); auto s = std::make_shared<const Song> (model);
+    padsDirty = true; feedLibrary(); engine.setSong (s); routeKeyboards();
+    { const juce::ScopedLock sl (stateLock); published = s; }
+    sendChangeMessage();
+}
+
+void Processor::pushUndo()
+{
+    undos.push_back (model);
+    if (undos.size() > 100) undos.erase (undos.begin());
+    redos.clear();
+}
+void Processor::undo() { if (undos.empty()) return; redos.push_back (model); model = undos.back(); undos.pop_back(); publish(); }
+void Processor::redo() { if (redos.empty()) return; undos.push_back (model); model = redos.back(); redos.pop_back(); publish(); }
+
+void Processor::edit (const std::function<void (Song&)>& f, bool undoable) { if (undoable) pushUndo(); f (model); publish(); }
+void Processor::editPattern (const std::function<void (Pattern&)>& f, bool undoable)
+{
+    const auto i = (size_t) patternIndex();
+    edit ([&] (Song& s) { auto p = std::make_shared<Pattern> (*s.patterns[i]); f (*p); s.patterns[i] = p; }, undoable);
+}
+void Processor::editTrack (int t, const std::function<void (PatternTrack&, int)>& f, bool undoable)
+{
+    editPattern ([&] (Pattern& p) { f (p.tracks[(size_t) t], p.lines); }, undoable);
+}
+void Processor::editInstrument (int i, const std::function<void (Instrument&)>& f, bool undoable)
+{
+    if (i < 0 || i >= (int) model.instruments.size() || ! model.instruments[(size_t) i]) return;
+    edit ([&] (Song& s) { auto n = std::make_shared<Instrument> (*s.instruments[(size_t) i]); f (*n); s.instruments[(size_t) i] = n; }, undoable);
+}
+void Processor::replaceSong (std::shared_ptr<Song> s)
+{ ++songsOpened; if (plugins.enabled) { model = plugins.withStates (model); plugins.forget(); }
+    engine.stop(); codeTried = false; wanted.clear(); for (int c = 0; c < kCodeChannels; ++c) for (int r = 0; r < kCodeRows; ++r) if (code.cells[(size_t) c][(size_t) r] != CodeBridge::stopped) code.stop (c, r);
+    engine.seqPos = 0; engine.editPattern = 0; ui.line = 0;
+    edit ([&] (Song& m) { m = *s; });
+}
+
+void Processor::selectTrack (int t) { if (! model.has (t)) return; ui.master = false; ui.groupOpen = false; ui.track = t; engine.midiTrack = ui.track; sendChangeMessage(); }
+void Processor::selectInstrument (int i) { ui.inst = juce::jlimit (0, kMaxInst - 1, i); engine.currentInst = ui.inst; sendChangeMessage(); }
+
+int Processor::addInstrument (InstPtr p)
+{
+    int slot = 0;
+    while (slot < (int) model.instruments.size() && model.instruments[(size_t) slot]) ++slot;
+    if (slot >= kMaxInst) return -1;
+    edit ([&] (Song& s) { if (slot >= (int) s.instruments.size()) s.instruments.resize ((size_t) slot + 1); s.instruments[(size_t) slot] = p; });
+    selectInstrument (slot);
+    return slot;
+}
+
+int Processor::stopMode() { return juce::jlimit (0, 2, settings().getIntValue ("stopMode", settings().getBoolValue ("stopLinked", false) ? stopBoth : stopGrid)); }
+void Processor::setStopMode (int m) { settings().setValue ("stopMode", m); }
+// Space and the Play button stop what the Master strip says. With code alone the grid plays on, and the next press brings the clips back in.
+void Processor::spaceBar (double from)
+{
+    if (! engine.playing || stopMode() != stopCodeOnly) return togglePlay (from);
+    if (! hushed) { hushed = true; stopAllCode (true); return; }
+    hushed = false; for (int c = 0; c < kCodeChannels; ++c) if (c == kMaster || model.has (c)) for (int r = 0; r < kClips; ++r) if (const auto& x = model.codeOf (c); x.runs (r) && allowed (x.text[(size_t) r])) code.run (c, r, x.text[(size_t) r]);
+}
+void Processor::stopSong() { hushed = false; if (engine.playing) engine.stop(); }
+// The clips follow the song and stop with it anyway; this also silences what a terminal started. FX code is part of how a channel sounds,
+// so it comes back, and with keepClips the clips stand ready again for the next Play.
+void Processor::stopAllCode (bool keepClips)
+{
+    std::vector<std::pair<int, int>> back; for (int c = 0; c < kCodeChannels; ++c) if (c == kMaster || model.has (c)) for (int r = 0; r < kCodeRows; ++r) { if (! model.codeOf (c).runs (r)) continue; if (r == kFxRow || keepClips) back.push_back ({ c, r }); else stopCode (c, r); }
+    if (code.state != CodeBridge::ready) return; code.eval ("CmdPeriod.run"); if (back.empty()) return;
+    juce::Timer::callAfterDelay (300, [this, back, ok = std::weak_ptr<int> (living)] { if (ok.expired() || code.state != CodeBridge::ready) return; for (auto [c, r] : back) if ((c == kMaster || model.has (c)) && model.codeOf (c).runs (r) && allowed (model.codeOf (c).text[(size_t) r])) code.run (c, r, model.codeOf (c).text[(size_t) r], r != kFxRow && (hushed || ! engine.playing)); });
+}
+void Processor::togglePlay (double from)
+{
+    if (engine.playing) { stopSong(); if (stopMode() == stopBoth) stopAllCode (true); return; }
+    hushed = false;
+    prepareTakes();
+    configureStandalone();
+    engine.play (from);
+}
+void Processor::setRecording (bool r) { if (r) prepareTakes(); engine.recording = r; sendChangeMessage(); }
+void Processor::setArmed (int t, bool a) { engine.armed[(size_t) t] = a; if (a) prepareTakes(); sendChangeMessage(); }
+
+void Processor::prepareTakes()
+{
+    int armed = 0; double frames = 0, longest = 1;
+    for (auto& p : model.patterns) longest = std::max (longest, (double) p->lines);
+    for (int t : model.layout)
+        if (engine.armed[(size_t) t])
+        {
+            ++armed;
+            const auto& tr = model.tracks[(size_t) t];
+            const double lane = longest / std::min (1.0, tr.ratio (model.bpm) * tempoScale (std::min (0.5f, tr.params[pTempo])));
+            frames = std::max (frames, tr.sync ? longest : lane);
+        }
+    if (armed == 0) return;
+    frames = frames * samplesPerLine (model, rate()) * 1.1 + rate();
+    engine.ensureTakes (armed * 3, (int) std::min (frames, rate() * 300));
+}
+
+Processor::~Processor()
+{
+    stopTimer(); if (plugins.enabled) { offlineShelf() = nullptr; plugins.closeAll(); runningMark().deleteFile(); recoveryFile().deleteFile(); } plugged.reset(); if (auto* d = boardsOn ? devices() : nullptr) for (auto& b : boards) if (b.id.isNotEmpty()) d->removeMidiInputDeviceCallback (b.id, &b);
+    code.shutdown();
+}
+// Each keyboard is heard on its own, so that two of them can play different tracks at once.
+juce::AudioDeviceManager* Processor::devices() const
+{
+   #if JucePlugin_Build_Standalone
+    if (wrapperType == wrapperType_Standalone) if (auto* h = juce::StandalonePluginHolder::getInstance()) return &h->deviceManager;
+   #endif
+    return nullptr;
+}
+void Processor::findKeyboards()
+{
+    auto* d = devices(); if (d == nullptr) return; busyMidi.clear(); const auto now = juce::MidiInput::getAvailableDevices(); auto seen = juce::StringArray::fromLines (settings().getValue ("midiSeen"));
+    for (auto& b : boards) if (b.id.isNotEmpty() && ! std::any_of (now.begin(), now.end(), [&] (auto& x) { return x.identifier == b.id; }))
+    {
+        d->removeMidiInputDeviceCallback (b.id, &b); b.id.clear(); b.name.clear(); const double t = juce::Time::getMillisecondCounterHiRes() * 0.001; b.collector.addMessageToQueue (juce::MidiMessage::controllerEvent (1, 64, 0).withTimeStamp (t)); for (int k = 0; k < 128; ++k) b.collector.addMessageToQueue (juce::MidiMessage::noteOff (1, k).withTimeStamp (t)); // unplugged: let go of everything
+    }
+    for (auto& x : now)
+    {
+        if (! seen.contains (x.identifier)) { d->setMidiInputDeviceEnabled (x.identifier, true); if (d->isMidiInputDeviceEnabled (x.identifier)) seen.add (x.identifier); else busyMidi.addIfNotAlreadyThere (deviceName (x.name)); } // new ones are switched on; Options > Audio/MIDI Settings turns them off for good
+        if (std::any_of (boards.begin(), boards.end(), [&] (auto& b) { return b.id == x.identifier; })) continue;
+        for (auto& b : boards) if (b.id.isEmpty()) { b.id = x.identifier; b.name = deviceName (x.name); d->addMidiInputDeviceCallback (b.id, &b); break; }
+    }
+    seen.removeEmptyStrings(); settings().setValue ("midiSeen", seen.joinIntoString ("\n")); routeKeyboards();
+}
+void Processor::routeKeyboards()
+{
+    for (auto& b : boards) { int t = -1, k = -1; if (const auto* x = b.name.isNotEmpty() ? model.boardOf (b.name) : nullptr; x && model.has (x->track) && (x->inst < 0 || (x->inst < (int) model.instruments.size() && model.instruments[(size_t) x->inst]))) { t = x->track; k = x->inst; } b.inst = k; b.track = t; }
+}
+// What the last note from outside was, and where it went.
+juce::String Processor::midiText()
+{
+    if (! busyMidi.isEmpty()) return busyMidi.joinIntoString (", ") + " is in use by another program"; juce::uint32 last = 0; const Keyboard* b = nullptr; for (auto& x : boards) if (x.name.isNotEmpty() && x.at > last) { last = x.at; b = &x; } if (b == nullptr) return {};
+    const int t = b->track >= 0 ? b->track.load() : ui.track, i = b->track >= 0 && b->inst >= 0 ? b->inst.load() : ui.inst; const bool have = i < (int) model.instruments.size() && model.instruments[(size_t) i]; midiLit = juce::Time::getMillisecondCounter() - last < 200;
+    return b->name + " " + juce::MidiMessage::getMidiNoteName (b->note, true, true, 4) + " > " + (have ? model.instruments[(size_t) i]->name : juce::String ("empty slot")) + " on " + juce::String (model.posOf (t) + 1) + (b->track >= 0 ? "  (kept there: Sound > Controllers)" : "");
+}
+juce::StringArray Processor::keyboards() const { juce::StringArray n; for (auto& b : boards) if (b.name.isNotEmpty()) n.addIfNotAlreadyThere (b.name); return n; }
+void Processor::claimKeyboard (const juce::String& name, int t, int inst) { edit ([&] (Song& s) { std::erase_if (s.boards, [&] (auto& b) { return b.name == name; }); if (t >= 0) s.boards.push_back ({ name, t, inst }); }); }
+void Processor::claimPads (int inst)
+{
+    for (auto& n : keyboards()) if (n.containsIgnoreCase ("MPD") || n.containsIgnoreCase ("LPD8")) { if (model.boardOf (n) == nullptr) return claimKeyboard (n, ui.track, inst); }
+}
+
+void Processor::configureStandalone()
+{
+   #if JucePlugin_Build_Standalone
+    if (wrapperType != wrapperType_Standalone) return;
+    if (auto* h = juce::StandalonePluginHolder::getInstance())
+    {
+        // JUCE mutes the input of standalone apps by default, which would record silence.
+        // Monitoring is off unless asked for, so there is no feedback path.
+        h->getMuteInputValue().setValue (false);
+        if (! boardsOn) { h->deviceManager.removeMidiInputDeviceCallback ({}, &h->player); boardsOn = true; findKeyboards(); plugged = juce::MidiDeviceListConnection::make ([this] { findKeyboards(); sendChangeMessage(); }); }
+        if (auto* d = h->deviceManager.getCurrentAudioDevice())
+            engine.recordLatency = d->getInputLatencyInSamples() + d->getOutputLatencyInSamples();
+    }
+   #endif
+}
+
+// ---- DrumGizmo kits
+void KitShelf::run() { while (! threadShouldExit()) { std::function<void()> job; { const juce::ScopedLock sl (lock); if (! jobs.empty()) { job = std::move (jobs.front()); jobs.erase (jobs.begin()); } } if (job) job(); else wait (-1); } }
+void KitShelf::look()
+{
+    if (looking) return; looked = looking = true; std::vector<juce::File> at; using F = juce::File; const juce::File mine (settings().getValue ("dgFolder")); if (mine.isDirectory()) at.push_back (mine);
+    for (auto k : { F::userDocumentsDirectory, F::userMusicDirectory, F::userDesktopDirectory }) at.push_back (F::getSpecialLocation (k)); at.push_back (F::getSpecialLocation (F::userHomeDirectory).getChildFile ("Downloads"));
+    juce::Array<F> roots; F::findFileSystemRoots (roots); for (auto& r : roots) if (r.isDirectory()) for (const auto& e : juce::RangedDirectoryIterator (r, false, "*", F::findDirectories)) { const auto n = e.getFile().getFileName().toLowerCase(); for (auto* w : { "drum", "kit", "vst", "sample", "audio", "music" }) if (n.contains (w)) { at.push_back (e.getFile()); break; } }
+    auto job = [this, at, ok = alive] { auto r = findDrumGizmo (at, [this] { return threadShouldExit(); }); juce::MessageManager::callAsync ([this, ok, r] { if (! *ok) return; found = r; looking = false; }); };
+    { const juce::ScopedLock sl (lock); jobs.push_back (job); } if (! isThreadRunning()) startThread(); notify();
+}
+void KitShelf::load (juce::File f, int layers, std::function<void (DrumGizmoLoad)> done)
+{
+    if (progress >= 0) return; progress = 0; stop = false;
+    auto job = [this, f, layers, done, ok = alive]
+    {
+        DrumGizmoKit k; DrumGizmoLoad r; if (readDrumGizmo (f, k, r.report)) r = loadDrumGizmo (k, layers, [this] (float x) { progress = x; return ! stop && ! threadShouldExit(); }); if (! r.inst && r.report.isEmpty()) r.report = "Stopped."; const bool stopped = stop;
+        juce::MessageManager::callAsync ([this, ok, r, done, stopped] { if (! *ok) return; progress = -1; if (! stopped) done (r); });
+    };
+    { const juce::ScopedLock sl (lock); jobs.insert (jobs.begin(), job); } if (! isThreadRunning()) startThread(); notify();
+}
+int Processor::newLfo()
+{
+    if (model.lfos.size() >= (size_t) kLfos) return -1; Lfo l; l.name = "LFO " + juce::String (model.lfos.size() + 1); l.shape = lfoPresets()[0].second[3]; edit ([&] (Song& s) { s.lfos.push_back (l); }); return lfoSel = (int) model.lfos.size() - 1;
+}
+// The range starts out sensible: a fader goes between shut and where it is now, anything else moves around its setting.
+void Processor::addLfoTarget (int k, int t, int key)
+{
+    if (k < 0 || k >= (int) model.lfos.size() || key == pTempo || ! keyInfo (t, key).exists) return; const float v = getParam (t, key); LfoTarget x { t, key, 0, 1 };
+    if (key == pVolume || key == pCode || isBusKey (key)) x.to = v > 0.01f ? v : 0.8f; else if (key == pPitch) { x.from = 0.5f - 1.0f / 48; x.to = 0.5f + 1.0f / 48; } else if (key == pPan) { x.from = 0.2f; x.to = 0.8f; } else if (v > 0.35f) { x.from = v * 0.4f; x.to = v; } else x.from = v;
+    edit ([&] (Song& s) { auto& l = s.lfos[(size_t) k]; std::erase_if (l.to, [&] (auto& o) { return o.key == key && (key >= kParams || o.track == t); }); l.to.push_back (x); });
+}
+juce::String Processor::whereIs (int t, int key) const
+{
+    juce::String r; if (key < kParams) return t >= 0 && t < kTracks ? model.tracks[(size_t) t].name : r; const int id = isFxKey (key) ? fxIdOf (key) : -1; auto has = [&] (const FxChain& c) { for (auto& s : c) if (s.owns (key)) return true; return false; };
+    for (int k : model.layout) for (auto& c : model.tracks[(size_t) k].fx) if (id >= 0 && has (c)) return model.tracks[(size_t) k].name; for (auto& g : model.groups) if (has (g.fx)) return g.name; for (int i = 0; i < kReturns; ++i) if (has (model.returns[(size_t) i].fx)) return "Return " + juce::String (i + 1); return has (model.master.fx) ? juce::String ("Master") : r;
+}
+void Processor::touch (int t, int key, bool down)
+{
+    if (down && linkLfo >= 0) { const int k = linkLfo; linkLfo = -1; addLfoTarget (k, t, key); }
+    auto& h = touches[{ t, key }];
+    auto mark = [&] (bool on)
+    {
+        if (key < kParams) { if (on) engine.touched[(size_t) t] |= 1 << key; else engine.touched[(size_t) t] &= ~(1 << key); return; }
+        for (auto& k : engine.heldKeys) if (on ? k == 0 : k == key) { k = on ? key : 0; if (on) break; }
+    };
+    if (down && ! h.down) { pushUndo(); h.line = -1; mark (true); }
+    if (! down && h.down) { writeAutomation(); mark (false); }
+    h.down = down;
+}
+static int libIndex (int key) { return synMod (key) * 6 + synKnob (key); }
+static const LibParam* libParam (const Song& s, int key)
+{
+    const auto i = (size_t) synInst (key); if (i >= s.instruments.size() || ! s.instruments[i] || ! s.instruments[i]->lib) return nullptr; const auto& l = *s.instruments[i]->lib; const auto k = (size_t) libIndex (key);
+    const auto& ps = synthLibrary()[(size_t) l.index].params; return k < ps.size() && k < l.v.size() ? &ps[k] : nullptr;
+}
+static float* busParam (Song& s, int key)
+{
+    if (key == kMasterVolKey) return &s.master.level; if (key == kMasterCodeKey) return &s.master.codeLevel;
+    if (key >= kGroupVolKey && key < kGroupVolKey + kGroups) return &s.groups[(size_t) (key - kGroupVolKey)].level; if (key >= kReturnVolKey && key < kReturnVolKey + kReturns) return &s.returns[(size_t) (key - kReturnVolKey)].level; return nullptr;
+}
+void Processor::setParam (int t, int key, float v)
+{
+    v = juce::jlimit (0.0f, 1.0f, v);
+    if (isBusKey (key)) { if (auto* x = busParam (model, key)) *x = v; }
+    else if (int id, k; isSynKey (key) && pluginOf (key, id, k) != nullptr) { const auto i = (size_t) synInst (key); if (k < kPlugKnobs) { auto n = std::make_shared<Instrument> (*model.instruments[i]); n->plugV[(size_t) k] = v; model.instruments[i] = n; } }
+    else if (isSynKey (key) && libParam (model, key) != nullptr) { const auto i = (size_t) synInst (key); auto n = std::make_shared<Instrument> (*model.instruments[i]); auto q = std::make_shared<LibPatch> (*n->lib); q->v[(size_t) libIndex (key)] = v; n->lib = q; model.instruments[i] = n; }
+    else if (isSynKey (key)) { const auto i = (size_t) synInst (key); if (i < model.instruments.size() && model.instruments[i] && model.instruments[i]->synth) { auto n = std::make_shared<Instrument> (*model.instruments[i]); auto q = std::make_shared<SynthPatch> (*n->synth); if (auto* m = q->find (synMod (key))) m->v[(size_t) synKnob (key)] = v; n->synth = q; model.instruments[i] = n; } }
+    else if (isFxKey (key)) { if (auto* s = model.slot (fxIdOf (key))) s->v[(size_t) s->knobOf (key)] = v; }
+    else model.tracks[(size_t) t].params[(size_t) key] = v;
+    writeAutomation();
+    publish();
+}
+static const SynthModule* moduleOf (const Song& s, int key)
+{
+    const auto i = (size_t) synInst (key); return i < s.instruments.size() && s.instruments[i] && s.instruments[i]->synth ? s.instruments[i]->synth->find (synMod (key)) : nullptr;
+}
+float Processor::getParam (int t, int key) const
+{
+    if (isBusKey (key)) { auto* x = busParam (const_cast<Song&> (model), key); return x != nullptr ? *x : 0.0f; }
+    if (int id, k; isSynKey (key) && pluginOf (key, id, k) != nullptr) return k < kPlugKnobs ? model.instruments[(size_t) synInst (key)]->plugV[(size_t) k] : 0.0f;
+    if (isSynKey (key) && libParam (model, key) != nullptr) return model.instruments[(size_t) synInst (key)]->lib->v[(size_t) libIndex (key)];
+    if (isSynKey (key)) { const auto* m = moduleOf (model, key); return m != nullptr ? m->v[(size_t) synKnob (key)] : 0.0f; }
+    if (! isFxKey (key)) return model.tracks[(size_t) t].params[(size_t) key];
+    const auto* s = model.slot (fxIdOf (key)); return s != nullptr ? s->v[(size_t) s->knobOf (key)] : 0.0f;
+}
+Processor::KeyInfo Processor::keyInfo (int, int key) const
+{
+    if (key < 0) return { false, {}, 0 };
+    if (isBusKey (key)) { if (key == kMasterVolKey) return { true, "Master volume", 0.8f }; if (key == kMasterCodeKey) return { true, "Master code level", 0.8f }; if (const int g = key - kGroupVolKey; g >= 0 && g < kGroups) return { model.groups[(size_t) g].used, model.groups[(size_t) g].name + " volume", 0.8f }; const int r = key - kReturnVolKey; return { r >= 0 && r < kReturns, "Return " + juce::String (r + 1) + " volume", 0.8f }; }
+    if (int id, k; const auto* r = pluginOf (key, id, k)) { if (k >= (int) r->knobs.size()) return { false, {}, 0 }; return { true, r->name + " " + r->knobs[(size_t) k].name, 0.5f }; }
+    if (isSynKey (key)) if (const auto* q = libParam (model, key)) return { true, model.instruments[(size_t) synInst (key)]->name + " " + q->label, q->knob (q->reset) };
+    if (isSynKey (key))
+    {
+        const auto* m = moduleOf (model, key); const auto k = (size_t) synKnob (key); if (m == nullptr || k >= modSpec (m->type).knobs.size()) return { false, {}, 0 };
+        return { true, juce::String (modSpec (m->type).name) + " " + modSpec (m->type).knobs[k].name, modSpec (m->type).knobs[k].def };
+    }
+    if (! isFxKey (key)) return { true, paramName (key), paramDefault (key) };
+    const auto* s = model.slot (fxIdOf (key)); if (s == nullptr) return { false, {}, 0 };
+    const auto& sp = fxSpec (s->type); const int k = s->knobOf (key); const auto knob = k == kMix ? juce::String (sp.mixName) : k < (int) sp.knobs.size() ? juce::String (sp.knobs[(size_t) k].name) : juce::String();
+    return { true, juce::String (sp.name) + " " + knob, makeFx (s->type, 0).v[(size_t) k] };
+}
+juce::String Processor::keyText (int key, float v) const
+{
+    if (int id, k; pluginOf (key, id, k) != nullptr) return plugins.text (id, k, v);
+    if (isSynKey (key)) if (const auto* q = libParam (model, key)) return q->text (v);
+    if (isSynKey (key)) { const auto* m = moduleOf (model, key); const auto k = (size_t) synKnob (key); return m != nullptr && k < modSpec (m->type).knobs.size() ? modSpec (m->type).knobs[k].text (v) : juce::String(); }
+    if (! isFxKey (key)) return paramText (isBusKey (key) ? (int) pVolume : key, v);
+    if (const auto* s = model.slot (fxIdOf (key))) { const auto& sp = fxSpec (s->type); const int k = s->knobOf (key); if (k < (int) sp.knobs.size()) return sp.knobs[(size_t) k].text (v); }
+    return juce::String (juce::roundToInt (v * 100)) + "%";
+}
+
+int Processor::addEffect (int t, int c, int type, int at, bool undoable)
+{
+    int id = 0;
+    edit ([&] (Song& s)
+    {
+        id = s.newFx (type); auto x = makeFx (type, id, c != 0 && c < kGroupChain); auto& ch = s.chain (t, c);
+        x.target = type == fxSend ? (c >= kGroupChain ? kPaths : c < 2 ? c + 1 : std::min (kPaths + kReturns - 1, c + 1)) : 1;
+        ch.insert (at < 0 || at > (int) ch.size() ? ch.end() : ch.begin() + at, x);
+    }, undoable);
+    return id;
+}
+void Processor::removeEffect (int id)
+{
+    edit ([&] (Song& s)
+    {
+        const auto* it = s.slot (id); if (it == nullptr) return; const FxSlot gone = *it;
+        s.eachChain ([&] (int, int, FxChain& c) { std::erase_if (c, [&] (auto& x) { return x.id == id; }); });
+        eraseCurves (s, [&] (int key) { return gone.owns (key); });
+    });
+}
+void Processor::eraseCurves (Song& s, const std::function<bool (int)>& mine)
+{
+    for (auto& p : s.patterns)
+        for (size_t t = 0; t < kTracks; ++t)
+            if (std::any_of (p->tracks[t].curves.begin(), p->tracks[t].curves.end(), [&] (auto& c) { return mine (c.first); }))
+            { auto n = std::make_shared<Pattern> (*p); std::erase_if (n->tracks[t].curves, [&] (auto& c) { return mine (c.first); }); p = n; }
+    std::erase_if (s.ccMap, [&] (auto& m) { return mine (m.param); }); for (auto& l : s.lfos) std::erase_if (l.to, [&] (auto& x) { return mine (x.key); });
+}
+bool Processor::shown (int key, float& v) const // where a shared fader really is now, and whether something other than its setting put it there
+{
+    bool any = false; for (int t : model.layout) if (const auto& c = pattern().tracks[(size_t) t].curves[key]; ! c.empty()) { any = true; if (engine.playing) v = evalCurve (c, engine.trackLine[(size_t) t]); } return lfoAt (-1, key, v) || any;
+}
+bool Processor::lfoAt (int t, int key, float& v) const
+{
+    bool any = false; for (size_t k = 0; k < model.lfos.size() && k < (size_t) kLfos; ++k) if (model.lfos[k].on) for (auto& x : model.lfos[k].to) if (x.on && x.key == key && (key >= kParams || x.track == t)) { v = x.from + (x.to - x.from) * engine.lfoValue[k]; any = true; } return any;
+}
+
+void Processor::editSynth (int i, const std::function<void (SynthPatch&)>& f, bool undoable)
+{
+    if (i < 0 || i >= (int) model.instruments.size() || ! model.instruments[(size_t) i] || ! model.instruments[(size_t) i]->synth) return;
+    editInstrument (i, [&] (Instrument& n) { auto q = std::make_shared<SynthPatch> (*n.synth); f (*q); q->number(); n.synth = q; }, undoable);
+}
+void Processor::removeModule (int i, int id)
+{
+    editSynth (i, [id] (SynthPatch& q) { std::erase_if (q.modules, [id] (auto& m) { return m.id == id; }); std::erase_if (q.cables, [id] (auto& c) { return c.from == id || c.to == id; }); });
+    edit ([&] (Song& s) { eraseCurves (s, [&] (int key) { return isSynKey (key) && synInst (key) == i && synMod (key) == id; }); }, false);
+}
+void Processor::removeInstrument (int i)
+{
+    if (i >= (int) model.instruments.size()) return;
+    edit ([&] (Song& s) { s.instruments[(size_t) i] = nullptr; eraseCurves (s, [&] (int key) { return isSynKey (key) && synInst (key) == i; }); });
+}
+// ---------------------------------------------------------------- tracks and groups
+int Processor::addTrack (int position)
+{
+    int t = -1; edit ([&] (Song& s) { t = s.addTrack (position); s.tidyGroups(); }); if (t >= 0) { engine.armed[(size_t) t] = false; engine.monitor[(size_t) t] = false; ui.curve[(size_t) t] = -1; ui.sub = 0; selectTrack (t); }
+    return t;
+}
+void Processor::duplicateTrack (int from)
+{
+    int t = -1;
+    edit ([&] (Song& s)
+    {
+        t = s.addTrack (s.posOf (from) + 1); if (t < 0) return;
+        auto& tr = s.tracks[(size_t) t]; tr = s.tracks[(size_t) from]; tr.name << " copy"; tr.solo = false; tr.code.playing = -1; tr.code.fx = false; std::map<int, int> ids; for (auto& c : tr.fx) for (auto& x : c) { const int fresh = s.newFx (x.type); for (int k = 0; k < fxIds (x.type); ++k) ids[x.id + k] = fresh + k; x.id = fresh; }
+        for (auto& p : s.patterns)
+        {
+            auto n = std::make_shared<Pattern> (*p); auto& q = n->tracks[(size_t) t]; q = n->tracks[(size_t) from]; CurveSet c; for (auto& [key, curve] : q.curves) { if (isFxKey (key) && ids.count (fxIdOf (key))) c[fxKey (ids[fxIdOf (key)], fxKnobOf (key))] = curve; else c[key] = curve; } q.curves = c; p = n; // the copy's automation moves the copy's own effects
+        }
+        s.tidyGroups();
+    });
+    if (t >= 0) { ui.curve[(size_t) t] = -1; selectTrack (t); }
+}
+void Processor::removeTrack (int t)
+{
+    if (model.layout.size() < 2) return;
+    for (int r = 0; r < kCodeRows; ++r) if (model.tracks[(size_t) t].code.runs (r)) stopCode (t, r);
+    const int at = model.posOf (t); engine.armed[(size_t) t] = false; engine.monitor[(size_t) t] = false; ui.curve[(size_t) t] = -1;
+    if (ui.track == t) { ui.track = model.layout[(size_t) (at + 1 < (int) model.layout.size() ? at + 1 : at - 1)]; engine.midiTrack = ui.track; ui.sub = 0; }
+    edit ([&] (Song& s) { std::vector<int> ids; for (auto& c : s.tracks[(size_t) t].fx) for (auto& x : c) for (int k = 0; k < fxIds (x.type); ++k) ids.push_back (x.id + k); s.removeTrack (t); eraseCurves (s, [&] (int key) { return isFxKey (key) && std::find (ids.begin(), ids.end(), fxIdOf (key)) != ids.end(); }); });
+}
+void Processor::moveTrack (int t, int by)
+{
+    edit ([&] (Song& s)
+    {
+        // Step over a whole group at a time, unless moving inside it.
+        const int at = s.posOf (t), to = at + by; if (to < 0 || to >= (int) s.layout.size()) return; const int mine = s.tracks[(size_t) t].group, theirs = s.tracks[(size_t) s.layout[(size_t) to]].group;
+        int first = at, last = at; if (mine >= 0 && theirs != mine) { while (first > 0 && s.tracks[(size_t) s.layout[(size_t) first - 1]].group == mine) --first; while (last + 1 < (int) s.layout.size() && s.tracks[(size_t) s.layout[(size_t) last + 1]].group == mine) ++last; }
+        int dest = to; if (theirs >= 0 && theirs != mine) while (dest + by >= 0 && dest + by < (int) s.layout.size() && s.tracks[(size_t) s.layout[(size_t) (dest + by)]].group == theirs) dest += by;
+        std::vector<int> block (s.layout.begin() + first, s.layout.begin() + last + 1); const int beside = s.layout[(size_t) dest]; s.layout.erase (s.layout.begin() + first, s.layout.begin() + last + 1); s.layout.insert (s.layout.begin() + s.posOf (beside) + (by > 0 ? 1 : 0), block.begin(), block.end());
+    });
+}
+// The library's server starts with the first song that needs it, and again if the sample rate changes.
+void Processor::feedLibrary()
+{
+    if (! usesLibrary (model)) return; if (library == nullptr || std::abs (library->rate - rate()) > 0.5) { library = LibraryHost::create (rate()); engine.setHost (library); } if (library) library->ensure (model);
+}
+// Several at once is one step to undo.
+void Processor::setGroups (std::vector<int> ts, int g)
+{
+    if (g == -2) for (int k = kGroups; --k >= 0;) if (! model.groups[(size_t) k].used) g = k; if (g == -2) return; std::sort (ts.begin(), ts.end(), [this] (int a, int b) { return model.posOf (a) < model.posOf (b); });
+    bool first = true; for (int t : ts) if (model.has (t) && model.tracks[(size_t) t].group != g) setGroup (t, g, std::exchange (first, false));
+}
+void Processor::setGroup (int t, int g, bool undoable)
+{
+    edit ([&] (Song& s)
+    {
+        if (g >= 0 && ! s.groups[(size_t) g].used) { s.groups[(size_t) g] = {}; s.groups[(size_t) g].used = true; s.groups[(size_t) g].name = "Group " + juce::String (g + 1); s.groups[(size_t) g].colour = g; }
+        const int was = s.tracks[(size_t) t].group; std::vector<int> ids; if (was >= 0) for (auto& x : s.groups[(size_t) was].fx) for (int k = 0; k < fxIds (x.type); ++k) ids.push_back (x.id + k);
+        s.tracks[(size_t) t].group = g;
+        if (was >= 0 && g < 0) { int last = -1; for (int k : s.layout) if (s.tracks[(size_t) k].group == was) last = k; if (last >= 0) { s.layout.erase (s.layout.begin() + s.posOf (t)); s.layout.insert (s.layout.begin() + s.posOf (last) + 1, t); } } // step out to the right of it
+        s.tidyGroups();
+        if (was >= 0 && ! s.groups[(size_t) was].used) eraseCurves (s, [&] (int key) { return isFxKey (key) && std::find (ids.begin(), ids.end(), fxIdOf (key)) != ids.end(); });
+    }, undoable);
+}
+
+int Processor::emptySlot (int want) const
+{
+    auto free = [&] (int i) { return i >= (int) model.instruments.size() || ! model.instruments[(size_t) i]; };
+    if (want >= 0 && want < kMaxInst && free (want)) return want;
+    for (int i = 0; i < kMaxInst; ++i) if (free (i)) return i;
+    return -1;
+}
+
+void Processor::noteOff()
+{
+    if (engine.playing && engine.recording) ui.line = std::min ((int) engine.trackLine[(size_t) ui.track].load(), pattern().lines - 1);
+    insertAtCursor (kOff, 0);
+}
+
+// ---------------------------------------------------------------- sample recorder
+juce::String Processor::inputProblem() const
+{
+   #if JucePlugin_Build_Standalone
+    if (wrapperType == wrapperType_Standalone)
+        if (auto* h = juce::StandalonePluginHolder::getInstance())
+        {
+            auto* d = h->deviceManager.getCurrentAudioDevice();
+            if (d == nullptr) return "No audio device is running. Choose one under Options > Audio/MIDI Settings.";
+            if (d->getActiveInputChannels().isZero()) return "No audio input is switched on. Under Options > Audio/MIDI Settings, choose an input device and tick its channels.";
+        }
+   #endif
+    return getMainBusNumInputChannels() == 0 ? "This host is not sending any audio input to Twinlane." : juce::String();
+}
+
+void Processor::toggleSampleRecord (int slot)
+{
+    if (rec.state != recIdle) { finishRecording(); return; }
+    configureStandalone();
+    engine.readCapture (rec.l, rec.r); rec.l.clear(); rec.r.clear(); rec.from = 0; // drop anything stale
+    rec.track = ui.track; rec.line = ui.line; rec.pattern = patternIndex();
+    rec.mix = false; rec.slot = slot; rec.goTo = slot >= 0 ? (int) toInstrument : rec.to; engine.captureActive = slot >= 0 ? (int) Engine::fromInput : engine.captureSource.load();
+    rec.state = rec.wait ? recWaiting : recRunning;
+    engine.capturing = true;
+    sendChangeMessage();
+}
+
+// The recorder panel's way in: the take waits in rec.take until it is kept, except on the twinlane, where it goes straight to where you played it.
+void Processor::recordTake (bool lane, int how, int bars)
+{
+    if (rec.state != recIdle) return; configureStandalone(); engine.audition (nullptr); engine.readCapture (rec.l, rec.r); rec.l.clear(); rec.r.clear(); rec.take = nullptr; rec.track = ui.track; rec.line = ui.line; rec.pattern = patternIndex(); rec.mix = false; rec.slot = -1; rec.goTo = lane ? toLane : toPanel; engine.captureActive = engine.captureSource.load();
+    const double beat = rate() * 60 / model.bpm; rec.limit = (size_t) (beat * 4 * bars); rec.from = 0; rec.skip = 0; rec.state = how == startHeard ? recWaiting : recRunning;
+    if (how == startCounted)
+    {
+        auto c = std::make_shared<SampleData>(); c->rate = rate(); c->name = "Count-in"; const int n = (int) (beat * 4); c->audio.setSize (1, n); c->audio.clear(); for (int b = 0; b < 4; ++b) for (int i = 0; i < (int) (rate() * 0.04) && (int) (b * beat) + i < n; ++i) c->audio.setSample (0, (int) (b * beat) + i, 0.6f * (float) (std::sin (i * 2 * juce::MathConstants<double>::pi * (b == 0 ? 1500 : 1000) / rate()) * std::exp (-i / (rate() * 0.008)))); c->buildPeaks();
+        rec.skip = rec.from = (size_t) n + (size_t) (engine.captureActive == Engine::fromInput ? std::max (0, engine.recordLatency.load()) : 0); engine.capturing = true; engine.audition (c);
+    }
+    engine.capturing = true; sendChangeMessage();
+}
+
+void Processor::pollRecorder()
+{
+    if (rec.state == recIdle) return;
+    const size_t seen = rec.l.size();
+    engine.readCapture (rec.l, rec.r);
+    if (rec.state == recWaiting)
+    {
+        for (size_t i = seen; i < rec.l.size(); ++i)
+            if (std::max (std::abs (rec.l[i]), std::abs (rec.r[i])) > 0.012f) // about -38 dB
+            {
+                const auto lead = (size_t) (rate() * 0.008); rec.from = i > lead ? i - lead : 0; // keep the very start of the attack
+                rec.state = recRunning; sendChangeMessage(); return;
+            }
+        if (rec.l.size() > (size_t) (rate() * 60)) { finishRecording(); } // a minute of silence: give up
+    }
+    else if (rec.limit > 0 && rec.l.size() >= rec.from + rec.limit) finishRecording();
+    else if (rec.l.size() > rec.from + (size_t) (rate() * 600)) finishRecording();
+}
+
+void Processor::finishRecording()
+{
+    const bool heard = rec.state == recRunning;
+    engine.capturing = false; engine.readCapture (rec.l, rec.r); rec.state = recIdle;
+    const double lineAtStart = engine.captureLine, linc = engine.captureLinc;
+    size_t from = rec.from; double line = rec.line, spl = linc > 0 ? 1.0 / linc : samplesPerLine (model, rate());
+    int pat = rec.pattern;
+    if (rec.goTo == toLane && lineAtStart >= 0)
+    {
+        // Put it where you heard yourself play, allowing for the interface's delay.
+        const int lat = engine.captureActive == Engine::fromInput ? engine.recordLatency.load() : 0;
+        pat = engine.capturePattern; const int len = pat < (int) model.patterns.size() ? model.patterns[(size_t) pat]->lines : 64;
+        line = lineAtStart + ((double) from - lat) / spl;
+        if (line < 0) { from += (size_t) std::ceil (-line * spl); line = 0; }
+        line = std::fmod (line, (double) len);
+    }
+    if (heard && rec.l.size() > from + 64)
+    {
+        const int n = (int) (rec.limit > 0 ? std::min (rec.limit, rec.l.size() - from) : rec.l.size() - from);
+        auto d = std::make_shared<SampleData>(); d->rate = rate(); d->name = "Recording " + juce::Time::getCurrentTime().formatted ("%H.%M.%S");
+        const bool mono = std::equal (rec.l.begin() + (long) from, rec.l.begin() + (long) from + n, rec.r.begin() + (long) from);
+        d->audio.setSize (mono ? 1 : 2, n); d->audio.copyFrom (0, 0, rec.l.data() + from, n); if (! mono) d->audio.copyFrom (1, 0, rec.r.data() + from, n);
+        const int fade = std::min (n / 4, 96); d->audio.applyGainRamp (n - fade, fade, 1, 0); d->buildPeaks();
+        rec.silent = engine.captureActive == Engine::fromInput && d->audio.getMagnitude (0, n) < 0.0005f;
+        if (rec.goTo == toPanel) rec.take = d;
+        else if (rec.goTo == toInstrument)
+        {
+            if (const int k = emptySlot (rec.slot); k >= 0) { edit ([&] (Song& s) { if (k >= (int) s.instruments.size()) s.instruments.resize ((size_t) k + 1); s.instruments[(size_t) k] = makeInstrument (d); }); selectInstrument (k); }
+        }
+        else if (pat < (int) model.patterns.size())
+        {
+            Clip c; c.sample = d; c.length = n; c.startLine = c.origin = line; c.samplesPerLine = spl;
+            edit ([&] (Song& s) { auto p = std::make_shared<Pattern> (*s.patterns[(size_t) pat]); p->tracks[(size_t) rec.track].overlay (c); s.patterns[(size_t) pat] = p; s.tracks[(size_t) rec.track].audio = true; });
+        }
+    }
+    rec.l = {}; rec.r = {}; rec.limit = rec.skip = 0;
+    sendChangeMessage();
+}
+
+// While a control is held during recording, its value is written along the lane's own clock.
+void Processor::writeAutomation()
+{
+    if (! engine.playing || ! engine.recording) return;
+    bool any = false;
+    const auto pi = (size_t) patternIndex();
+    std::shared_ptr<Pattern> pat;
+    for (auto& [who, h] : touches)
+        {
+            if (! h.down) continue;
+            const auto [t, p] = who;
+            if (! pat) pat = std::make_shared<Pattern> (*model.patterns[pi]);
+            auto& c = pat->tracks[(size_t) t].curves[p];
+            const double now = engine.trackLine[(size_t) t];
+            const float v = getParam (t, p);
+            if (h.line < 0) { writeCurve (c, now, now, v); ui.curve[(size_t) t] = p; }
+            else if (now < h.line) { writeCurve (c, h.line, pat->lines, v); writeCurve (c, 0, now, v); }
+            else
+            {
+                // Holding still only needs the two ends of the flat part.
+                const auto it = std::find_if (c.begin(), c.end(), [&] (const Point& q) { return q.line == h.line; });
+                const bool flat = it != c.end() && it != c.begin() && it->v == v && (it - 1)->v == v && h.line - (it - 1)->line < 4;
+                writeCurve (c, flat ? h.line : h.line + 1.0e-6, now, v);
+            }
+            h.line = now; any = true;
+        }
+    if (any) { model.patterns[pi] = pat; publish(); }
+}
+
+void Processor::timerCallback()
+{
+    NoteEvent n;
+    while (engine.popNote (n)) recordNote (n);
+    if (! engine.recording) chordKeys.clear();
+    CcEvent c;
+    const auto ms = juce::Time::getMillisecondCounter();
+    while (engine.popCc (c))
+    {
+        if (learnTrack != -2)
+        {
+            const CcMap m { c.cc, learnTrack, learnParam }; learnTrack = -2;
+            edit ([&] (Song& s) { std::erase_if (s.ccMap, [&] (auto& x) { return x.cc == m.cc || (x.track == m.track && x.param == m.param); }); s.ccMap.push_back (m); });
+        }
+        for (auto& m : model.ccMap)
+            if (m.cc == c.cc)
+            {
+                const int t = m.track < 0 ? ui.track : m.track;
+                if (! keyInfo (t, m.param).exists) continue;
+                touch (t, m.param, true);
+                touches[{ t, m.param }].ccUntil = ms + 400; // a controller has no "let go", so time out
+                setParam (t, m.param, (float) c.value / 127.0f);
+            }
+    }
+    for (auto& [who, h] : touches)
+            if (const auto [t, p] = who; h.down && h.ccUntil != 0 && ms > h.ccUntil) { h.ccUntil = 0; touch (t, p, false); }
+    writeAutomation();
+    commitTakes();
+    pollRecorder();
+    codeTick();
+}
+
+void Processor::commitTakes()
+{
+    for (auto& slot : engine.takes)
+    {
+        auto* k = slot.load();
+        if (k == nullptr || k->state != Take::done) continue;
+        const int n = k->count;
+        if (n > k->rate * 0.05 && k->pattern < (int) model.patterns.size())
+        {
+            auto d = std::make_shared<SampleData>();
+            d->rate = k->rate; d->name = model.tracks[(size_t) k->track].name + " take";
+            d->audio.setSize (2, n);
+            for (int c = 0; c < 2; ++c) d->audio.copyFrom (c, 0, k->audio, c, 0, n);
+            d->buildPeaks();
+            Clip c;
+            c.sample = d; c.startLine = c.origin = k->startLine; c.length = n; c.samplesPerLine = k->samplesPerLine;
+            if (k->moved && k->numWarp > 1) c.warp = std::make_shared<std::vector<Clip::Warp>> (k->warp.begin(), k->warp.begin() + k->numWarp);
+            edit ([&] (Song& s)
+            {
+                auto p = std::make_shared<Pattern> (*s.patterns[(size_t) k->pattern]);
+                p->tracks[(size_t) k->track].overlay (c);
+                s.patterns[(size_t) k->pattern] = p;
+            });
+        }
+        k->state = Take::idle;
+    }
+}
+
+void Processor::recordNote (const NoteEvent& n)
+{
+    if (n.stepInput) return stepNote (n); chordKeys.clear();
+    if (n.pattern >= (int) model.patterns.size()) return;
+    const int inst = n.inst >= 0 ? n.inst : ui.inst;
+    const auto ip = inst < (int) model.instruments.size() ? model.instruments[(size_t) inst] : nullptr;
+    if (! n.on && (! ui.recordOffs || ! ip || ! ip->stopsOnRelease())) return; // one-shots need no note-offs
+    if (! n.on && ip->rack) if (const int k = ip->rack->padFor (n.note); k < 0 || ip->rack->pads[(size_t) k].mode != padGate) return;
+    if (n.on) pushUndo();
+    auto p = std::make_shared<Pattern> (*model.patterns[(size_t) n.pattern]);
+    auto& pt = p->tracks[(size_t) n.track];
+    if (n.line >= p->lines) return;
+    const int cols = model.tracks[(size_t) n.track].cols;
+    int c = 0;
+    if (n.on) { c = pt.columnFor (n.line, n.note, n.delay, cols); if (c == cols) addColumn (n.track); }
+    else
+    {
+        // Put the OFF in the column where this note last started.
+        bool found = false;
+        for (int back = 0; back < p->lines && ! found; ++back)
+            for (int i = 0; i < cols && ! found; ++i)
+                if (pt.cell ((n.line - back + p->lines) % p->lines, i).note == n.note) { c = i; found = true; }
+        if (! found || pt.cell (n.line, c).note != kEmpty) return;
+    }
+    pt.cell (n.line, c) = n.on ? Cell { n.note, inst, n.vel, n.delay } : Cell { kOff, -1, -1, n.delay };
+    model.patterns[(size_t) n.pattern] = p;
+    publish();
+}
+
+// Notes at the same moment each need a column, so a track gets another when it runs out.
+void Processor::addColumn (int t)
+{
+    auto& c = model.tracks[(size_t) t].cols; if (c >= kCols) return; if (t == ui.track && ui.sub >= c * 7) ui.sub += 7; ++c; if (t == ui.track && ui.sub < c * 7 && model.tracks[(size_t) t].compact()) ui.sub = ui.sub / 7 * 7 + Track::settle (ui.sub % 7); // the cursor stays on the same setting
+}
+
+// A note put in while the song is stopped. With Chord on, everything held down together goes on one line, and the cursor moves on when it is let go.
+void Processor::stepNote (const NoteEvent& n)
+{
+    if (! n.on) { if (chordKeys.erase (n.note) > 0 && chordKeys.empty()) { ui.line = (ui.line + ui.step) % pattern().lines; sendChangeMessage(); } return; }
+    const bool first = chordKeys.empty(); if (! ui.chord && n.track == ui.track) { chordKeys.clear(); return insertAtCursor (n.note, n.vel); }
+    if (n.pattern >= (int) model.patterns.size()) return; if (first || ! ui.chord) pushUndo(); auto p = std::make_shared<Pattern> (*model.patterns[(size_t) n.pattern]); auto& pt = p->tracks[(size_t) n.track]; const int line = juce::jlimit (0, p->lines - 1, ui.line), cols = model.tracks[(size_t) n.track].cols;
+    int c = first && n.track == ui.track ? std::min (ui.sub / 7, cols - 1) : pt.columnFor (line, n.note, 0, cols); if (c == cols) addColumn (n.track);
+    pt.cell (line, c) = { n.note, n.inst >= 0 ? n.inst : ui.inst, n.vel, 0 }; model.patterns[(size_t) n.pattern] = p; if (ui.chord) chordKeys.insert (n.note); else ui.line = (line + ui.step) % p->lines; publish();
+}
+
+void Processor::insertAtCursor (int note, int vel)
+{
+    const int col = std::min (ui.sub / 7, model.tracks[(size_t) ui.track].cols - 1), line = juce::jlimit (0, pattern().lines - 1, ui.line);
+    editTrack (ui.track, [&] (PatternTrack& t, int) { t.cell (line, col) = note == kOff ? Cell { kOff, -1, -1, 0 } : Cell { note, ui.inst, vel, 0 }; });
+    ui.line = (line + ui.step) % pattern().lines;
+}
+
+void Processor::bounce (int t)
+{
+    const int pi = patternIndex();
+    auto b = bounceTriggers (model, pi, t, rate());
+    auto d = std::make_shared<SampleData>();
+    d->rate = rate(); d->name = model.tracks[(size_t) t].name + " bounce"; d->audio = std::move (b.audio); d->buildPeaks();
+    Clip c; c.sample = d; c.length = d->length(); c.warp = b.warp;
+    c.samplesPerLine = (double) d->length() / pattern().lines;
+    edit ([&] (Song& s)
+    {
+        auto p = std::make_shared<Pattern> (*s.patterns[(size_t) pi]);
+        p->tracks[(size_t) t].overlay (c); s.patterns[(size_t) pi] = p;
+        s.tracks[(size_t) t].triggers = false; s.tracks[(size_t) t].audio = true;
+    });
+}
+
+void Processor::prepareToPlay (double r, int block)
+{
+    keys.reset (r); for (auto& b : boards) { b.collector.reset (r); b.buffer.ensureSize (4096); }
+    inputCopy.setSize (2, std::max (block, 16));
+    plugins.prepare (r); engine.prepare (r, block); load.reset (r, block); if (library && std::abs (library->rate - r) > 0.5) feedLibrary();
+}
+
+bool Processor::isBusesLayoutSupported (const BusesLayout& l) const
+{
+    const auto in = l.getMainInputChannelSet();
+    return (l.getMainOutputChannelSet() == juce::AudioChannelSet::stereo() || l.getMainOutputChannelSet() == juce::AudioChannelSet::create5point1())
+        && (in.isDisabled() || in == juce::AudioChannelSet::mono() || in == juce::AudioChannelSet::stereo());
+}
+
+void Processor::processBlock (juce::AudioBuffer<float>& buffer, juce::MidiBuffer& midi)
+{
+    const int n = buffer.getNumSamples();
+    if (n == 0) return;
+    const juce::AudioProcessLoadMeasurer::ScopedTimer timing (load, n);
+    if (! boardsOn) engine.mapPads (midi, -1, -1, true); keys.removeNextBlockOfMessages (midi, n);
+    const int ins = std::min (2, getMainBusNumInputChannels());
+    if (inputCopy.getNumSamples() < n) inputCopy.setSize (2, n);
+    for (int c = 0; c < ins; ++c) inputCopy.copyFrom (c, 0, buffer, c, 0, n);
+    if (const int mode = inputMode; ins == 2 && mode > 0) inputCopy.copyFrom (mode == 1 ? 1 : 0, 0, inputCopy, mode == 1 ? 0 : 1, 0, n); // a guitar in one socket, on both sides
+    juce::AudioBuffer<float> in (inputCopy.getArrayOfWritePointers(), ins, n), out (buffer.getArrayOfWritePointers(), getMainBusNumOutputChannels() >= 6 ? 6 : 2, n);
+
+    HostInfo h;
+    if (wrapperType != wrapperType_Standalone)
+        if (auto* ph = getPlayHead())
+            if (auto p = ph->getPosition(); p && p->getBpm() && p->getPpqPosition())
+                h = { *p->getBpm() > 1, p->getIsPlaying(), *p->getBpm(), *p->getPpqPosition() };
+    engine.numPlayers = boardsOn ? (int) boards.size() : 0; for (int i = 0; i < engine.numPlayers; ++i) { auto& b = boards[(size_t) i]; b.buffer.clear(); b.collector.removeNextBlockOfMessages (b.buffer, n); engine.mapPads (b.buffer, b.inst, i, b.mapped); engine.players[(size_t) i] = { &b.buffer, b.track, b.inst }; }
+    engine.process (out, in, midi, h);
+    midi.clear();
+}
+
+void Processor::getStateInformation (juce::MemoryBlock& mb)
+{
+    SongPtr s;
+    { const juce::ScopedLock sl (stateLock); s = published; }
+    juce::MemoryOutputStream out (mb, false); if (plugins.enabled && juce::MessageManager::existsAndIsCurrentThread()) { saveSong (plugins.withStates (*s), out); return; }
+    saveSong (*s, out);
+}
+void Processor::setStateInformation (const void* d, int n)
+{
+    juce::MemoryInputStream in (d, (size_t) n, false);
+    auto s = loadSong (in);
+    if (! s) return;
+    if (juce::MessageManager::existsAndIsCurrentThread()) { plugins.forget(); model = *s; undos.clear(); redos.clear(); codeTried = false; publish(); return; }
+    { const juce::ScopedLock sl (stateLock); published = s; }
+    juce::MessageManager::callAsync ([w = juce::WeakReference<Processor> (this), s] { if (w) { w->plugins.forget(); w->model = *s; w->undos.clear(); w->redos.clear(); w->codeTried = false; w->publish(); } });
+}
+
+// ---------------------------------------------------------------- SuperCollider
+// Code in a project can do anything a program can, so a file's code only starts by itself if it
+// has been run on this computer before.
+static juce::String fingerprint (const juce::String& s) { const auto t = s.trim().replace ("\r", ""); return juce::SHA256 (t.toRawUTF8(), t.getNumBytesAsUTF8()).toHexString().substring (0, 32); }
+bool Processor::allowed (const juce::String& s) const { return settings().getValue ("allowedCode").contains (fingerprint (s)); }
+// Pads with code: those with permission are kept ready; a file's own wait, like its clips.
+static void eachPadCode (const Song& s, const std::function<void (int, int, const Pad&)>& f) { for (size_t i = 0; i < s.instruments.size(); ++i) if (const auto& x = s.instruments[i]; x && x->rack) for (int k = 0; k < kPads; ++k) if (const auto& p = x->rack->pads[(size_t) k]; p.useCode && p.plays != padSample && p.code.containsNonWhitespaceChars()) f ((int) i, k, p); }
+void Processor::allow (const juce::String& text) { if (allowed (text)) return; auto k = juce::StringArray::fromTokens (settings().getValue ("allowedCode"), " ", ""); k.add (fingerprint (text)); if (k.size() > 3000) k.removeRange (0, 500); settings().setValue ("allowedCode", k.joinIntoString (" ")); padsDirty = true; }
+void Processor::feedSynths()
+{
+    const bool ready = code.state == CodeBridge::ready, start = ready && ! synthsStarted; synthsStarted = ready; if (mySynths.poll (code, start)) { takeSynths (std::exchange (mySynths.fresh, {})); padState = -1; sendChangeMessage(); } // pads may have been waiting for one of them
+    if (mySynths.pending() && ! codeTried && code.state == CodeBridge::off) startCode(); // only SuperCollider can read them
+}
+// A synth you changed: everything in the song that plays it moves over, and keeps its settings by name.
+void Processor::takeSynths (const juce::StringArray& names)
+{
+    bool any = false; auto take = [&] (const std::shared_ptr<const LibPatch>& l) -> std::shared_ptr<const LibPatch> { if (! l || ! names.contains (l->name) || ! synthLibrary()[(size_t) l->index].user) return l; const int k = librarySynth (l->name); if (k < 0 || k == l->index) return l; auto n = std::make_shared<LibPatch> (*makeLibrary (k)->lib); const auto &a = synthLibrary()[(size_t) l->index].params, &b = synthLibrary()[(size_t) k].params; for (size_t i = 0; i < b.size(); ++i) for (size_t j = 0; j < a.size() && j < l->v.size(); ++j) if (a[j].name == b[i].name && std::abs (a[j].value (l->v[j]) - a[j].reset) > 1.0e-4f) n->v[i] = b[i].knob (a[j].value (l->v[j])); any = true; return n; };
+    auto s = model; for (auto& i : s.instruments) { if (! i) continue; if (i->lib) if (auto n = take (i->lib); n != i->lib) { auto q = std::make_shared<Instrument> (*i); q->lib = n; i = q; } if (i->rack) { auto r = std::make_shared<Rack> (*i->rack); bool here = false; for (auto& x : r->pads) if (auto n = take (x.lib); n != x.lib) { x.lib = n; here = true; } if (here) { auto q = std::make_shared<Instrument> (*i); q->rack = r; i = q; } } } if (any) { model = s; publish(); }
+}
+void Processor::feedPads()
+{
+    if (! padsDirty && code.state == padState) return; if (code.state != CodeBridge::ready) { bool any = false; eachPadCode (model, [&] (int, int, const Pad& p) { any |= allowed (p.code); }); padState = code.state; padsDirty = false; if (any && code.state == CodeBridge::off && ! codeTried) startCode(); return; }
+    padsDirty = false; padState = code.state; eachPadCode (model, [this] (int i, int k, const Pad& p) { const auto it = code.padCode.find ({ i, k }); if (allowed (p.code) && (it == code.padCode.end() || it->second != p.code)) code.sendPad (i, k, p.code); });
+}
+int Processor::unallowed() const { int n = 0; eachPadCode (model, [&] (int, int, const Pad& p) { n += ! allowed (p.code); }); for (int c = 0; c < kCodeChannels; ++c) if (c == kMaster || model.has (c)) for (int r = 0; r < kCodeRows; ++r) n += (model.codeOf (c).runs (r) || (c != kMaster && r < kClips && model.codeOf (c).text[(size_t) r].isNotEmpty() && stepped (c, r))) && ! allowed (model.codeOf (c).text[(size_t) r]); return n; }
+void Processor::startCode() { codeTried = true; code.start (rate()); }
+void Processor::setCodeText (int c, int r, const juce::String& t) { if (model.codeOf (c).text[(size_t) r] != t) edit ([&] (Song& s) { s.codeOf (c).text[(size_t) r] = t; }); }
+void Processor::launchCode (int c, int r)
+{
+    const auto text = model.codeOf (c).text[(size_t) r]; if (! text.containsNonWhitespaceChars()) return stopCode (c, r);
+    allow (text); hushed = false;
+    edit ([&] (Song& s) { auto& x = s.codeOf (c); if (r == kFxRow) x.fx = true; else x.playing = r; }, false);
+    if (code.state == CodeBridge::ready) { code.run (c, r, text); return; }
+    if (r < kClips) for (int k = 0; k < kClips; ++k) wanted.erase ({ c, k });
+    wanted.insert ({ c, r }); startCode();
+}
+void Processor::stopCode (int c, int r)
+{
+    wanted.erase ({ c, r }); if (r == kFxRow || model.codeOf (c).playing == r) edit ([&] (Song& s) { auto& x = s.codeOf (c); if (r == kFxRow) x.fx = false; else x.playing = -1; }, false);
+    code.stop (c, r); sendChangeMessage();
+}
+// Code goes into the twinlane as it is made, before any effect, so the effects stay free to change afterwards.
+juce::String Processor::recordCode (int c, int row)
+{
+    if (c == kMaster)
+    {
+        if (rec.state != recIdle) { finishRecording(); return {}; }
+        const int was = ui.track; const bool master = ui.master; const int t = addTrack ((int) model.layout.size()); if (t < 0) return "There is no room for another track.";
+        edit ([t] (Song& s) { auto& x = s.tracks[(size_t) t]; x.name = "Master take"; x.mute = true; x.audio = true; }, false); if (model.has (was)) selectTrack (was); if (master) selectMaster();
+        engine.readCapture (rec.l, rec.r); rec.l.clear(); rec.r.clear(); rec.from = 0; rec.track = t; rec.line = 0; rec.pattern = patternIndex(); rec.slot = -1; rec.goTo = toLane; rec.mix = true; engine.captureActive = Engine::fromOutput; rec.state = recRunning;
+        if (! engine.playing) togglePlay(); engine.capturing = true; sendChangeMessage(); return {};
+    }
+    if (codeRecording (c)) { endCodeRecord (c); return {}; }
+    const auto& x = model.codeOf (c); if (x.playing < 0) { if (row < 0 || row >= kClips || ! x.text[(size_t) row].containsNonWhitespaceChars()) { row = -1; for (int k = kClips; --k >= 0;) if (x.text[(size_t) k].containsNonWhitespaceChars()) row = k; } if (row < 0) return "This channel has no clip to record. Write one, or pick one from Examples."; launchCode (c, row); }
+    edit ([c] (Song& s) { s.tracks[(size_t) c].recordCode = true; s.tracks[(size_t) c].audio = true; }, false); setArmed (c, true);
+    if (! engine.recording) { recForCode = true; setRecording (true); } if (! engine.playing) togglePlay(); sendChangeMessage(); return {};
+}
+// The clip stops as its recording ends, so that the twinlane takes over instead of doubling it.
+void Processor::endCodeRecord (int c)
+{
+    setArmed (c, false); edit ([c] (Song& s) { s.tracks[(size_t) c].recordCode = false; }, false); for (int r = 0; r < kClips; ++r) if (model.codeOf (c).playing == r) stopCode (c, r);
+    if (recForCode && ! anyCodeRecording()) { recForCode = false; setRecording (false); }
+}
+void Processor::recordAllCode()
+{
+    if (anyCodeRecording()) { for (int t : std::vector<int> (model.layout)) if (codeRecording (t)) endCodeRecord (t); return; }
+    for (int t : std::vector<int> (model.layout)) if (model.codeOf (t).playing >= 0) recordCode (t, -1);
+}
+void Processor::codeReady()
+{
+    codeInsts = model.instruments; code.sendSamples (model); const bool now = engine.playing;
+    for (int c = 0; c < kCodeChannels; ++c) if (c == kMaster || model.has (c)) for (int r = 0; r < kCodeRows; ++r)
+        if (const auto& x = model.codeOf (c); x.runs (r)) { if (allowed (x.text[(size_t) r])) code.run (c, r, x.text[(size_t) r], r != kFxRow && ! now && wanted.count ({ c, r }) == 0); else code.cells[(size_t) c][(size_t) r] = CodeBridge::waiting; }
+    wanted.clear(); sendChangeMessage();
+}
+bool Processor::stepped (int t, int clip) const { for (auto& p : model.patterns) for (auto& c : p->tracks[(size_t) t].code) if (c.clip == clip) return true; return false; }
+// The code lane. Clips it uses are read as soon as they are written, and started a little ahead of their step so that they land on it.
+void Processor::cueCode()
+{
+    if (code.state != CodeBridge::ready) { code.readied.clear(); return; }
+    for (int t : model.layout) for (int r = 0; r < kClips; ++r) if (const auto& text = model.codeOf (t).text[(size_t) r]; text.containsNonWhitespaceChars() && allowed (text) && stepped (t, r)) code.makeReady (t, r, text);
+    const auto at = engine.whereNow();
+    if (at.epoch != cuedEpoch) { cuedEpoch = at.epoch; if (! at.running) { for (int t = 0; t < kCodeChannels; ++t) for (int r = 0; r < kClips; ++r) if (auto& c = code.cells[(size_t) t][(size_t) r]; c == CodeBridge::playing) c = model.codeOf (t).runs (r) ? CodeBridge::armed : CodeBridge::stopped; sendChangeMessage(); } std::fill (std::begin (cued), std::end (cued), -1.0e9); }
+    for (auto& c : cuesAhead (model, at, 0.45)) if (c.line > cued[c.track] + 0.3) { cued[c.track] = c.line; if (! hushed) if (c.clip < 0 || allowed (model.codeOf (c.track).text[(size_t) c.clip])) code.cue (at.epoch, c.track, c.clip, c.line / model.lpb); }
+}
+void Processor::codeTick()
+{
+    if (! code.onReady) { code.onReady = [this] { codeReady(); }; code.onChange = [this] { sendChangeMessage(); }; }
+    code.poll(); engine.dropCode(); feedSynths(); feedPads(); if (plugins.poll (model)) publish(); keepRecovery();
+    if (code.state == CodeBridge::ready || code.state == CodeBridge::starting) { if (code.rate != rate()) { code.shutdown(); startCode(); } } // the server is built for one sample rate
+    else if (! codeTried && code.state == CodeBridge::off) { bool any = false; for (int c = 0; c < kCodeChannels; ++c) if (c == kMaster || model.has (c)) for (int r = 0; r < kCodeRows; ++r) any |= (model.codeOf (c).runs (r) || (c != kMaster && r < kClips && stepped (c, r))) && allowed (model.codeOf (c).text[(size_t) r]); if (any) startCode(); }
+    if (code.state == CodeBridge::ready && codeInsts != model.instruments) { codeInsts = model.instruments; code.sendSamples (model); }
+    cueCode();
+}
+
+juce::AudioProcessorEditor* Processor::createEditor() { return new Editor (*this); }
+juce::AudioProcessor* JUCE_CALLTYPE createPluginFilter()
+{
+   #if JucePlugin_Build_Standalone
+    if (juce::JUCEApplicationBase::isStandaloneApp()) PluginHost::scanInThisProcess (juce::JUCEApplicationBase::getCommandLineParameterArray()); // the helper that looks at one plug-in; it ends here
+   #endif
+    return new Processor();
+}

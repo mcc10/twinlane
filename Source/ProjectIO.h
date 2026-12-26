@@ -1,0 +1,19 @@
+#pragma once
+#include "Model.h"
+
+namespace tl
+{
+void saveSong (const Song&, juce::OutputStream&);
+std::shared_ptr<Song> loadSong (juce::InputStream&);              // null if it is not a Twinlane project
+SamplePtr loadAudioFile (const juce::File&, double maxSeconds = 0);
+juce::String audioWildcard();
+bool writeWav (const juce::File&, const juce::AudioBuffer<float>&, double rate);
+struct Played { double at, end; int note, vel, inst; };             // in beats from the start of the song
+std::vector<Played> playedNotes (const Song&, int track);          // what the song plays on a track, block after block
+enum MidiFiles { midiPerTrack, midiTogether }; int exportMidi (const Song&, const juce::File& folder, int how = midiPerTrack, std::vector<int> only = {}); // returns files written
+int exportStems (const Song&, const juce::File& folder, double rate); // mix + one .wav per track
+InstPtr makeInstrument (SamplePtr);
+std::shared_ptr<Song> starterSong (bool withDemoPattern);
+const juce::StringArray& demoNames(); std::shared_ptr<Song> demoSong (int); // see Demos.cpp
+std::vector<int> findTransients (const SampleData&);
+} // namespace tl

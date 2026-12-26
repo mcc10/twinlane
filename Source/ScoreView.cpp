@@ -1,0 +1,55 @@
+#include "Editor.h"
+#include "Score.h"
+using namespace tl; using juce::String; using juce::PopupMenu; using juce::Rectangle; using juce::Colour;
+
+// How the song becomes sheet music: a line for each track, and what to write.
+struct ScoreView : juce::Component, juce::ChangeListener
+{
+    struct Row : juce::Component
+    {
+        Row (ScoreView& v, int t) : view (v), track (t)
+        {
+            addAndMakeVisible (as); addAndMakeVisible (strings); as.onClick = [this] { PopupMenu m; const int now = view.p.song().tracks[(size_t) track].part.as; for (int k = 0; k < kPartKinds; ++k) { if (k == partOut || k == 1) m.addSeparator(); m.addItem (partNames()[k], true, now == k, [this, k] { view.p.edit ([t = track, k] (Song& s) { s.tracks[(size_t) t].part.as = k; s.tracks[(size_t) t].part.tuning = 0; s.tracks[(size_t) t].part.strings = {}; }); }); } m.showMenuAsync (PopupMenu::Options().withTargetComponent (as)); };
+            strings.onClick = [this]
+            {
+                PopupMenu m; const auto& pt = view.p.song().tracks[(size_t) track].part; const auto& ts = tunings (kind == partBassGuitar); for (int k = 0; k < (int) ts.size(); ++k) m.addItem (ts[(size_t) k].name, true, pt.strings.isEmpty() && pt.tuning == k, [this, k] { view.p.edit ([t = track, k] (Song& s) { s.tracks[(size_t) t].part.tuning = k; s.tracks[(size_t) t].part.strings = {}; }); }); m.addSeparator();
+                m.addItem ("Your own...", true, pt.strings.isNotEmpty(), [this, was = pt.strings] { auto* w = new juce::AlertWindow ("Your own tuning", "The strings from low to high, with their octaves. For example: D2 A2 D3 G3 B3 E4", juce::MessageBoxIconType::NoIcon); w->addTextEditor ("t", was.isNotEmpty() ? was : String ("E2 A2 D3 G3 B3 E4")); w->addButton ("OK", 1, juce::KeyPress (juce::KeyPress::returnKey)); w->addButton ("Cancel", 0, juce::KeyPress (juce::KeyPress::escapeKey)); juce::Component::SafePointer<Row> me (this); w->enterModalState (true, juce::ModalCallbackFunction::create ([me, w] (int r) { const auto x = w->getTextEditorContents ("t").trim(); if (r == 1 && me != nullptr) { if (readTuning (x).empty()) juce::AlertWindow::showMessageBoxAsync (juce::MessageBoxIconType::InfoIcon, "That is not a tuning", "Write each string as a letter and an octave, from low to high, such as D2 A2 D3 G3 B3 E4."); else me->view.p.edit ([t = me->track, x] (Song& s) { s.tracks[(size_t) t].part.strings = x; }); } }), true); });
+                m.showMenuAsync (PopupMenu::Options().withTargetComponent (strings));
+            };
+        }
+        void update() { const auto& s = view.p.song(); const auto& pt = s.tracks[(size_t) track].part; kind = partFor (s, track); count = (int) playedNotes (s, track).size(); as.setButtonText (pt.as == partAuto ? partNames()[kind] + "  (worked out)" : partNames()[kind]); as.setEnabled (count > 0); strings.setVisible (hasStrings (kind) && count > 0); const auto& ts = tunings (kind == partBassGuitar); strings.setButtonText (pt.strings.isNotEmpty() ? pt.strings : ts[(size_t) juce::jlimit (0, (int) ts.size() - 1, pt.tuning)].name); repaint(); }
+        void resized() override { auto r = getLocalBounds().withTrimmedLeft (190).withTrimmedBottom (4); as.setBounds (r.removeFromLeft (290)); r.removeFromLeft (4); strings.setBounds (r); }
+        void paint (juce::Graphics& g) override { g.setFont (sans (15)); g.setColour (count > 0 && kind != partOut ? col::text : col::dim); g.drawFittedText (String (view.p.song().posOf (track) + 1) + "  " + view.p.song().tracks[(size_t) track].name + (count == 0 ? "  (no notes)" : ""), getLocalBounds().withWidth (184).withTrimmedBottom (4), juce::Justification::centredLeft, 1, 0.8f); }
+        ScoreView& view; const int track; int kind = 0, count = 0; Btn as { "" }, strings { "" };
+    };
+    explicit ScoreView (Processor& q) : p (q)
+    {
+        auto text = [this] (juce::TextEditor& t, const char* hint, String was, std::function<void (Song&, const String&)> set) { addAndMakeVisible (t); t.setFont (sans (16)); t.setTextToShowWhenEmpty (hint, col::dim.brighter (0.3f)); t.setText (was, false); t.onFocusLost = t.onReturnKey = [this, &t, set] { const auto x = t.getText().trim(); p.edit ([&] (Song& s) { set (s, x); }, false); }; }; text (title, "Title", p.song().sheet.title, [] (Song& s, const String& x) { s.sheet.title = x; }); text (composer, "Composer", p.song().sheet.composer, [] (Song& s, const String& x) { s.sheet.composer = x; });
+        for (auto* b : { &time, &key, &swing, &xml, &lily, &parts, &go }) addAndMakeVisible (b); addAndMakeVisible (port); port.setViewedComponent (&list, false); port.setScrollBarsShown (true, false); parts.setToggleState (true, juce::dontSendNotification); xml.setToggleState (true, juce::dontSendNotification); lily.setToggleState (true, juce::dontSendNotification);
+        time.onClick = [this] { PopupMenu m; static const int metres[][2] = { { 2, 4 }, { 3, 4 }, { 4, 4 }, { 5, 4 }, { 6, 4 }, { 7, 4 }, { 6, 8 }, { 7, 8 }, { 9, 8 }, { 12, 8 }, { 15, 8 } }; for (auto& q : metres) { const int n = q[0], d = q[1]; m.addItem (String (n) + "/" + String (d), true, p.song().sheet.beats == n && p.song().sheet.unit == d, [this, n, d] { p.edit ([n, d] (Song& s) { s.sheet.beats = n; s.sheet.unit = d; }); }); } m.showMenuAsync (PopupMenu::Options().withTargetComponent (time)); };
+        key.onClick = [this] { PopupMenu m, a, b; const auto& x = p.song().sheet; m.addItem ("Work it out from the notes", true, x.key == 99, [this] { p.edit ([] (Song& s) { s.sheet.key = 99; }); }); for (int k = -7; k <= 7; ++k) for (bool mn : { false, true }) (mn ? b : a).addItem (keyName (k, mn), true, x.key == k && x.minor == mn, [this, k, mn] { p.edit ([k, mn] (Song& s) { s.sheet.key = k; s.sheet.minor = mn; }); }); m.addSubMenu ("Major", a); m.addSubMenu ("Minor", b); m.showMenuAsync (PopupMenu::Options().withTargetComponent (key)); };
+        swing.onClick = [this] { p.edit ([] (Song& s) { s.sheet.swing = ! s.sheet.swing; }); }; swing.setTooltip ("Writes swung eighths as plain ones, with Swing at the top, the way jazz charts do"); for (auto* b : { &xml, &lily, &parts }) b->onClick = [b] { b->setToggleState (! b->getToggleState(), juce::dontSendNotification); };
+        xml.setTooltip ("Opens in MuseScore, Guitar Pro, Sibelius, Finale and Dorico"); lily.setTooltip ("Opens in Frescobaldi, which makes the PDF"); parts.setTooltip ("A file for each player as well as the whole score"); go.onClick = [this] { make(); }; p.addChangeListener (this); rebuild();
+    }
+    ~ScoreView() override { p.removeChangeListener (this); }
+    static String keyName (int k, bool minor) { static const char* const n[] = { "Cb", "Gb", "Db", "Ab", "Eb", "Bb", "F", "C", "G", "D", "A", "E", "B", "F#", "C#", "G#", "D#", "A#" }; return String (n[k + 7 + (minor ? 3 : 0)]) + (minor ? " minor" : " major"); }
+    void changeListenerCallback (juce::ChangeBroadcaster*) override { if (! waiting) { waiting = true; juce::Component::SafePointer<ScoreView> me (this); juce::Timer::callAfterDelay (150, [me] { if (me) { me->waiting = false; me->rebuild(); } }); } }
+    void rebuild()
+    {
+        const auto& s = p.song(); if (s.layout != shown) { shown = s.layout; rows.clear(); for (int t : shown) { rows.push_back (std::make_unique<Row> (*this, t)); list.addAndMakeVisible (*rows.back()); } } for (auto& r : rows) r->update(); const auto o = makeScore (s); time.setButtonText ("Time " + String (s.sheet.beats) + "/" + String (s.sheet.unit)); key.setButtonText (s.sheet.key == 99 ? keyName (o.key, o.minor) + "  (worked out)" : keyName (o.key, o.minor)); swing.setToggleState (s.sheet.swing, juce::dontSendNotification);
+        note = o.parts.empty() ? String ("There are no notes in this song yet. Audio in the twinlanes and live code cannot be written down.") : String (o.parts.size()) + (o.parts.size() == 1 ? " part, " : " parts, ") + String (o.bars.size()) + (o.bars.size() == 1 ? " measure. " : " measures. ") + (o.notes.isEmpty() ? String ("Drum tracks share one staff.") : o.notes.joinIntoString (" ")); go.setEnabled (! o.parts.empty()); resized(); repaint();
+    }
+    void make()
+    {
+        title.giveAwayKeyboardFocus(); const bool x = xml.getToggleState(), l = lily.getToggleState(), q = parts.getToggleState(); if (! x && ! l) { note = "Choose MusicXML, LilyPond or both first."; repaint(); return; } p.edit ([this] (Song& s) { s.sheet.title = title.getText().trim(); s.sheet.composer = composer.getText().trim(); }, false);
+        chooser = std::make_unique<juce::FileChooser> ("Choose a folder for the sheet music", juce::File (settings().getValue ("scoreFolder")), ""); chooser->launchAsync (juce::FileBrowserComponent::openMode | juce::FileBrowserComponent::canSelectDirectories, [this, x, l, q] (const juce::FileChooser& c) { const auto dir = c.getResult(); if (! dir.isDirectory()) return; settings().setValue ("scoreFolder", dir.getFullPathName()); juce::StringArray notes; const int n = exportScore (p.song(), dir, x, l, q, notes); juce::AlertWindow::showMessageBoxAsync (juce::MessageBoxIconType::InfoIcon, n > 0 ? "The sheet music is ready" : "Nothing was written", n > 0 ? String (n) + (n == 1 ? " file in " : " files in ") + dir.getFullPathName() + (notes.isEmpty() ? String() : "\n\n" + notes.joinIntoString ("\n")) : String ("The folder could not be written to.")); });
+    }
+    void resized() override
+    {
+        auto r = getLocalBounds().reduced (12, 10); auto a = r.removeFromTop (30); title.setBounds (a.removeFromLeft (a.getWidth() * 3 / 5)); a.removeFromLeft (6); composer.setBounds (a); r.removeFromTop (8); a = r.removeFromTop (28); time.setBounds (a.removeFromLeft (100)); a.removeFromLeft (4); key.setBounds (a.removeFromLeft (220)); a.removeFromLeft (4); swing.setBounds (a.removeFromLeft (150)); r.removeFromTop (12);
+        a = r.removeFromBottom (34); go.setBounds (a.removeFromRight (170)); xml.setBounds (a.removeFromLeft (110)); a.removeFromLeft (4); lily.setBounds (a.removeFromLeft (110)); a.removeFromLeft (4); parts.setBounds (a.removeFromLeft (150)); r.removeFromBottom (8); foot = r.removeFromBottom (40); r.removeFromBottom (6); port.setBounds (r); int y = 0; for (auto& x : rows) { x->setBounds (0, y, r.getWidth() - 12, 32); y += 32; } list.setSize (std::max (1, r.getWidth() - 12), std::max (1, y));
+    }
+    void paint (juce::Graphics& g) override { g.fillAll (col::panel); g.setColour (Colour (0xffc4c4c4)); g.setFont (sans (14)); g.drawFittedText (note, foot, juce::Justification::centredLeft, 2, 0.9f); }
+    Processor& p; juce::TextEditor title, composer; Btn time { "" }, key { "" }, swing { "Swing eighths", col::play }, xml { "MusicXML", col::play }, lily { "LilyPond", col::play }, parts { "And separate parts", col::play }, go { "Make the files", col::code }; juce::Viewport port; juce::Component list; std::vector<std::unique_ptr<Row>> rows; std::vector<int> shown; String note; Rectangle<int> foot; std::unique_ptr<juce::FileChooser> chooser; bool waiting = false;
+};
+juce::Component* makeScoreView (Processor& p) { return new ScoreView (p); }

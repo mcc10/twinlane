@@ -1,0 +1,65 @@
+name: Twinlane Windows build
+on:
+  push: { branches: [main, "build-*"], paths-ignore: ["**.md"] }
+  workflow_dispatch:
+jobs:
+  windows:
+    if: ${{ ! github.event.repository.private }} # Windows builds are free only while this repo is public
+    runs-on: windows-latest
+    permissions: { contents: write } # only to save the finished program on the twinlane-build branch
+    defaults: { run: { shell: bash } }
+    steps:
+      - uses: actions/checkout@v4
+      - run: cmake -B build -DTWINLANE_TESTS=ON
+      - run: cmake --build build --config Release --parallel
+        timeout-minutes: 40
+      - name: Load and unload the plugin, which must never hang
+        shell: pwsh
+        run: |
+          $h = (Get-ChildItem build -Recurse -Filter juce_vst3_helper.exe | Select-Object -First 1).FullName; $v = (Get-ChildItem build -Recurse -Directory -Filter Twinlane.vst3 | Select-Object -First 1).FullName
+          for ($i = 0; $i -lt 10; $i++) { $p = Start-Process $h -ArgumentList "-create","-version","1.0.0","-path","`"$v`"","-output","$env:RUNNER_TEMP/m.json" -PassThru -NoNewWindow; if (-not $p.WaitForExit(40000)) { Stop-Process -Id $p.Id -Force; Write-Error "The plugin hung while closing"; exit 1 } }
+          Write-Host "Ten times, no hang"
+      - run: build/TwinlaneTests_artefacts/Release/TwinlaneTests.exe
+      - name: Install SuperCollider, to test the code terminals with the real thing
+        shell: pwsh
+        run: |
+          $rel = Invoke-RestMethod https://api.github.com/repos/supercollider/supercollider/releases/tags/Version-3.14.1 -Headers @{ Authorization = "Bearer ${{ github.token }}" }
+          $a = $rel.assets | Where-Object { $_.name -match 'win.*x64.*\.exe$|x64.*\.exe$' -and $_.name -notmatch 'legacy|arm' } | Select-Object -First 1
+          Write-Host $a.name
+          Invoke-WebRequest $a.browser_download_url -OutFile $env:RUNNER_TEMP/sc.exe
+          Start-Process $env:RUNNER_TEMP/sc.exe -ArgumentList '/S' -Wait
+          Get-ChildItem "C:/Program Files" -Filter "SuperCollider*" | ForEach-Object { Write-Host $_.FullName; Test-Path "$($_.FullName)/sclang.exe" }
+      - name: Play SuperCollider code through Twinlane
+        timeout-minutes: 8
+        run: build/TwinlaneTests_artefacts/Release/TwinlaneTests.exe --code
+      - name: Check that the app opens and stays open
+        shell: pwsh
+        run: |
+          $p = Start-Process build/Twinlane_artefacts/Release/Standalone/Twinlane.exe -PassThru
+          Start-Sleep 12
+          $p.Refresh()
+          if ($p.HasExited) { Write-Error "Twinlane closed by itself, exit code $($p.ExitCode)"; exit 1 }
+          Write-Host "Window: '$($p.MainWindowTitle)' handle $($p.MainWindowHandle)"
+          Stop-Process -Id $p.Id
+      - uses: actions/upload-artifact@v4
+        with:
+          name: Twinlane-Windows
+          path: |
+            build/Twinlane_artefacts/Release/Standalone
+            build/Twinlane_artefacts/Release/VST3
+      - name: Save the finished program on the twinlane-build branch
+        run: |
+          # One commit, replaced every time, so the repo does not grow with each build.
+          out="$RUNNER_TEMP/out"; mkdir -p "$out"
+          cp -r build/Twinlane_artefacts/Release/Standalone build/Twinlane_artefacts/Release/VST3 "$out"
+          cp README.md LICENSES.txt SuperCollider/workstation.scd "$out"
+          cd "$out"
+          printf '* -text\n' > .gitattributes
+          git init -q -b twinlane-build
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add -A
+          git commit -qm "Twinlane Windows build of $GITHUB_SHA"
+          git -c http.extraheader="AUTHORIZATION: basic $(printf 'x-access-token:%s' "$TOKEN" | base64 -w0)" push -q --force "https://github.com/$GITHUB_REPOSITORY.git" twinlane-build
+        env:
+          TOKEN: ${{ github.token }}
