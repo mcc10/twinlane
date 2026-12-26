@@ -7,6 +7,7 @@
 #include <filesystem>
 #include <algorithm>
 #ifdef _WIN32
+#define NOMINMAX
 #include <windows.h>
 #include <dbghelp.h>
 #pragma comment(lib, "dbghelp.lib")
