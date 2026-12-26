@@ -1,0 +1,14 @@
+name: Try Csound on Windows
+on:
+  push: { branches: ["try-*"] }
+jobs:
+  windows:
+    if: ${{ ! github.event.repository.private }}
+    runs-on: windows-latest
+    timeout-minutes: 30
+    defaults: { run: { shell: bash } }
+    steps:
+      - uses: actions/checkout@v4
+      - run: cmake -B build -DTRY_CSOUND=ON
+      - run: cmake --build build --config Release --target cstest --parallel
+      - run: build/Release/cstest.exe Csound/examples
