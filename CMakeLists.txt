@@ -17,6 +17,7 @@ endif()
 
 add_subdirectory(SuperCollider)
 add_subdirectory(PureData)
+add_subdirectory(Csound)
 file(GLOB PIANO CONFIGURE_DEPENDS ${CMAKE_CURRENT_SOURCE_DIR}/Piano/*.ogg)
 list(LENGTH PIANO NOTES)
 if(NOT NOTES EQUAL 30)
