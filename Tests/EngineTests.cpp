@@ -528,6 +528,7 @@ static void testPatches (bool list)
 
 int main (int argc, char** argv)
 {
+    void reportCrashes(); reportCrashes();
     std::cout << std::unitbuf; // so that a crash leaves its last words
     if (argc > 4 && juce::String (argv[1]) == "--demo") return playDemo (juce::String (argv[2]).getIntValue(), juce::File (argv[3]), juce::String (argv[4]).getDoubleValue(), argc > 5);
     if (argc > 3 && juce::String (argv[1]) == "--savedemo") { juce::File o (argv[3]); o.deleteFile(); juce::FileOutputStream f (o); saveSong (*demoSong (juce::String (argv[2]).getIntValue()), f); return 0; }

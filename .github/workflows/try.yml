@@ -9,6 +9,7 @@ jobs:
     defaults: { run: { shell: bash } }
     steps:
       - uses: actions/checkout@v4
-      - run: cmake -B build -DTRY_CSOUND=ON
-      - run: cmake --build build --config Release --target cstest --parallel
-      - run: build/Release/cstest.exe Csound/examples
+      - run: cmake -B build -DTWINLANE_TESTS=ON -DTRY_CSOUND=ON
+      - run: cmake --build build --config Release --target TwinlaneTests --parallel
+      - run: build/TwinlaneTests_artefacts/Release/TwinlaneTests.exe --patches
+      - run: build/TwinlaneTests_artefacts/Release/TwinlaneTests.exe
