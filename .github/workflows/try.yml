@@ -1,0 +1,10 @@
+name: Try
+on: { push: { branches: ['try-*'] } }
+jobs:
+  chuck:
+    runs-on: windows-latest
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@v4
+      - run: cmake -B build -DTWINLANE_TESTS=OFF
+      - run: cmake --build build --config Release --parallel --target twinlane_chuck
