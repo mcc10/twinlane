@@ -19,6 +19,8 @@ The synth library (SuperCollider/library, sources and licences in its sources fo
   SuperDirt synths (GPL-2.0-or-later), by Julian Rohrhuber and contributors   https://github.com/musikinformatik/SuperDirt
   Sonic Pi synths (MIT and GPL-3.0; some designs from Overtone, used under its GPL-2.0-or-later option), by Sam Aaron and contributors   https://github.com/sonic-pi-net/sonic-pi
   Compiled for Twinlane, levelled, and a few changed: a shorter look-ahead in Sonic Pi's synths so notes land on time.
+  The same synths as editable code are in SuperCollider/patches/scpatches.zip, under the same licences. Those written in Overtone were turned
+  into SuperCollider code from their compiled form by SuperCollider/patches/decompile.py.
 
 Piano samples: Salamander Grand Piano V3, by Alexander Holm (Yamaha C5)
   Creative Commons Attribution 3.0, https://creativecommons.org/licenses/by/3.0/

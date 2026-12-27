@@ -178,7 +178,7 @@ In the Text view, put the cursor on a setting to see what it can be: its lowest 
 
 Every instrument has three ways to answer the keys, chosen above its settings:
 
-- **Keys: normal.**
+- **Normal** (**Drums** on a drum rack, which also has **Keys**: see the drum rack).
 - **Repeat:** a held note plays over and over at the speed you pick, in steps of the track's clock or at a free speed. On a drum rack it rolls the pad you hold.
 - **Arp:** held notes play one after another: up, down, both ways, as played or at random, over up to four octaves. A single key can stand for a chord. **Grid notes too** lets it work on notes in the pattern as well as the ones you play. **Latch** keeps it going after you let go, and **Length** sets how long each note lasts.
 
@@ -206,7 +206,7 @@ s.addr.sendMsg("/twinlane/padoff", 1)        // lets go of a While held pad
 
 **Code plays on** sets the track used when the code names none. With several racks in a song, code plays the first.
 
-Each pad can play its **sample**, a **synth**, or **both**. The synth is one from the library, or code of your own: press Code and write a function or a SynthDef that makes one hit. The file browser sits below the pads, so you can drag files onto them. **Keys** spreads one pad's sound over the keyboard; Back returns to the rack.
+Each pad can play its **sample**, a **synth**, or **both**. The synth is one from the library, or code of your own: press Code and write a function or a SynthDef that makes one hit. The file browser sits below the pads, so you can drag files onto them. **Keys** plays one pad's sound as notes.
 
 The strip at the bottom of the window shows what your controller is playing.
 
@@ -221,6 +221,10 @@ The strip at the bottom of the window shows what your controller is playing.
 
 **Sound > New > Piano.** A sampled Yamaha C5 grand for an MPK Mini or any other keyboard. It answers to how hard you play and to the sustain pedal.
 
+## Audio files
+
+WAV, AIFF, MP3, FLAC and OGG load everywhere a sample can go: slots, pads, lanes, kits and the browser. So do AIFC, CAF, AU and SND, W64, RF64, VOC, IFF and 8SVX. M4A and AAC, and Opus, do not.
+
 ## Two controllers at once
 
 **Sound > Controllers** lists your MIDI controllers and what each one plays. Point at one and pick:
@@ -234,9 +238,9 @@ An MPD226 shows up in Windows as four MIDI ports: the pads and knobs, a second s
 
 **fx** beside a pad's Out opens effects for that pad alone: built-in ones, Portals and VST3. After them the sound goes where Out points. Up to 24 pads can have their own. They do not work on pads that play your own SuperCollider code.
 
-**Keys** plays a pad's sound across the keyboard and across the pads: the first pad is the lowest key, each one after it a semitone higher, and Octave at the top moves them all. Going back to the rack makes them drums again.
+**Keys**, above the pads, turns the controller's pads into a keyboard. The first pad is the lowest key, each one after it a semitone higher, and Octave at the top moves them all. The rack stays in view and each pad shows its note. They play the pad you click there; click another to change the sound. A piano keyboard plays it too. **Drums** makes them drums again, and so does choosing another instrument.
 
-A new drum rack takes a connected MPD by itself. In a host this is up to the host, which sends all MIDI together.
+A new drum rack takes a connected MPD by itself. With several racks, the MPD then plays the one in view, unless you set it to **Always** play one under Controllers. In a host this is up to the host, which sends all MIDI together.
 
 ## Effects
 
@@ -431,6 +435,19 @@ Right-click a trigger lane for "Type pattern as text" (`x..xX.or`), bounce to au
 
 ## Exporting files
 **File > Export WAV mix and tracks** asks which tracks, the whole song or some patterns, and whether a track's grid and twinlane go in one file or two. It can leave out the effects and write MIDI files of the same parts. Live code is not included: record it into a twinlane first.
+
+## SuperCollider effects and instruments as code
+
+- **Effects:** **Add effect**, then type a name, or `supercollider`; **New SuperCollider effect** starts your own. **Instruments:** Sound > New > SuperCollider instrument.
+- There are 28 effects and 176 instruments to start from. All the synths of the library are among them, as code. A library synth you already use has a **Code** button: it opens its code with your settings, and what the lanes automate stays.
+- An effect is a function that starts with `in`: `{ |in, cutoff = 800| LPF.ar(in, cutoff) }`. An instrument is one without: `{ |freq, gate, amp| ... }`. A SynthDef works too, for either. If a function has no envelope that ends the note, it gets a short one.
+- **Every other argument is a slider.** A comment on a line of its own sets its range: `// cutoff 50 12000 exp Hz`. Or its choices: `// shape: sine, saw, square`. The first 15 can be automated in lanes, the window shows up to 32.
+- `bpm`, `beat` and `playing` follow the song, if the function asks for them.
+- **Run** (Ctrl+Enter) needs SuperCollider on the computer, because only it can read the language. What it makes is kept with the song, so patches play with SuperCollider off, or on a computer without it. After a mistake, what worked before plays on.
+- Code that arrives in somebody else's song is not run by itself. Its compiled sound plays; the code runs when you press Run.
+- The output is held to 12 dB over full scale, whatever the code does.
+
+Seven of the Sonic Pi synths come from SuperCollider source. The others were written in another language; their code here was made from the compiled synth, so the names in it are plain.
 
 ## Pure Data, and Portal
 Pure Data's engine is inside Twinlane, so patches play without installing anything. You can edit them here; Pd itself is only needed if you would rather work in it (https://puredata.info, free).

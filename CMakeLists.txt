@@ -1,5 +1,5 @@
 cmake_minimum_required(VERSION 3.22)
-project(Twinlane VERSION 0.19.0 LANGUAGES C CXX)
+project(Twinlane VERSION 0.20.0 LANGUAGES C CXX)
 # Build the Microsoft runtime in, so the program runs without installing it separately.
 set(CMAKE_MSVC_RUNTIME_LIBRARY "MultiThreaded$<$<CONFIG:Debug>:Debug>")
 set(CMAKE_CXX_STANDARD 20)
@@ -61,6 +61,10 @@ if(TWINLANE_TESTS)
   # The whole program, without its window: what a controller does, from the wire to the sound.
   juce_add_console_app(TwinlaneAppTests)
   target_sources(TwinlaneAppTests PRIVATE Tests/AppTests.cpp Tests/CrashReport.cpp)
+  if (MSVC)
+    target_compile_options (TwinlaneAppTests PRIVATE /Zi)
+    target_link_options (TwinlaneAppTests PRIVATE /DEBUG)
+  endif()
   target_include_directories(TwinlaneAppTests PRIVATE $<TARGET_PROPERTY:Twinlane,INCLUDE_DIRECTORIES>)
   target_compile_definitions(TwinlaneAppTests PRIVATE $<TARGET_PROPERTY:Twinlane,COMPILE_DEFINITIONS>)
   target_link_libraries(TwinlaneAppTests PRIVATE Twinlane TwinlaneData scserver twinlane_pd twinlane_csound)

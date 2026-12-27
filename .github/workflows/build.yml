@@ -20,6 +20,9 @@ jobs:
           for ($i = 0; $i -lt 10; $i++) { $p = Start-Process $h -ArgumentList "-create","-version","1.0.0","-path","`"$v`"","-output","$env:RUNNER_TEMP/m.json" -PassThru -NoNewWindow; if (-not $p.WaitForExit(40000)) { Stop-Process -Id $p.Id -Force; Write-Error "The plugin hung while closing"; exit 1 } }
           Write-Host "Ten times, no hang"
       - run: build/TwinlaneTests_artefacts/Release/TwinlaneTests.exe
+      - name: Drive the whole program with a pretend controller
+        timeout-minutes: 5
+        run: build/TwinlaneAppTests_artefacts/Release/TwinlaneAppTests.exe
       - name: Install SuperCollider, to test the code terminals with the real thing
         shell: pwsh
         run: |

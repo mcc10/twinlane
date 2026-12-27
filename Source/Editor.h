@@ -217,7 +217,9 @@ public:
     void openKits(); int kitWait = 0; void put (int pad, tl::SamplePtr); int sel = 0; void showSelected() { bank = sel / 16; resized(); refresh(); } std::function<void()> onFiles; bool filesOpen = false; bool isMatching() const { return matching >= 0; } void play (int pad, int vel);
 private:
     const tl::Rack* rack() const; void changeRack (const std::function<void (tl::Rack&)>&, bool undoable = true); void change (const std::function<void (tl::Pad&)>&, bool undoable = true); void fill (int from, const juce::StringArray&);
-    juce::Rectangle<int> cell (int k) const; int padAt (juce::Point<int>) const; void synthMenu(); juce::String viaName (const tl::Pad&) const; void editSynth(); void playKeys (bool quiet = false); bool keysOn() const; void padMenu(); void kitMenu(), gizmoMenu (juce::PopupMenu&), loadGizmo (juce::File); void loadPad(); void trackMenu (Btn&, bool forPad);
+    juce::Rectangle<int> cell (int k) const; int padAt (juce::Point<int>) const; void synthMenu(); juce::String viaName (const tl::Pad&) const; void editSynth(); void playKeys (bool quiet = false); bool keysOn() const;
+public: void switchKeys();
+private: void padMenu(); void kitMenu(), gizmoMenu (juce::PopupMenu&), loadGizmo (juce::File); void loadPad(); void trackMenu (Btn&, bool forPad);
     Processor& p; void beginMatch (int pad); void endMatch(); void matchTo (int pad); void layerMenu(); void addLayer (tl::SamplePtr); juce::String codeText (int code) const; int bank = 0, matching = -1, rawSeen = 0, heard = 0, playing = -1; juce::uint32 lastRaw = 0; std::set<int> matched; juce::String said; bool saidBad = false; juce::Rectangle<int> guide; juce::Rectangle<int> grid, title; juce::OwnedArray<Btn> banks; std::array<Knob, 7> knobs; std::unique_ptr<juce::FileChooser> chooser;
     public: std::function<void (int chain)> onFx; private: Btn fxB { "fx", col::fx }; Btn learn { "Match pads" }, backM { "Back" }, skipM { "Skip this pad" }, fillM { "Fill the rest in order" }, wipeM { "Start over" }, doneM { "Done", col::play }, layersB { "" }, kit { "Kit" }, home { "" }, out { "", col::audio }, mode { "" }, choke { "" }, loop { "Loop" }, rev { "Reverse" }, load { "Load" }, waveB { "Edit" }, files { "Files" }, asSample { "Sample" }, asSynth { "Synth", col::code }, asBoth { "Both", col::code }, synthB { "" }, editB { "Edit" }, keysB { "Keys" };
 };
@@ -249,9 +251,9 @@ private:
 class KeysView : public juce::Component
 {
 public:
-    explicit KeysView (Processor&); void resized() override; void refresh(); int wants() const; std::function<void()> onSize; bool hidden = false; // wants: the height it needs now
+    explicit KeysView (Processor&); void resized() override; void refresh(); int wants() const; std::function<void()> onSize, onTonal; bool hidden = false; // onTonal: switches Keys on a drum rack. wants: the height it needs now
 private:
-    const tl::KeyPlay* keys() const; void change (const std::function<void (tl::KeyPlay&)>&, bool undoable = true); void menu (Btn&, const juce::StringArray&, int now, std::function<void (tl::KeyPlay&, int)>); static float hzOf (float v) { return std::pow (20.0f, v) * 1.0f; }
+    Btn tonal { "Keys" }; bool tonalOn() const; int which() const; const tl::KeyPlay* keys() const; void change (const std::function<void (tl::KeyPlay&)>&, bool undoable = true); void menu (Btn&, const juce::StringArray&, int now, std::function<void (tl::KeyPlay&, int)>); static float hzOf (float v) { return std::pow (20.0f, v) * 1.0f; }
     Processor& p; std::array<Btn, 3> modes { Btn { "" }, Btn { "" }, Btn { "" } }; Btn rate { "" }, latch { "Latch" }, order { "" }, chord { "" }, octaves { "" }, grid { "Grid notes too" }; Knob speed, length;
 };
 class SamplerView : public juce::Component, private juce::ScrollBar::Listener, public juce::FileDragAndDropTarget, public juce::DragAndDropTarget
