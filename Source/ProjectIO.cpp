@@ -387,7 +387,8 @@ std::shared_ptr<Song> loadSong (juce::InputStream& in)
 }
 
 static const char* const kMoreSounds = ".aifc;.w64;.rf64;.caf;.au;.snd;.voc;.iff;.8svx;.svx;.sf;.paf;.xi;.wve;.sds;.avr;.sd2"; // read by libsndfile
-juce::String audioWildcard() { juce::AudioFormatManager fm; fm.registerBasicFormats(); juce::StringArray all = juce::StringArray::fromTokens (fm.getWildcardForAllFormats(), ";", ""); for (auto& e : juce::StringArray::fromTokens (kMoreSounds, ";", "")) all.addIfNotAlreadyThere ("*" + e); return all.joinIntoString (";"); }
+SamplePtr loadWithWindows (const juce::File&, double maxSeconds); const char* windowsSounds(); // WindowsMedia.cpp
+juce::String audioWildcard() { juce::AudioFormatManager fm; fm.registerBasicFormats(); juce::StringArray all = juce::StringArray::fromTokens (fm.getWildcardForAllFormats(), ";", ""); for (auto& e : juce::StringArray::fromTokens (juce::String (kMoreSounds) + ";" + windowsSounds(), ";", "")) if (e.isNotEmpty()) all.addIfNotAlreadyThere ("*" + e); return all.joinIntoString (";"); }
 
 static SamplePtr loadOther (const juce::File& f, double maxSeconds)
 {
@@ -405,7 +406,7 @@ SamplePtr loadAudioFile (const juce::File& f, double maxSeconds)
 {
     juce::AudioFormatManager fm; fm.registerBasicFormats();
     std::unique_ptr<juce::AudioFormatReader> r (fm.createReaderFor (f));
-    if (! r || r->lengthInSamples < 2 || r->sampleRate <= 0) return loadOther (f, maxSeconds);
+    if (! r || r->lengthInSamples < 2 || r->sampleRate <= 0) { if (auto s = loadOther (f, maxSeconds)) return s; return loadWithWindows (f, maxSeconds); }
     const auto len = maxSeconds > 0 ? std::min (r->lengthInSamples, (juce::int64) (maxSeconds * r->sampleRate)) : r->lengthInSamples;
     if (len > (juce::int64) 1 << 28) return nullptr;
     auto d = std::make_shared<SampleData>();

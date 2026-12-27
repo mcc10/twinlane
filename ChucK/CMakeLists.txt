@@ -40,7 +40,7 @@ set_target_properties (twinlane_chuck PROPERTIES POSITION_INDEPENDENT_CODE ON CX
 if (MSVC)
   target_compile_definitions (twinlane_chuck PUBLIC __PLATFORM_WINDOWS__ PRIVATE WIN32 HAVE_WIN32_THREADS _CRT_SECURE_NO_WARNINGS _USE_MATH_DEFINES)
   target_compile_options (twinlane_chuck PRIVATE /w /bigobj)
-  target_link_libraries (twinlane_chuck PUBLIC ws2_32 wininet)
+  target_link_libraries (twinlane_chuck PUBLIC ws2_32 wininet iphlpapi)
 else()
   target_compile_definitions (twinlane_chuck PUBLIC __PLATFORM_LINUX__)
   target_compile_options (twinlane_chuck PRIVATE -w -O3 -fvisibility=hidden)
