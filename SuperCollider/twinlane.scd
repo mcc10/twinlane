@@ -6,12 +6,24 @@ var channels = 33, master = 32, fxRow = 12, beatsPerBar = 4;
 var outs = channels * 2, ins = outs + 2;                 // the first pair of inputs is the audio input
 var chans, shared = Environment.new, pool = IdentityDictionary.new, defCount = 0;
 var epoch = -1, running = false, quantBars = 1, masterGroup, options, tell, evalCode, make, prepare, start, launch;
-var setClock, portal, dest, route, stop, applyFx, busOf, dryOf, makeGroups, regionOf, receive, cue, hush, hushes, busy = false, terms = IdentityDictionary.new, termGroup, evalIn, termsOff = 0, sortFx;
+var setClock, portal, netOf, nets = IdentityDictionary.new, netSeen = Array.newClear(64), sendNet, getNet, dest, route, stop, applyFx, busOf, dryOf, makeGroups, regionOf, receive, cue, hush, hushes, busy = false, terms = IdentityDictionary.new, termGroup, evalIn, termsOff = 0, sortFx;
 
 // Channel 32 is the master and sits on outputs 0 and 1, so a plain { }.play goes there.
 dest = { |c| chans[c][\to] ? c };                         // the channel a strip's clips play through
 busOf = { |c| if(c == master) { 0 } { c * 2 + 2 } };
 dryOf = { |c| outs + 2 + busOf.(c) };
+
+// Values that all blocks share, in every language. ~send.(\name, value) and ~get.(\name, 800) work in sounds and in patterns.
+netOf = { |name, other = 0| nets[name] ?? { var k = nets.size; if(k > 63) { Error("There are more than 64 shared values").throw }; nets[name] = k; tell.("net", k, other, name); k } };
+sendNet = { |name, value|
+	var bus = 15000 + netOf.(name.asSymbol);
+	if(UGen.buildSynthDef.notNil) { var x = value.asArray[0]; if(x.isKindOf(UGen) and: { x.rate == \audio }) { x = A2K.kr(x) }; ReplaceOut.kr(bus, if(x.isKindOf(UGen) and: { x.rate == \control }) { x } { DC.kr(x) }) } { s.sendMsg("/c_set", bus, value) };
+	value
+};
+getNet = { |name, other = 0|
+	var k = netOf.(name.asSymbol, other);
+	if(UGen.buildSynthDef.notNil) { In.kr(15000 + k) } { netSeen[k] ? other }
+};
 
 // A patch: { |in, cutoff = 800| ... } is an effect, { |freq, gate, amp| ... } an instrument, and a SynthDef is taken as it is.
 portal = { |f|
@@ -306,7 +318,7 @@ make = {
 		var ch = IdentityDictionary.new;
 		ch[\clock] = TempoClock(2).permanent_(true);
 		ch[\token] = 0; ch[\gen] = 0; ch[\cues] = IdentityDictionary.new;
-		ch[\env] = Environment.new;
+		ch[\env] = Environment.new; ch[\env].put(\send, sendNet).put(\get, getNet); topEnvironment.put(\send, sendNet).put(\get, getNet);
 		ch[\env].use {
 			~track = c; ~bus = Bus(\audio, busOf.(c), 2, s); ~clock = ch[\clock]; ~song = shared;
 			~buf = { |name| pool[name.asSymbol] !? { pool[name.asSymbol][\buf] } };
@@ -394,6 +406,7 @@ make = {
 		};
 		tell.(if(err.isNil) { "def" } { "deferror" }, id, 0, err ? "");
 	});
+	receive.('/tl/net', { |m| netSeen[m[0]] = m[1] });
 	receive.('/tl/patch', { |m|                         // a function or a SynthDef from a patch window, compiled for Twinlane's own server
 		var err, def, func = File.readAllString(m[1].asString).compile;
 		if(func.isNil) { err = "Syntax error" } {

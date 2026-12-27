@@ -1,4 +1,5 @@
 #include "Patch.h"
+#include "Shared.h"
 #include "BinaryData.h"
 #include <mutex>
 #include <regex>
@@ -40,13 +41,14 @@ struct CsCore : PatchCore
     static void said (CSOUND* c, int32_t, const char* format, va_list args) { auto* me = static_cast<CsCore*> (csoundGetHostData (c)); if (me == nullptr) return; char b[2048]; vsnprintf (b, sizeof b, format, args); if (me->log.size() > 300) return; me->part += String::fromUTF8 (b); while (me->part.containsChar ('\n')) { const auto l = me->part.upToFirstOccurrenceOf ("\n", false, false).trimEnd(); if (l.isNotEmpty()) me->log.add (l); me->part = me->part.fromFirstOccurrenceOf ("\n", false, false); } }
     static int32_t opened (CSOUND*, void** d, const char*) { *d = nullptr; return 0; } static int32_t closed (CSOUND*, void*) { return 0; }
     static int32_t read (CSOUND* c, void*, unsigned char* b, int32_t n) { auto* me = static_cast<CsCore*> (csoundGetHostData (c)); if (me == nullptr) return 0; const int m = std::min (n, (int) me->midiIn.size()); std::copy_n (me->midiIn.begin(), m, b); me->midiIn.erase (me->midiIn.begin(), me->midiIn.begin() + m); return m; }
+    std::vector<std::pair<std::string, SharedLink>> net; void hearNet() { float v; for (auto& x : net) if (x.second.news (v)) csoundSetControlChannel (cs, x.first.c_str(), v); } void tellNet() { for (auto& x : net) { int32_t e = 0; const auto v = (float) csoundGetControlChannel (cs, x.first.c_str(), &e); if (e == 0 && (x.second.any || v != 0)) x.second.tell (v); } }
     CsCore (const String& given, const File& home, double rate)
     {
         static std::once_flag once; std::call_once (once, [] { csoundInitialize (CSOUNDINIT_NO_SIGNAL_HANDLER | CSOUNDINIT_NO_ATEXIT); }); const auto text = patchFiles (given)[0].text; midiIn.reserve (4096); cs = csoundCreate (this, ""); if (cs == nullptr) { problem = "Csound could not be started"; return; } csoundSetMessageCallback (cs, said); csoundSetHostAudioIO (cs); csoundSetHostMIDIIO (cs); csoundSetExternalMidiInOpenCallback (cs, opened); csoundSetExternalMidiReadCallback (cs, read); csoundSetExternalMidiInCloseCallback (cs, closed);
         const bool csd = text.containsIgnoreCase ("<CsInstruments"); String code = text; if (csd) { const auto o = section (text, "CsOptions"); if (o.isNotEmpty()) code = code.replace (o, "\n"); } // its options are for a sound card, which is not ours to open
         auto option = [this] (const String& o) { csoundSetOption (cs, o.toRawUTF8()); }; option ("-n"); option ("-d"); option ("-m0"); option ("-M0"); option ("--sample-rate=" + String ((int) std::lround (rate))); option ("--ksmps=" + String (k)); option ("--nchnls=2"); option ("--nchnls_i=2"); option ("--0dbfs=1"); if (home.isDirectory()) for (auto* v : { "SSDIR", "SFDIR", "INCDIR", "SADIR" }) option ("--env:" + String (v) + "=" + home.getFullPathName().replaceCharacter ('\\', '/'));
         const auto fail = [this] (const char* what) { broken = true; problem = what; for (int i = 0; i < log.size(); ++i) if (log[i].containsIgnoreCase ("error")) { problem = tidy (log[i]); for (int j = i + 1; j < std::min (log.size(), i + 4); ++j) if (log[j].containsIgnoreCase ("line")) { problem << "   " << log[j].trim(); break; } break; } };
-        const int r = csd ? csoundCompileCSD (cs, code.toRawUTF8(), 1, 0) : csoundCompileOrc (cs, code.toRawUTF8(), 0); if (r != 0) { fail ("Csound could not read this"); knobs = cabbageKnobs (text); keep(); return; } if (csoundStart (cs) != 0) { fail ("Csound could not start this"); return; } csoundEventString (cs, "f 0 600000", 0); ok = true; k = (int) csoundGetKsmps (cs);
+        const int r = csd ? csoundCompileCSD (cs, code.toRawUTF8(), 1, 0) : csoundCompileOrc (cs, code.toRawUTF8(), 0); if (r != 0) { fail ("Csound could not read this"); knobs = cabbageKnobs (text); keep(); return; } if (csoundStart (cs) != 0) { fail ("Csound could not start this"); return; } csoundEventString (cs, "f 0 600000", 0); ok = true; for (auto& n : sharedNames (code)) { SharedLink l; l.slot = Shared::all().find (n.c_str() + 1); net.push_back ({ n, l }); } k = (int) csoundGetKsmps (cs);
         if (k < 1 || 64 % k != 0) { broken = true; problem = "ksmps has to be 1, 2, 4, 8, 16, 32 or 64"; ok = false; }
         knobs = cabbageKnobs (text); controlChannelInfo_t* list = nullptr; const int n = csoundListChannels (cs, &list); std::vector<PatchKnob> found; for (int i = 0; i < n; ++i)
         {
@@ -61,6 +63,7 @@ struct CsCore : PatchCore
     void run (float* l, float* r, int n) override
     {
         if (! ok) return; if (ended) { std::fill_n (l, n, 0.0f); std::fill_n (r, n, 0.0f); return; } auto* in = csoundGetSpin (cs); const auto* out = csoundGetSpout (cs);
+        if (! net.empty()) hearNet(); struct Tell { CsCore& c; ~Tell() { if (! c.net.empty() && ! c.ended) c.tellNet(); } } tell { *this };
         for (int at = 0; at + k <= n; at += k) { for (int i = 0; i < k; ++i) { in[i * 2] = l[at + i]; in[i * 2 + 1] = r[at + i]; } if (csoundPerformKsmps (cs) != 0) { ended = true; std::fill_n (l + at, n - at, 0.0f); std::fill_n (r + at, n - at, 0.0f); return; } for (int i = 0; i < k; ++i) { l[at + i] = (float) out[i * 2]; r[at + i] = (float) out[i * 2 + 1]; } }
     }
     String printed() const override // without what Csound says about its own work

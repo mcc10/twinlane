@@ -6,6 +6,7 @@
 #include "../Source/SynthText.h"
 #include "../Source/Code.h"
 #include "../Source/ScPatch.h"
+#include "../Source/Shared.h"
 #include "../Source/Kits.h"
 #include "../Source/SampleEdit.h"
 #include "../Source/DrumGizmo.h"
@@ -56,6 +57,10 @@ static void testCode()
     auto hits = [&] { std::vector<int> h; for (int i = 0; i < (int) l.size(); ++i) if (std::abs (l[(size_t) i]) > 0.2f && (h.empty() || i - h.back() > 2000)) h.push_back (i); return h; };
     b.start (sr); const bool up = until (90, [&] { return b.state == CodeBridge::ready; }); std::cout << b.log; CHECK (up); if (! up) return; std::cout << "        ready after " << (double) done / sr << " s\n";
     b.eval ("SynthDef(\\t_click, { |out, amp = 1| FreeSelf.kr(Line.kr(0, 1, 0.01) >= 1); OffsetOut.ar(out, Impulse.ar(0) * amp ! 2) }).add; SynthDef(\\t_blip, { |out, amp = 1| OffsetOut.ar(out, Line.ar(1, 0, 0.005, doneAction: 2) * amp ! 2) }).add;"); until (0.5);
+    {   // values that every block shares
+        auto& sh = tl::Shared::all(); b.run (0, 0, "{ K2A.ar(~get.(\\t_level, 0.1)) ! 2 }"); CHECK (until (4, [&] { return b.cells[0][0] == CodeBridge::playing; })); until (0.6); clear(); until (0.2); const double first = rms (0, 4800); sh.set (sh.find ("t_level"), 0.3f); until (0.2); clear(); until (0.2); const double then = rms (0, 4800); std::cout << "        a shared value: " << first << ", then " << then << "\n"; CHECK (first > 0.02 && std::abs (then / first - 3) < 0.1);
+        b.run (0, 0, "{ ~send.(\\t_out, DC.kr(0.7)); Silent.ar ! 2 }"); until (1.5); CHECK (std::abs (sh.get (sh.find ("t_out")) - 0.7f) < 0.001f); b.run (0, 0, "Pbind(\\instrument, \\t_click, \\dur, 0.25, \\amp, Pfunc { ~send.(\\t_seen, ~get.(\\t_level, 9) * 2); 0 })"); until (2); CHECK (std::abs (sh.get (sh.find ("t_seen")) - 0.6f) < 0.001f); b.stop (0, 0); until (0.5); clear(); // sounds send, and patterns read and send
+    }
     {   // patches: compiled by the language, on request
         auto& f = tl::ScForge::get(); b.onDef = [&] (int id, bool ok, juce::String t) { f.heard (id, ok, t); }; const auto& sc = *tl::patchLanguage ("sc"); juce::String err; const juce::String tag ("// " + juce::String (juce::Time::currentTimeMillis()) + "\n"); auto settle = [&] (tl::PatchPlug& p) { return until (10, [&] { f.poll (b, juce::Time::getMillisecondCounter()); return p.checkFile() && ! p.isWaiting(); }); };
         auto fx = tl::PatchPlug::create (tl::PatchPlug::describe (sc, "New patch", {}, false), sr, err), ins = tl::PatchPlug::create (tl::PatchPlug::describe (sc, "New patch", {}, true), sr, err); auto level = [] (tl::PatchPlug& p, float in) { juce::AudioBuffer<float> x (2, 64); juce::MidiBuffer m; float v = 0; for (int i = 0; i < 200; ++i) { m.clear(); if (i == 0) m.addEvent (juce::MidiMessage::noteOn (1, 69, (juce::uint8) 127), 0); for (int c = 0; c < 2; ++c) for (int j = 0; j < 64; ++j) x.setSample (c, j, in); p.processBlock (x, m); if (i > 100) v = std::max (v, x.getMagnitude (0, 64)); } return v; };

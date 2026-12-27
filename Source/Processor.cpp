@@ -1,5 +1,6 @@
 #include "Processor.h"
 #include "Blocks.h"
+#include "Shared.h"
 #include "Patch.h"
 #include "ScPatch.h"
 #include "SynthLibrary.h"
@@ -117,7 +118,7 @@ void Processor::editInstrument (int i, const std::function<void (Instrument&)>& 
 void Processor::replaceSong (std::shared_ptr<Song> s)
 { ++songsOpened; if (plugins.enabled) { model = plugins.withStates (model); plugins.forget(); }
     engine.stop(); setHushed (false); codeTried = false; wanted.clear(); for (int c = 0; c < kCodeChannels; ++c) for (int r = 0; r < kCodeRows; ++r) if (code.cells[(size_t) c][(size_t) r] != CodeBridge::stopped) code.stop (c, r);
-    engine.seqPos = 0; engine.editPattern = 0; ui.line = 0; openKeys (-1, -1); engine.blocks->clear(); for (auto& m : made) m = {};
+    engine.seqPos = 0; engine.editPattern = 0; ui.line = 0; openKeys (-1, -1); engine.blocks->clear(); for (auto& m : made) m = {}; Shared::all().forget();
     edit ([&] (Song& m) { m = *s; });
 }
 
@@ -870,6 +871,7 @@ int Processor::unallowed() const { int n = 0; eachPadCode (model, [&] (int, int,
 void Processor::startCode() { codeTried = true; code.start (rate()); }
 void Processor::setCodeText (int c, int r, const juce::String& t) { if (model.codeOf (c).text[(size_t) r] != t) edit ([&] (Song& s) { s.codeOf (c).text[(size_t) r] = t; }); }
 void Processor::setBlockLanguage (int c, int r, const juce::String& k) { edit ([&] (Song& s) { s.codeOf (c).lang[(size_t) r] = k; }); }
+void Processor::fillBlock (int c, int r, const juce::String& t, const juce::String& k, const juce::String& n) { edit ([&] (Song& s) { auto& x = s.codeOf (c); x.text[(size_t) r] = t; x.lang[(size_t) r] = k; x.names[(size_t) r] = n; }); }
 void Processor::nameBlock (int c, int r, const juce::String& n) { edit ([&] (Song& s) { s.codeOf (c).names[(size_t) r] = n; }); }
 // Blocks of code: added to a channel's stack, taken out, and put elsewhere in it or in another channel's. Steps in the code lane that start one go along.
 int Processor::addBlock (int c, bool effect, int at, const juce::String& text, const juce::String& lang, const juce::String& name)

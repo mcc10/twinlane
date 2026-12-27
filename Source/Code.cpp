@@ -1,4 +1,5 @@
 #include "Code.h"
+#include "Shared.h"
 #include "Help.h"
 #include "Packet.h"
 #include "ProjectIO.h"
@@ -159,6 +160,7 @@ struct CodeBridge::Session : CodeSource
     std::vector<int> order; juce::SpinLock orderLock; // track numbers as the user sees them
     std::array<PadCall, 512> calls; int numCalls = 0; juce::SpinLock callLock; // pads waiting for their time (as a signed number, OSC time is below zero until 2036)
     juce::int64 osc = 0; // audio thread: the time of the next block
+    static constexpr int kNetBus = 15000; struct Net { SharedLink link; float otherwise = 0; bool first = true; std::atomic<bool> on { false }; float told = 0; bool everTold = false; }; std::array<Net, (size_t) Shared::kSize> nets; // the shared values: each has a control bus
 
     void say (const String& s) { std::lock_guard<std::mutex> l (textLock); lines.add (s); if (lines.size() > 4000) lines.removeRange (0, 1000); }
     void send (const juce::MemoryBlock& m) { const int p = langPort; if (p <= 0) return; std::lock_guard<std::mutex> l (sendLock); socket.write ("127.0.0.1", p, m.getData(), (int) m.getSize()); }
@@ -188,7 +190,8 @@ struct CodeBridge::Session : CodeSource
         { const juce::SpinLock::ScopedTryLockType l (shotLock); if (l.isLocked()) { shot.time = osc; shot.clock = clock; } }
         const float* i[kCodeChannels * 2 + 2]; float* o[kCodeChannels * 2]; i[0] = live[0]; i[1] = live[1];
         for (int c = 0; c < kCodeChannels; ++c) for (int k = 0; k < 2; ++k) { i[2 + slot (c) * 2 + k] = in[c * 2 + k]; o[slot (c) * 2 + k] = out[c * 2 + k]; }
-        server->run (i, o, osc, rate); int n = 0;
+        for (int k = 0; k < Shared::kSize; ++k) if (nets[(size_t) k].on) { auto& w = nets[(size_t) k]; auto& bus = server->controls()[kNetBus + k]; float v; if (std::exchange (w.first, false)) bus = Shared::all().get (w.link.slot, w.otherwise), w.link.last = bus, w.link.any = true; else if (w.link.news (v)) bus = v; }
+        server->run (i, o, osc, rate); int n = 0; for (int k = 0; k < Shared::kSize; ++k) if (nets[(size_t) k].on) nets[(size_t) k].link.tell (server->controls()[kNetBus + k]);
         // A block early: a track passes through its code cells, which takes a block, and this keeps pads together with code clips.
         { const juce::SpinLock::ScopedTryLockType l (callLock); if (l.isLocked()) for (int k = 0; k < numCalls && n < kMaxHits / 2;) { const auto& c = calls[(size_t) k]; const bool atOnce = c.time == 0 || c.time == 1; if (! atOnce && c.time > osc + 2 * step - 1) { ++k; continue; } hits[n++] = { juce::jlimit (0, kBlock - 1, atOnce ? 0 : (int) ((double) (c.time - osc - step) / 4294967296.0 * rate)), c.pad, c.velocity, c.track, c.on }; calls[(size_t) k] = calls[(size_t) --numCalls]; } }
         osc += step; return n;
@@ -449,11 +452,13 @@ void CodeBridge::poll()
 {
     if (! session) return; session->quant = quantBars; juce::StringArray in; { std::lock_guard<std::mutex> l (session->textLock); in.swapWith (session->lines); }
     bool changed = false, justReady = false, unusable = false;
+    if (state == ready) for (int k = 0; k < Shared::kSize; ++k) if (auto& n = session->nets[(size_t) k]; n.on && Shared::all().known (n.link.slot)) if (const float v = Shared::all().get (n.link.slot); ! n.everTold || v != n.told) { n.told = v; n.everTold = true; Osc m ("/tl/net"); m << session->key << k << v; session->send (m.message()); } // for patterns, which read it in the language
     for (auto& s : in)
     {
         if (! s.startsWith ("@tl ")) { line (s); if (const auto q = s.trim(); q.startsWith ("line ") && q.contains (" char ")) place = q.fromFirstOccurrenceOf ("line ", false, false).upToFirstOccurrenceOf (" ", false, false); if (s.contains ("not been compiled successfully") || s.contains ("error parsing") || s.contains ("duplicate class")) unusable = true; continue; }
         const auto w = juce::StringArray::fromTokens (s, " ", ""); const auto what = w[1]; const int c = juce::jlimit (0, kCodeChannels - 1, w[2].getIntValue()), row = juce::jlimit (0, kCodeRows - 1, w[3].getIntValue()); const auto text = w.joinIntoString (" ", 4);
         if (what == "def" || what == "deferror") { if (onDef) onDef (w[2].getIntValue(), what == "def", text.startsWith ("Syntax") && place.isNotEmpty() ? text + ", line " + place : text); place = {}; if (what == "deferror") line ("ERROR in one of your synths: " + text); changed = true; continue; }
+        if (what == "net") { if (const int k = w[2].getIntValue(); k >= 0 && k < Shared::kSize && ! session->nets[(size_t) k].on) { auto& n = session->nets[(size_t) k]; n.link.slot = Shared::all().find (text.trim().toRawUTF8()); n.otherwise = w[3].getFloatValue(); n.on = true; } continue; }
         if (what == "busy") { patterns = w[3].getIntValue() > 0; continue; }
         if (what == "names") { const auto names = File (text.trim()).loadFileAsString(); if (auto n = Symbols::read (names); n->classes.size() > 100) { Symbols::shared() = n; Symbols::cache().replaceWithText (names, false, false, "\n"); } changed = true; continue; }
         if (what == "padok" || what == "paderror") { const std::pair<int, int> at { w[2].getIntValue(), w[3].getIntValue() }; if (what == "padok") padErrors.erase (at); else { padErrors[at] = text; line ("ERROR in a pad: " + text); } changed = true; continue; }

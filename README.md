@@ -302,6 +302,30 @@ Both are under + Add effect > Tone, level and pitch, and look 1.5 ms ahead, so n
 
 **Stereo** (Effects > Add > Space and stereo) has the **Pan**, **Width** and **Surround** of a track's own strip, as an effect you can put anywhere in a chain, several times over, on groups, returns and the master too. With six outputs its surround goes to the back speakers and skips the effects after it. On a return it stays on the front pair.
 
+## Blocks in four languages
+
+In the Code view, **+ Block** adds an instrument or an effect in **SuperCollider**, **Pure Data**, **Csound** or **ChucK**. A badge shows which: SC, Pd, Cs, Ck. One channel can hold all four. Each list starts with **Blank**, then examples.
+
+- They work like SuperCollider's blocks: a click starts one on the next bar, one instrument at a time plays in a channel, effects switch on and off, steps in the code lane start and stop them, **Rec** records them, and Play brings back the ones that were on. They land on the beat to the sample.
+- **They need nothing installed**, only SuperCollider's do.
+- **Pure Data** blocks are the patch itself, drawn in the editor. What you change plays at once while the block is on.
+- Right-click a block to rename it, or to change its **Language**. The code stays as it is, so that is for a new block.
+- **Order:** native effects above the first SuperCollider block come before SuperCollider's. All others come after SuperCollider's effects in that channel, even when one stands between two of them.
+- A patch that plays notes is given one to hold when it is a block.
+- **The song:** in ChucK `TL.sync(1)` waits for the next beat. In Csound the channels `beat`, `bpm` and `playing` say where it is. In Pd use `tl-clock`.
+- A mistake is named in the log under the code, and what played before plays on.
+
+**Blocks can talk to each other** through values with a name, up to 64 of them. Any block can set one and any block can read it, in any channel and language. Csound and Pd put @ in front of the name; patches in Sound and Effects can join in.
+
+| | set | read |
+|---|---|---|
+| SuperCollider | `~send.(\sweep, value)` | `~get.(\sweep, 800)` |
+| ChucK | `TL.send("sweep", value);` | `TL.get("sweep", 800)` |
+| Csound | `chnset kvalue, "@sweep"` | `chnget:k("@sweep")` |
+| Pure Data | `s @sweep` | `r @sweep` |
+
+The number after the name is what you get before anybody has set it. Try **Conductor** (ChucK) on one channel and **Filter that listens to another block** (SuperCollider, under Examples) on another.
+
 ## Code lane
 
 (The lane shows by itself on tracks that have clips. To see it on others, or on every track, use the track's **...** menu > **Code column**.)

@@ -1,5 +1,6 @@
 #include "Patch.h"
 #include "ScPatch.h"
+#include "Shared.h"
 #include "BinaryData.h"
 #include <mutex>
 #include "chuck.h"
@@ -15,6 +16,7 @@ namespace tl
 using juce::String; using juce::File; using juce::StringArray;
 static const char* const kBefore = R"(global float tl_bpm; global float tl_beat; global float tl_frame; global int tl_on; global int tl_q[512]; global int tl_w; global Event tl_ev;
 public class TL { fun static dur beat() { return (tl_bpm > 1 ? 60.0 / tl_bpm : 0.5)::second; } fun static dur bar() { return 4 * beat(); } fun static float bpm() { return tl_bpm; } fun static int on() { return tl_on; }
+fun static void send(string name, float value) { TLNet.send(name, value); } fun static float get(string name) { return TLNet.get(name, 0); } fun static float get(string name, float otherwise) { return TLNet.get(name, otherwise); }
 fun static float at() { return tl_beat + ((now / samp) - tl_frame) * (samp / beat()); }
 fun static void sync(float every) { if (every <= 0) 1 => every; at() => float here; (Math.floor(here / every + 1.01) * every - here) * beat() => dur wait; if (wait < 1::samp) 1::samp => wait; wait => now; } })"; // tl_frame: when tl_beat was true
 static const char* const kNames = "global int tl_q[512]; global int tl_w; global Event tl_ev; "; // in front of the first line, so that the lines keep their numbers
@@ -23,6 +25,12 @@ Event @ tl_offs[128]; int tl_r; 1 => int tl_go; while (tl_go) { while (tl_r != t
 static bool plays (const String& t) { int i = 0; while ((i = t.indexOf (i, "note")) >= 0) { const auto before = t.substring (0, i).trimEnd(), after = t.substring (i + 4).trimStart(); if (after.startsWithChar ('(') && before.endsWith ("void") && before.dropLastCharacters (4).trimEnd().endsWithIgnoreCase ("fun")) return true; if (after.startsWithChar ('(') && before.endsWith ("void") && before.dropLastCharacters (4).trimEnd().endsWithIgnoreCase ("function")) return true; i += 4; } return false; }
 static String noComments (const String& t) { String o; auto p = t.getCharPointer(); while (! p.isEmpty()) { if (*p == '/' && p[1] == '/') { while (! p.isEmpty() && *p != '\n') ++p; continue; } if (*p == '/' && p[1] == '*') { p += 2; while (! p.isEmpty() && ! (*p == '*' && p[1] == '/')) { if (*p == '\n') o << '\n'; ++p; } if (! p.isEmpty()) p += 2; continue; } if (*p == '"') { ++p; while (! p.isEmpty() && *p != '"') { if (*p == '\\' && p[1] != 0) ++p; ++p; } if (! p.isEmpty()) ++p; o << "\"\""; continue; } o += String::charToString (*p); ++p; } return o; }
 
+CK_DLL_SFUN (net_send) { const std::string n = GET_NEXT_STRING_SAFE (ARGS); const auto v = (float) GET_NEXT_FLOAT (ARGS); auto& s = Shared::all(); s.set (s.find (n.c_str()), v); juce::ignoreUnused (TYPE, RETURN, VM, SHRED, API); }
+CK_DLL_SFUN (net_get) { const std::string n = GET_NEXT_STRING_SAFE (ARGS); const auto v = (float) GET_NEXT_FLOAT (ARGS); auto& s = Shared::all(); RETURN->v_float = s.get (s.find (n.c_str()), v); juce::ignoreUnused (TYPE, VM, SHRED, API); }
+static t_CKBOOL CK_DLL_CALL net_query (Chuck_DL_Query* QUERY)
+{
+    QUERY->setname (QUERY, "TLNet"); QUERY->begin_class (QUERY, "TLNet", "Object"); QUERY->add_sfun (QUERY, net_send, "void", "send"); QUERY->add_arg (QUERY, "string", "name"); QUERY->add_arg (QUERY, "float", "value"); QUERY->add_sfun (QUERY, net_get, "float", "get"); QUERY->add_arg (QUERY, "string", "name"); QUERY->add_arg (QUERY, "float", "otherwise"); QUERY->end_class (QUERY); return TRUE;
+}
 struct CkCore : PatchCore
 {
     static CkCore*& speaking() { thread_local CkCore* c = nullptr; return c; } // who runs on this thread, because ChucK's own callbacks do not say
@@ -33,7 +41,7 @@ struct CkCore : PatchCore
     {
         static std::mutex one; std::lock_guard<std::mutex> l (one); Turn turn (this); const auto text = given.replace ("\r", ""); ChucK::enableSystemCall = FALSE; ck = std::make_unique<ChucK>(); ck->setChoutCallback (said); ck->setCherrCallback (complained); ck->setStdoutCallback (said); ck->setStderrCallback (complained);
         ck->setParam (CHUCK_PARAM_SAMPLE_RATE, (t_CKINT) std::lround (rate)); ck->setParam (CHUCK_PARAM_INPUT_CHANNELS, (t_CKINT) 2); ck->setParam (CHUCK_PARAM_OUTPUT_CHANNELS, (t_CKINT) 2); ck->setParam (CHUCK_PARAM_VM_HALT, (t_CKINT) 0); ck->setParam (CHUCK_PARAM_TTY_COLOR, (t_CKINT) 0); ck->setParam (CHUCK_PARAM_CHUGIN_ENABLE, (t_CKINT) 0); if (home.isDirectory()) ck->setParam (CHUCK_PARAM_WORKING_DIRECTORY, (home.getFullPathName().replaceCharacter ('\\', '/') + "/").toStdString());
-        if (! ck->init() || ! ck->start() || ! ck->compileCode (kBefore, "", 1, TRUE)) { broken = true; problem = "ChucK could not be started  " + err.trim(); return; } step (64); err = {}; out = {};
+        if (! ck->init() || ! ck->bind (net_query, "TLNet") || ! ck->start() || ! ck->compileCode (kBefore, "", 1, TRUE)) { broken = true; problem = "ChucK could not be started  " + err.trim(); return; } step (64); err = {}; out = {};
         globals()->setGlobalFloat ("tl_bpm", 120); if (! ck->compileCode ((ins ? kNames + text + kAfter : text).toStdString(), "", 1, TRUE)) { broken = true; problem = tidy(); return; }
         if (block) { ok = true; return; } // its first moment is the one it is started for
         findKnobs (text); step (64); step (64); begun = true; if (! ins && [&] { std::vector<t_CKUINT> ids; ck->vm()->shreduler()->get_all_shred_ids (ids); return ids.empty(); }()) problem = err.isNotEmpty() ? tidy() : String ("This ended at once, so it has no sound. End an effect with:  while (true) 1::second => now;"); else if (err.isNotEmpty()) problem = tidy(); ok = true;

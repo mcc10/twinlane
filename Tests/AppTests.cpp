@@ -3,6 +3,7 @@
 #include "../Source/Editor.h"
 #include "../Source/Patch.h"
 #include "../Source/Kits.h"
+#include "../Source/Shared.h"
 #include <iostream>
 using namespace tl;
 
@@ -62,6 +63,8 @@ struct AppTest
         const int later = p.addBlock (1, false, 1, click, "ck"); p.stopSong(); p.launchCode (1, later); p.stopCode (1, later); p.editPattern ([later] (Pattern& q) { q.tracks[1].code = { { 8, later }, { 24, -1 } }; }); hear (0.5); p.togglePlay (0); v = hear (4); const auto h = hits (v, 0.2f); for (int x : h) std::cout << " " << x; std::cout << "\n        started by a step at " << (h.empty() ? -1.0 : h[0] / p.rate()) << " s, " << h.size() << " beats\n"; CHECK (! h.empty() && std::abs (h[0] / p.rate() - 0.2 - 1.0) < 0.01 && h.size() == 4 && std::abs (h[1] - h[0] - 24000) <= 1); p.stopSong(); hear (0.3);
         juce::MemoryBlock m; p.getStateInformation (m); fresh(); p.setStateInformation (m.getData(), (int) m.getSize()); hear (0.5); CHECK (p.song().codeOf (0).lang[(size_t) two] == "cs" && p.song().codeOf (1).names[(size_t) three] == "note");
         const int to = p.moveBlock (1, three, 0, 0, false); CHECK (to >= 0 && p.song().codeOf (0).lang[(size_t) to] == "pd" && p.song().codeOf (1).lang[(size_t) three].isEmpty());
+        std::cout << "Blocks that talk to each other\n"; fresh(); p.code.quantBars = 0; const int say = p.addBlock (0, false, 0, "// boss\n0.1 => float v; while (true) { TL.send(\"loud\", v); 1::second => now; 0.4 => v; }", "ck"), low = p.addBlock (1, false, 0, "; listener\ninstr 1\n asig = a(chnget:k(\"@loud\"))\n outs asig, asig\n chnset chnget:k(\"@loud\") * 2, \"@double\"\nendin\nschedule(1, 0, -1)\n", "cs"); p.launchCode (0, say); p.launchCode (1, low); v = hear (0.8); const float one = std::abs (v.back()); v = hear (1); const float four = std::abs (v.back()); std::cout << "        ChucK says 0.1, then 0.4; Csound plays " << one << ", then " << four << "\n"; CHECK (one > 0.05f && std::abs (four / one - 4) < 0.05f);
+        auto& sh = Shared::all(); CHECK (std::abs (sh.get (sh.find ("double")) - 0.8f) < 0.001f); const int box = p.addBlock (1, true, 1, "#N canvas 0 0 400 300 12;\n#X obj 20 20 r @double;\n#X obj 20 60 + 1;\n#X obj 20 100 s @more;\n#X obj 120 20 adc~;\n#X obj 120 60 dac~;\n#X connect 0 0 1 0;\n#X connect 1 0 2 0;\n#X connect 3 0 4 0;\n#X connect 3 1 4 1;\n", "pd"); p.launchCode (1, box); hear (0.5); CHECK (std::abs (sh.get (sh.find ("more")) - 1.8f) < 0.001f); // and Pure Data adds one
         std::cout << "Every block that comes with the program\n"; fresh(); p.togglePlay (0); for (auto& l : patchLanguages()) if (l.blocks) for (auto& e : l.blocks()) if (! e.effect) { const int q = p.addBlock (0, false, 0, e.text, l.key, e.name); p.code.quantBars = 0; p.launchCode (0, q); v = hear (3); const float t = top (v); const bool good = p.code.cells[0][(size_t) q] == CodeBridge::playing && t > 0.01f && t < 1.6f; failures += ! good; std::cout << (good ? "  ok    " : "  FAIL  ") << l.name << ": " << e.name << "  peak " << t << (good ? "" : "   " + p.made[(size_t) q].error + p.code.log.substring (std::max (0, p.code.log.length() - 600))) << "\n"; p.removeBlock (0, q); hear (0.2); } p.stopSong();
     }
 };
