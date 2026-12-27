@@ -35,7 +35,7 @@ public:
     const tl::Pattern& pattern() const { return *model.patterns[(size_t) patternIndex()]; }
 
     // ---- transport, controls ----
-    void togglePlay (double fromLine = 0); void stopSong(); static bool clipsReset(); static void setClipsReset (bool); bool terminalOff = false; void setTerminalOff (bool); void cueCode(); bool stepped (int track, int clip) const; double cued[tl::kTracks] {}; juce::uint32 cuedEpoch = 0; enum StopMode { stopGrid, stopCodeOnly, stopBoth }; static int stopMode(); static void setStopMode (int); void spaceBar (double fromLine); void setHushed (bool); void applyHush() { code.hush (hushed, hushed || terminalOff); } bool hushed = false; // stopMode: what Space stops. hushed: Space silenced the code while the grid goes on
+    void togglePlay (double fromLine = 0); void toStart(); void stopSong(); static bool clipsReset(); static void setClipsReset (bool); bool terminalOff = false; void setTerminalOff (bool); void cueCode(); bool stepped (int track, int clip) const; double cued[tl::kTracks] {}; juce::uint32 cuedEpoch = 0; enum StopMode { stopGrid, stopCodeOnly, stopBoth }; static int stopMode(); static void setStopMode (int); void spaceBar (double fromLine); void setHushed (bool); void applyHush() { code.hush (hushed, hushed || terminalOff); } bool hushed = false; // stopMode: what Space stops. hushed: Space silenced the code while the grid goes on
     void setRecording (bool);
     void setArmed (int track, bool);
     // `key` is an automation number: a strip knob or an effect knob (see fxKey in Model.h)
@@ -89,6 +89,9 @@ public:
     void startCode();                            // starts SuperCollider if it is not running
     bool allowed (const juce::String& code) const; void allow (const juce::String& code); void feedPads(); bool padsDirty = true; int padState = -1;
     int codeGoesTo (int channel) const { const int t = model.codeOf (channel).to; return t == tl::kMaster || (t >= 0 && model.has (t)) ? t : channel; } // the channel this strip's clips play through
+    // The same, but a channel that is muted, or not among those on solo, plays into its own silent strip, whatever its Out says. The master has
+    // no strip that can be silent without the rest, so during a solo its clips go to a track that is.
+    int codePlaysInto (int c) const { if (c != tl::kMaster) return model.silent (c) ? c : codeGoesTo (c); if (model.soloed()) for (int t : model.layout) if (model.silent (t)) return t; return c; }
     int addBlock (int channel, bool effect, int at = -1, const juce::String& text = {}, const juce::String& lang = {}, const juce::String& name = {}); void removeBlock (int channel, int row); int moveBlock (int channel, int row, int toChannel, int at, bool copy);
     void setBlockLanguage (int channel, int row, const juce::String& key), nameBlock (int channel, int row, const juce::String&), fillBlock (int channel, int row, const juce::String& text, const juce::String& key, const juce::String& name);
     void setCodeText (int channel, int row, const juce::String&);

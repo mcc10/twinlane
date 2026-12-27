@@ -165,6 +165,11 @@ void Processor::togglePlay (double from)
     configureStandalone();
     engine.play (from);
 }
+// The first step: of the song with Song on, otherwise of this pattern. What plays goes on from there.
+void Processor::toStart()
+{
+    if (engine.songMode && ! model.order.empty()) { engine.seqPos = 0; engine.editPattern = model.order.front(); } ui.line = 0; if (engine.playing) { prepareTakes(); engine.play (0); } sendChangeMessage();
+}
 void Processor::setRecording (bool r) { if (r) prepareTakes(); engine.recording = r; sendChangeMessage(); }
 void Processor::setArmed (int t, bool a) { engine.armed[(size_t) t] = a; if (a) prepareTakes(); sendChangeMessage(); }
 
@@ -947,7 +952,7 @@ void Processor::playBlock (int c, int r)
 }
 void Processor::orderBlocks (int c) // the native effects that stand above SuperCollider's come before them, unless a SuperCollider instrument is there for them to change
 {
-    const auto& x = model.codeOf (c); std::vector<int> fx; int before = 0; bool sc = false; for (int r = 0; r < kClips; ++r) sc |= ! x.native (r) && x.text[(size_t) r].isNotEmpty(); for (int r : x.blocks()) if (isFxRow (r)) { if (x.native (r)) { fx.push_back (r); if (! sc) before = (int) fx.size(); } else if (x.text[(size_t) r].isNotEmpty()) sc = true; } engine.blocks->order (c, fx, before); engine.blocks->route (c, codeGoesTo (c));
+    const auto& x = model.codeOf (c); std::vector<int> fx; int before = 0; bool sc = false; for (int r = 0; r < kClips; ++r) sc |= ! x.native (r) && x.text[(size_t) r].isNotEmpty(); for (int r : x.blocks()) if (isFxRow (r)) { if (x.native (r)) { fx.push_back (r); if (! sc) before = (int) fx.size(); } else if (x.text[(size_t) r].isNotEmpty()) sc = true; } engine.blocks->order (c, fx, before); engine.blocks->route (c, codePlaysInto (c));
 }
 // ---- the main terminal's documents in those languages
 juce::String Processor::playTerm (const juce::String& doc, const juce::String& lang, const juce::String& text, int channel)
@@ -989,7 +994,7 @@ void Processor::codeTick()
     if (code.state == CodeBridge::ready || code.state == CodeBridge::starting) { if (code.rate != rate()) { code.shutdown(); startCode(); } } // the server is built for one sample rate
     else if (! codeTried && code.state == CodeBridge::off) { bool any = false; for (int c = 0; c < kCodeChannels; ++c) if (c == kMaster || model.has (c)) for (int r = 0; r < kCodeRows; ++r) any |= ! model.codeOf (c).native (r) && (model.codeOf (c).runs (r) || (c != kMaster && r < kClips && stepped (c, r))) && allowed (model.codeOf (c).text[(size_t) r]); if (any) startCode(); }
     if (code.state == CodeBridge::ready && codeInsts != model.instruments) { codeInsts = model.instruments; code.sendSamples (model); }
-    if (code.state == CodeBridge::ready) { for (int c = 0; c < kCodeChannels; ++c) if (c == kMaster || model.has (c)) { code.route (c, codeGoesTo (c)); code.setOrder (c, model.codeOf (c).blocks()); } } else for (int c = 0; c < kCodeChannels; ++c) code.routed[(size_t) c] = c;
+    if (code.state == CodeBridge::ready) { for (int c = 0; c < kCodeChannels; ++c) if (c == kMaster || model.has (c)) { code.route (c, codePlaysInto (c)); code.setOrder (c, model.codeOf (c).blocks()); } } else for (int c = 0; c < kCodeChannels; ++c) code.routed[(size_t) c] = c;
     blockTick(); cueCode();
 }
 

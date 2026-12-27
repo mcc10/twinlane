@@ -37,7 +37,7 @@ struct Btn : juce::TextButton
 };
 
 // Drag up/down, scroll, or double-click to type.
-struct NumberBox : juce::Component
+struct NumberBox : juce::Component, juce::SettableTooltipClient
 {
     NumberBox (juce::String l, double lo_, double hi_, double step_, int dec) : label (std::move (l)), lo (lo_), hi (hi_), step (step_), decimals (dec) { setMouseCursor (juce::MouseCursor::UpDownResizeCursor); }
     juce::String label; double lo, hi, step, value = 0, dragFrom = 0; int decimals;
@@ -91,7 +91,7 @@ private:
     enum Zone { none, trigger, audioLane, codeLane, curveLane };
     struct Lay { int x, trig, audio, curve, w; bool folded; int code = 0; }; // code: the width of the lane that starts code clips, 0 when it is not shown
     struct Hit { juce::Rectangle<int> r; int track, action; };
-    enum Act { aMute, aSolo, aClock, aSync, aArm, aSource, aMonitor, aTrig, aAudio, aName, aCurve, aStay, aWrap, aSend, aSendTo, aSendEnd, aLess, aMore, aMenu, aAdd, aGroup, aFx, aCode, mName, mMute, mFx, mLevel, mCode, mSpaceGrid, mSpaceCode, mSpaceBoth, mTerminal, mMixer, gMenu, gFold, gMute, gSolo, gLevel, gFx, gAdd, gAuto, gDot, gSlot = gDot + 64 }; // gDot, gSlot: plus the effect's place in the chain
+    enum Act { aMute, aSolo, aClock, aSync, aArm, aSource, aMonitor, aTrig, aAudio, aName, aCurve, aStay, aWrap, aSend, aSendTo, aShift, aSendEnd, aLess, aMore, aMenu, aAdd, aGroup, aFx, aCode, mName, mMute, mFx, mLevel, mCode, mSpaceGrid, mSpaceCode, mSpaceBoth, mTerminal, mMixer, gMenu, gFold, gMute, gSolo, gLevel, gFx, gAdd, gAuto, gDot, gSlot = gDot + 64 }; // gDot, gSlot: plus the effect's place in the chain
     Lay lay (int t) const; Lay groupLay (int g) const; int walk (int track, int group, Lay&) const; void groupLane (juce::Graphics&, int g, Lay); void groupCurveMenu (int g); int carrier (int g) const; int dragGroup = -1, slotDrag = -1; juce::Rectangle<int> fader; bool faderDrag = false; int dragOn = 0; int unusedSlot = 0, slotTo = -1; bool slotMoved = false; int fxRowAt (int y, int count) const { return juce::jlimit (0, count, (y - headH - 4 + 10) / 21); }
     int totalWidth() const; void freeze(); void master (juce::Graphics&); int gridRight() const { return getWidth() - masterW; } juce::String sendText (int) const; int yOf (double line) const; double lineAt (int y) const;
     Zone zoneAt (juce::Point<int>, int& track) const;
@@ -336,7 +336,7 @@ public:
 private:
     void keyboardMenu();
     Processor& p; PatternView& view; std::array<Knob, tl::kParams> knobs; Knob level, codeLevel; juce::TextEditor name;
-    Btn twinTime { "" }; Btn clock { "" }, sync { "Restart with master" }, mute { "Mute", col::rec }, solo { "Solo" }, arm { "Rec: twinlane", col::rec }, src { "Rec: input", col::rec }, mon { "Hear input" }, toNotes { "Rec: notes", col::rec }, keyb { "" }, trig { "Play: notes", col::inst }, twin { "Play: twinlane", col::audio }, stay { "Stay", col::audio }, wrap { "Wrap", col::audio }, send { "Send", col::audio }, to { "" };
+    Btn twinTime { "" }, twinShift { "Shifts with track", col::audio }; Btn clock { "" }, sync { "Restart with master" }, mute { "Mute", col::rec }, solo { "Solo" }, arm { "Rec: twinlane", col::rec }, src { "Rec: input", col::rec }, mon { "Hear input" }, toNotes { "Rec: notes", col::rec }, keyb { "" }, trig { "Play: notes", col::inst }, twin { "Play: twinlane", col::audio }, stay { "Stay", col::audio }, wrap { "Wrap", col::audio }, send { "Send", col::audio }, to { "" };
     std::vector<std::pair<juce::String, int>> labels; juce::Component inner; juce::Viewport port;
 };
 
@@ -381,12 +381,12 @@ public:
     void mouseDown (const juce::MouseEvent&) override; void mouseWheelMove (const juce::MouseEvent&, const juce::MouseWheelDetails&) override;
     std::function<void()> onClose;
 private:
-    struct Hit { juce::Rectangle<int> r; int channel, row, action, at = -1; }; enum { pick, launch, halt, scene, muted, stopAll, tape, tapeAll, outTo, addTo, remove, addChannel }; // at: its place in the stack
-    void mouseDrag (const juce::MouseEvent&) override; void mouseUp (const juce::MouseEvent&) override; int dragCh = -1, dragRow = -1, overCh = -1, overAt = -1, scrollY = 0, rowsShown = 5; float wheel = 0; int tallest() const, rowsWanted() const; void addMenu (int channel, int at), blockMenu (int channel, int row, int at), channelMenu (int channel); bool dragging = false; juce::Point<int> dragAt; void outMenu (int channel);
+    struct Hit { juce::Rectangle<int> r; int channel, row, action, at = -1; }; enum { pick, launch, halt, scene, muted, soloed, stopAll, tape, tapeAll, outTo, addTo, remove, addChannel, more }; // at: its place in the stack
+    void mouseDrag (const juce::MouseEvent&) override; void mouseUp (const juce::MouseEvent&) override; int dragCh = -1, dragRow = -1, overCh = -1, overAt = -1, scrollY = 0, rowsShown = 5; float wheel = 0; int tallest() const, rowsWanted() const; void addMenu (int channel, int at), blockMenu (int channel, int row, int at), channelMenu (int channel), soloChannel (int channel, bool alone); bool dragging = false; juce::Point<int> dragAt; void outMenu (int channel);
     int channelAt (int i) const; void help(); void samples();
     CodeBox scBox, csBox { CodeBox::cs }, ckBox { CodeBox::ck }; CodeBox* box = &scBox; std::unique_ptr<tl::PatchPlug> pd; std::unique_ptr<PdPane> pane; juce::String patchText; int shown = 0; /* the language: SuperCollider, Csound, ChucK, Pure Data */ bool native() const; void showBlock(), focus();
     Processor& p; LogBox log; std::vector<Hit> hits; int ch = 0, row = 0, scrollX = 0, songWas = 0; juce::Rectangle<int> grid; bool loaded = false; juce::ScrollBar bar { false }; int widest() const; void scrollBarMoved (juce::ScrollBar*, double v) override { scrollX = juce::roundToInt (v); repaint(); }
-    Btn run { "Run  (Ctrl+Enter)", col::code }, stop { "Stop" }, when { "" }, after { "" }, power { "" }, examples { "Examples" }, insts { "Guide" }, close { "Back to the grid" };
+    Btn run { "Run  (Ctrl+Enter)", col::code }, stop { "Stop" }, when { "" }, after { "" }, power { "" }, examples { "Examples" }, insts { "Guide" }, loadB { "Load" }, saveB { "Save" }, close { "Back to the grid" }; std::unique_ptr<juce::FileChooser> chooser; void loadMenu(), saveBlock(), loadFile (const juce::File&);
 };
 
 constexpr int helpWindow = 5, scoreWindow = 6, sampleWindow = 7, keysWindow = 8, commandWindow = 9; juce::Component* makeCommandsView (Processor&); juce::Component* makeKeysView(); juce::Component* makeSampleView (Processor&); juce::Component* makeTerminal (Processor&); void editSample (Processor&, int layer = 0); juce::Component* makeScoreView (Processor&); juce::Component* makeHelpView (Processor&); void showHelp (Processor&, const juce::String& word, int language = 0); std::function<void (const juce::String& word, int language)>& helpFromPatch(); /* the windows of patches do not know the program they are in */ juce::StringArray codeNames (Processor&);
@@ -423,8 +423,8 @@ private:
     void refresh(); void releaseKeys (bool all); void fileMenu(); void windowMenu(); int noteForKey (int code) const; void showTab (int); void showCode (bool);
     void openFile(); void saveFile(); void exportTo (bool midi, int how = 0, bool picked = false); juce::String chainText() const; bool setChain (const juce::String&);
     Processor& p; Look look; juce::TooltipWindow tips { this, 600 };
-    Btn file { "File" }, windows { "Windows" }, playB { "Play", col::audio }, recB { "Rec / edit", col::rec }, mode { "Pattern" }, follow { "Follow" }, quant { "Quantise" }, chordB { "Chord" }, click { "Click" }, undoB { "Undo" }, commandsB { "Commands" }, addPat { "+ Pattern" }, dupPat { "Duplicate" }, delPat { "Delete" }, allPat { "All" }, offB { "Note off (A)" }, codeB { "Code", col::code };
-    NumberBox bpm { "BPM", 20, 999, 1, 1 }, lpb { "Steps/beat", 1, 32, 1, 0 }, pat { "Pattern", 1, 999, 1, 0 }, lines { "Steps", 1, 512, 1, 0 }, oct { "Octave", 0, 8, 1, 0 }, step { "Edit step", 0, 16, 1, 0 };
+    Btn file { "File" }, windows { "Windows" }, playB { "Play", col::audio }, startB { "To start" }, recB { "Rec / edit", col::rec }, mode { "Pattern" }, follow { "Follow" }, quant { "Quantise" }, chordB { "Chord" }, click { "Click" }, undoB { "Undo" }, commandsB { "Commands" }, addPat { "+ Pattern" }, dupPat { "Duplicate" }, delPat { "Delete" }, allPat { "All" }, offB { "Note off (A)" }, codeB { "Code", col::code };
+    NumberBox bpm { "BPM", 20, 999, 1, 1 }, lpb { "Steps/beat", 1, 32, 1, 0 }, pat { "Pattern", 1, 999, 1, 0 }, lines { "Steps", 1, 512, 1, 0 }, oct { "Octave", 0, 8, 1, 0 }, step { "Advance", 0, 16, 1, 0 };
     juce::TextEditor chain; enum Tab { tChannel, tSound, tEffects, tFiles, tLfo }; std::array<Btn, 5> tabs { Btn { "Channel" }, Btn { "Sound" }, Btn { "Effects" }, Btn { "Files" }, Btn { "LFO" } }; int tab = tSound; bool coding = false, mixing = false; void showMixer (bool); bool tabDown = false, tabUsed = false, tabBack = false; void goTo (int digit); void nameTabs();
     PatternView view; SamplerView sampler; RackView rack; BrowserView browser; LfoView lfo; ChannelView channel; StepView steps; ClipView clips; MixerView mixer; CodeView code; SongBar song;
     juce::Rectangle<int> meter, panel, logo, status; size_t shownTracks = 0; int panelW = 420; bool sizing = false; std::map<int, int> held; std::unique_ptr<juce::FileChooser> chooser; juce::File current; float cpuShown = 0; int dropsSeen = 0; juce::uint32 dropsAt = 0;

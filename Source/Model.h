@@ -457,6 +457,8 @@ struct Track
     bool twinOwn = false; int twinNum = 1, twinDen = 1;
     bool twinStay = false;  // clips begin on their lines, and play at their own speed whatever the tempo does
     int stretch = stTape;
+    bool twinShifts() const { return ! twinOwn && ! twinStay; } // the switch on the track: its audio goes along with every change of the track's tempo
+    void shiftTwin (bool on) { twinOwn = twinStay = ! on; if (! on) twinNum = twinDen = 1; } // off: as it was recorded, whatever the track or the song does
     double twinPart() const { return twinOwn ? (double) twinNum / twinDen : 1.0; }
     double twinRatio (double masterBpm) const; // lines of the twinlane for each line of the song
 };
@@ -609,11 +611,13 @@ struct Song
         for (int g = 0; g < kGroups; ++g) { bool any = false; for (int t : layout) any |= tracks[(size_t) t].group == g; if (! any) groups[(size_t) g] = {}; }
     }
     const Group* groupOf (int t) const { const int g = tracks[(size_t) t].group; return g >= 0 ? &groups[(size_t) g] : nullptr; }
+    bool soloed() const { bool any = false; for (int k : layout) any |= tracks[(size_t) k].solo; for (auto& x : groups) any |= x.used && x.solo; return any; }
     bool silent (int t) const
     {
         const auto& tr = tracks[(size_t) t]; const auto* g = groupOf (t); if (tr.mute || (g && g->mute)) return true;
         bool any = false; for (int k : layout) any |= tracks[(size_t) k].solo; for (auto& x : groups) any |= x.used && x.solo;
-        return any && ! tr.solo && ! (g && g->solo);
+        if (any && ! tr.solo && ! (g && g->solo)) { for (int k : layout) if (const auto& x = tracks[(size_t) k]; k != t && x.solo && ! x.mute && x.code.to == t && x.code.any()) return false; return true; } // a channel on solo is heard through this one
+        return false;
     }
 
     std::map<int, FxChain> padFx; // by padChain, for the pads that have effects

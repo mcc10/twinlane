@@ -52,7 +52,7 @@ void MixerView::mouseDown (const juce::MouseEvent& e)
         const auto s = h.s; const bool left = ! e.mods.isPopupMenu(); if (s.kind == track) p.selectTrack (s.n); else if (s.kind == main) p.selectMaster();
         auto flip = [&] (bool solo) { p.edit ([=] (Song& g) { bool& b = s.kind == track ? (solo ? g.tracks[(size_t) s.n].solo : g.tracks[(size_t) s.n].mute) : s.kind == group ? (solo ? g.groups[(size_t) s.n].solo : g.groups[(size_t) s.n].mute) : s.kind == back ? g.returns[(size_t) s.n].mute : g.master.mute; b = ! b; }); };
         if (h.action == muted) flip (false); else if (h.action == soloed) flip (true); else if (h.action == effects) { if (onEffects) onEffects (s.kind == track ? 0 : s.kind == group ? kGroupChain + s.n : s.kind == back ? kPaths + s.n : kMasterChain); } else if (h.action == peak) peaks.clear();
-        else if (h.action == level || h.action == number || h.action == pan) { key = h.action == pan ? (int) pPan : keyOf (s); if (! left) { if (onAutomate) onAutomate (key); return; } held = h; start = h.action == pan ? p.song().tracks[(size_t) s.n].params[pPan] : setting (s); owner = s.kind == track ? s.n : p.ui.track; p.touch (owner, key, true); }
+        else if (h.action == level || h.action == number || h.action == pan) { key = h.action == pan ? (int) pPan : keyOf (s); if (! left) return; if (e.mods.isAltDown()) { if (onAutomate) onAutomate (key); return; } held = h; start = h.action == pan ? p.song().tracks[(size_t) s.n].params[pPan] : setting (s); owner = s.kind == track ? s.n : p.ui.track; p.touch (owner, key, true); }
         repaint(); return;
     }
 }
@@ -74,5 +74,5 @@ void MixerView::mouseDoubleClick (const juce::MouseEvent& e)
 void MixerView::mouseWheelMove (const juce::MouseEvent&, const juce::MouseWheelDetails& w) { from -= (int) ((std::abs (w.deltaX) > std::abs (w.deltaY) ? w.deltaX : w.deltaY) * 300); repaint(); }
 String MixerView::getTooltip()
 {
-    const auto at = getMouseXYRelative(); for (auto& h : hits) if (h.r.contains (at)) switch (h.action) { case level: return "Drag up or down. Shift for fine steps, double-click for 0 dB, right-click to automate it"; case number: return "Double-click to type a level in dB"; case pan: return "Pan. Double-click for the middle"; case effects: return "Its effects"; case peak: return "The loudest it has been. Click to start again"; case name: return "Click to select, double-click to rename"; default: return {}; } return {};
+    const auto at = getMouseXYRelative(); for (auto& h : hits) if (h.r.contains (at)) switch (h.action) { case level: return "Drag up or down. Shift for fine steps, double-click for 0 dB, Alt+click to automate it"; case number: return "Double-click to type a level in dB"; case pan: return "Pan. Double-click for the middle"; case effects: return "Its effects"; case peak: return "The loudest it has been. Click to start again"; case name: return "Click to select, double-click to rename"; default: return {}; } return {};
 }
