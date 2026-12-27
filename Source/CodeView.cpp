@@ -71,7 +71,7 @@ CodeBox::CodeBox (int l) : juce::CodeEditorComponent (doc, &words (l)), lang (l)
 bool CodeBox::keyPressed (const juce::KeyPress& k)
 {
     using K = juce::KeyPress; const auto m = k.getModifiers(); if (m.isAltDown() && ! m.isCtrlDown() && k.getKeyCode() >= '0' && k.getKeyCode() <= '9') return false; if (suggestKey (k)) return true;
-    if ((k.getKeyCode() == 'D' || k.getKeyCode() == 'd') && m.isCommandDown()) { if (onHelp) onHelp (wordAtCaret()); return true; }
+    if ((k.getKeyCode() == 'D' || k.getKeyCode() == 'd') && m.isCommandDown()) { if (onHelp) onHelp (lang == ck ? Manual::chuck().meant (wordAtCaret(), doc.getAllContent()) : wordAtCaret()); return true; }
     if (k.getKeyCode() == K::returnKey && m.isCommandDown()) { if (onRun) onRun(); return true; }
     if (k.getKeyCode() == K::returnKey && m.isShiftDown()) { if (onEval) onEval(); return true; }
     if (k.getKeyCode() == '.' && m.isCommandDown()) { if (onPanic) onPanic(); return true; }
@@ -103,7 +103,7 @@ void CodeView::focus() { if (shown == 3) { if (pane) pane->grabKeyboardFocus(); 
 CodeView::CodeView (Processor& pr) : p (pr)
 {
     for (juce::Component* c : { (juce::Component*) &scBox, (juce::Component*) &log, (juce::Component*) &run, (juce::Component*) &stop, (juce::Component*) &when, (juce::Component*) &after, (juce::Component*) &power, (juce::Component*) &examples, (juce::Component*) &close }) addAndMakeVisible (c);
-    addChildComponent (csBox); addChildComponent (ckBox); scBox.names = [this] { return codeNames (p); }; scBox.onHelp = [this] (const String& w) { showHelp (p, w); }; csBox.onHelp = [this] (const String& w) { showHelp (p, w, 1); }; ckBox.onHelp = [] (const String&) { juce::URL ("https://chuck.stanford.edu/doc/reference/ugens.html").launchInDefaultBrowser(); };
+    addChildComponent (csBox); addChildComponent (ckBox); scBox.names = [this] { return codeNames (p); }; scBox.onHelp = [this] (const String& w) { showHelp (p, w); }; csBox.onHelp = [this] (const String& w) { showHelp (p, w, 1); }; ckBox.onHelp = [this] (const String& w) { showHelp (p, w, 3); };
     for (auto* x : { &scBox, &csBox, &ckBox })
     {
         x->onRun = [this] { if (native()) box->block(); store(); p.launchCode (ch, row); }; x->onEval = [this] { if (native()) return box->onRun(); if (p.code.state != CodeBridge::ready) p.startCode(); else { p.code.loose[(size_t) ch] = true; p.code.eval (box->block()); } }; x->onPanic = [this] { if (native()) p.stopCode (ch, row); else p.code.eval ("CmdPeriod.run"); };

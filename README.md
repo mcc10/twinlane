@@ -231,7 +231,9 @@ ChucK is a language where time is part of the code: `1::second => now;` waits a 
 - **Every global is a slider:** `800 => global float cutoff;`. Its range or its choices go in a comment, as with SuperCollider: `// cutoff 50 12000 exp Hz`.
 - **The song:** `TL.beat()` and `TL.bar()` are durations that follow its speed, `TL.sync(0.25)` waits for the next sixteenth, `TL.at()` is where it is in beats, `TL.bpm()` its speed, and `TL.on()` is 1 while it plays.
 - A mistake is named with its line, and what worked before plays on. A loop that never lets time pass is stopped.
-- Patches can read files but not write them, start programs or load extensions (chugins). MIDI, keyboard and network classes are left out.
+- Patches can read files but not write them, start programs or load extensions (chugins). ChucK's MIDI and keyboard classes are left out. Its OSC classes work, so a patch can send and receive messages over your network.
+- **Suggestions** as you type know what each variable is: after `SinOsc s`, typing `s.` lists what a SinOsc can do. Inside brackets you see what goes there. **Ctrl+D** opens the page of the word at the cursor.
+- What `<<< x >>>` prints shows in the terminal.
 
 ## Audio files
 
@@ -552,7 +554,7 @@ The Twinlane program can use VST3 plug-ins from other makers. (Twinlane as a plu
 
 ## Writing code
 - **Suggestions** appear as you type: classes, methods, your samples and Twinlane's own names. Tab takes one. After a bracket you see what goes inside, with the current one in green.
-- **Ctrl+D** on a word opens its help page, with examples you can run and change. Also under Windows > **Code help**, which has SuperCollider, Csound (1405 pages, nearly all with an example that plays there) and Pure Data (232 objects). Everything works without the internet.
+- **Ctrl+D** on a word opens its help page, with examples you can run and change. Also under Windows > **Code help**, which has SuperCollider, Csound (1405 pages, nearly all with an example that plays there), Pure Data (232 objects) and ChucK (172 pages, ten of them about the language, 100 with examples that play there). Everything works without the internet.
 
 ## Known limits
 
@@ -566,10 +568,8 @@ The Twinlane program can use VST3 plug-ins from other makers. (Twinlane as a plu
 
 ## Roadmap
 
-1. More effects written for Twinlane, for guitar and for everything else.
-2. ChucK in the help window.
-3. The sheet music shown inside Twinlane.
-4. Time-stretch for twinlanes, and pitch tracking so a guitar can play the synth.
+1. The sheet music shown inside Twinlane.
+2. Time-stretch for twinlanes, and pitch tracking so a guitar can play the synth.
 
 ## Code
 

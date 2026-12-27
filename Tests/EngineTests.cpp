@@ -1,3 +1,4 @@
+#include "../Source/Manual.h"
 #include "../Source/Help.h"
 #include "../Source/Score.h"
 #include "../Source/UserSynths.h"
@@ -408,6 +409,21 @@ static void testFaust (bool show)
     if (show) for (int m = 0; m < 7; ++m) { std::printf ("amp %-7s", fxSpec (fxAmp).knobs[1].text ((m + 0.5f) / 7).toRawUTF8()); for (double f : { 80.0, 160.0, 320.0, 640.0, 1280.0, 2560.0, 5120.0 }) { auto o = run (fxAmp, { { "Voice", (m + 0.5f) / 7 }, { "Drive", 0.0f } }, tone (f, 0.01, 1)); std::printf (" %6.1f", at (o.l, f, 0.4, 0.9) + 40); } std::printf ("\n"); }
     for (int type : { (int) fxSpring, (int) fxPlate, (int) fxHall, (int) fxShimmer }) { W in (48000 * 6, 0.0f); in[4800] = 1; auto o = run (type, { { "Mix", 1.0f }, { "Dry", 0.0f } }, in); CHECK (rms (o.l, 0.15, 0.5) > rms (o.l, 2, 3) + 6 && rms (o.l, 0.15, 0.5) > -70); if (show) std::printf ("%s after a click: %.1f, %.1f, %.1f, %.1f\n", fxSpec (type).name, rms (o.l, 0.1, 0.2), rms (o.l, 0.5, 1), rms (o.l, 2, 3), rms (o.l, 5, 6)); }
 }
+static void testChuckHelp()
+{
+    std::printf ("ChucK's help\n"); const auto& m = Manual::chuck(); CHECK (m.pages.size() > 160 && m.pages.count ("SinOsc") && m.pages.count ("TL") && m.pages.at ("LPF").parent == "FilterBasic");
+    int played = 0; for (auto& [n, page] : m.pages)
+    {
+        const auto b = m.read (n); bool shown = false, fine = b.size() > 1 && b[0].kind == HelpBlock::title && b[0].all() == n && b[1].kind == HelpBlock::summary; for (auto& x : b) { for (auto& r : x.runs) if (r.style == HelpRun::link) fine &= m.has (r.target) || r.target == "Object"; if (x.kind == HelpBlock::code) shown |= x.indent == 0; fine &= ! x.all().contains ("opcodes/"); }
+        CHECK (fine); if (! fine) std::cout << "  " << n << "\n"; if (page.category != "The language") continue; CHECK (shown);
+        for (auto& x : b) if (x.kind == HelpBlock::code) { auto core = patchLanguage ("ck")->make (x.all(), {}, 48000); core->midi (0x90, 60, 100); float peak = 0, a[64], c[64]; for (int i = 0; i < 48000 * 2; i += 64) { std::fill_n (a, 64, 0.0f); std::fill_n (c, 64, 0.0f); core->run (a, c, 64); for (float v : a) peak = std::max (peak, std::abs (v)); } CHECK (! core->broken && peak > 0.02f && peak < 1.5f); if (core->broken || peak <= 0.02f || peak >= 1.5f) std::cout << "  " << n << ": " << core->problem << " " << peak << "\n"; ++played; }
+    }
+    CHECK (played >= 10); const juce::String code = "SinOsc s, t => ADSR env => dac;\nLPF f(800);\nMandolin many[4];\nsecond => dur wait;\n"; auto names = [&] (const juce::String& more, const juce::String& want) { juce::String pre; for (auto& i : m.completeCk (code + more, pre, code + more)) if (i.text == want) return true; return false; };
+    CHECK (names ("s.fr", "freq") && names ("t.", "gain") && names ("env.key", "keyOn") && names ("f.", "Q") && names ("many[2].pl", "pluck") && names ("Std.mt", "mtof") && names ("Sin", "SinOsc") && names ("wai", "wait") && names ("TL.", "beat") && ! names ("s.", "Q") && ! names ("// s.fr", "freq") && ! names ("0.", "freq"));
+    CHECK (m.kindOf ("t", code) == "SinOsc" && m.kindOf ("env", code) == "ADSR" && m.kindOf ("f", code) == "LPF" && m.kindOf ("many", code) == "Mandolin" && m.kindOf ("wait", code) == "dur" && m.kindOf ("nothing", code).isEmpty()); CHECK (m.meant ("env", code) == "ADSR" && m.meant ("keyOn", code + "env.keyOn();") == "Envelope" && m.meant ("spork", code) == "Shreds" && m.meant ("mtof", "Std.mtof(3)") == "Std");
+    { const auto h = m.hintCk (code + "env.set(5::ms, ", code); CHECK (h.name == "set" && h.args.size() == 4 && h.at == 1); const auto g = m.hintCk (code + "Math.random2f(0, 1, ", code); CHECK (g.name == "random2f" && g.at == -1); const auto k = m.hintCk (code + "LPF g(", code); CHECK (k.name == "LPF" && k.args.size() == 2 && k.at == 0); CHECK (m.hintCk (code + "while (true) { ", code).args.isEmpty()); }
+    { auto core = patchLanguage ("ck")->make ("SinOsc s => dac; <<< \"hello\", 3 >>>; while (true) { 100::ms => now; <<< \"again\" >>>; }", {}, 48000); float a[64], c[64]; for (int i = 0; i < 48000; i += 64) core->run (a, c, 64); CHECK (core->problem.isEmpty() && core->printed().contains ("hello") && core->printed().contains ("again")); auto bad = patchLanguage ("ck")->make ("SinOsc @ s; 100::ms => now; 3 => s.freq; 1::second => now;", {}, 48000); for (int i = 0; i < 48000; i += 64) bad->run (a, c, 64); CHECK (bad->problem.isNotEmpty()); } // what a program prints isn't a mistake; a mistake still is
+}
 static void testChords()
 {
     { auto d = std::make_shared<SampleData>(); d->rate = 44100; d->audio.setSize (2, 1000); for (int c = 0; c < 2; ++c) for (int i = 0; i < 1000; ++i) d->audio.setSample (c, i, (float) i / 1000); d->buildPeaks(); Instrument in; in.name = "loop"; in.sample = d; in.slices = { 0, 300, 700 }; Rack r; r.pads[1].out = 3; r.pads[1].choke = 2; r.pads[1].sample = d; r.pads[1].level = 0.3f; // slices onto pads: the sounds change, the pads' settings stay
@@ -693,9 +709,16 @@ int main (int argc, char** argv)
     }
    #endif
     if (argc > 2 && juce::String (argv[1]) == "--sounds") { int bad = 0; for (auto& f : juce::File (argv[2]).findChildFiles (juce::File::findFiles, false)) { const auto d = loadAudioFile (f, 0); const float m = d ? d->audio.getMagnitude (0, d->audio.getNumSamples()) : 0; const bool ok = m > 0.2f && m < 1.1f && std::abs (d->length() / d->rate - 1) < 0.12; bad += ! ok; std::cout << (ok ? "ok    " : "FAIL  ") << f.getFileName() << "  " << (d ? d->length() : 0) << " at " << (d ? d->rate : 0) << ", peak " << m << "\n"; } return bad; }
+    if (argc > 3 && juce::String (argv[1]) == "--ckexamples") // which of ChucK's own examples can be heard in the help window: a folder, and a list of files in it
+    {
+        juce::ScopedJuceInitialiser_GUI gui; const juce::File root (argv[2]); const auto& l = *tl::patchLanguage ("ck");
+        for (auto& n : juce::StringArray::fromLines (juce::File (argv[3]).loadFileAsString())) { const auto f = root.getChildFile (n); if (n.isEmpty() || ! f.existsAsFile()) continue; auto core = l.make (f.loadFileAsString(), f.getParentDirectory(), 48000); juce::Random dice (1); float peak = 0; const double t0 = juce::Time::getMillisecondCounterHiRes(); if (! core->broken) for (int i = 0; i < 48000 * 12 && ! core->broken && juce::Time::getMillisecondCounterHiRes() - t0 < 12000; i += 64) { float x[64], y[64]; const float e = std::exp ((float) (i % 24000) / -6000.0f) * 0.4f; for (int k = 0; k < 64; ++k) x[k] = y[k] = e * std::sin ((float) (i + k) * (i / 24000 % 2 ? 0.029f : 0.043f)); core->run (x, y, 64); for (int k = 0; k < 64; ++k) peak = std::max ({ peak, std::abs (x[k]), std::abs (y[k]) }); } std::cout << "@" << n << "|" << (core->broken ? core->problem.replace ("\n", " ") : juce::String ("ok")) << "|" << juce::String (peak, 4) << "|" << core->printed().length() << "|" << (int) (juce::Time::getMillisecondCounterHiRes() - t0) << std::endl; }
+        return 0;
+    }
     if (argc > 1 && juce::String (argv[1]) == "--sclib") { juce::ScopedJuceInitialiser_GUI gui; return compareLibrary (argc > 2); }
     if (argc > 3 && juce::String (argv[1]) == "--block") { juce::ScopedJuceInitialiser_GUI gui; const auto& l = *tl::patchLanguage (argv[2]); const auto t = juce::File::getCurrentWorkingDirectory().getChildFile (argv[3]).loadFileAsString(); auto c = l.makeBlock ? l.makeBlock (t, 48000) : l.make (t, {}, 48000); std::cout << "problem: " << c->problem << "\n"; if (l.holds && l.holds (t)) c->midi (0x90, 48, 100); for (int s = 0; s < 6; ++s) { float top = 0; for (int i = 0; i < 375; ++i) { float a[64] {}, b[64] {}; c->time (120, (s * 375 + i) * 64 / 24000.0, true); c->run (a, b, 64); for (float x : a) top = std::max (top, std::abs (x)); } std::cout << top << " "; } std::cout << "\n" << c->printed() << "\n" << c->problem << "\n"; return 0; } // --block ck file: six half seconds of it
     if (argc > 1 && juce::String (argv[1]) == "--effects") { testFaust (true); std::cout << failures << " failures\n"; return failures; }
+    if (argc > 1 && juce::String (argv[1]) == "--ckhelp") { testChuckHelp(); std::cout << failures << " failures\n"; return failures; }
     if (argc > 1 && juce::String (argv[1]) == "--patches") { juce::ScopedJuceInitialiser_GUI gui; testPatches (true); std::cout << failures << " failures\n"; return failures; }
     if (argc > 4 && juce::String (argv[1]) == "--hear") // --hear "Example or file" note file.wav [knob=value ...]
     {

@@ -37,14 +37,20 @@ struct CkCore : PatchCore
 {
     static CkCore*& speaking() { thread_local CkCore* c = nullptr; return c; } // who runs on this thread, because ChucK's own callbacks do not say
     struct Turn { CkCore* was; explicit Turn (CkCore* c) : was (std::exchange (speaking(), c)) {} ~Turn() { speaking() = was; } };
-    static void said (const char* t) { if (auto* c = speaking()) { const juce::SpinLock::ScopedTryLockType l (c->words); if (l.isLocked() && c->out.length() < 20000) c->out << String::fromUTF8 (t); } } static void complained (const char* t) { if (auto* c = speaking()) { if (c->err.length() < 20000) c->err << String::fromUTF8 (t); } }
+    static void said (const char* t) { if (auto* c = speaking()) { const juce::SpinLock::ScopedTryLockType l (c->words); if (l.isLocked()) c->print (String::fromUTF8 (t)); } }
+    static void complained (const char* t) // <<< this >>> comes the same way as mistakes do. Once the code has been read, only what ChucK itself has to say is one
+    {
+        auto* c = speaking(); if (c == nullptr) return; if (! c->read) { if (c->err.length() < 20000) c->err << String::fromUTF8 (t); return; }
+        c->line << String::fromUTF8 (t); while (c->line.containsChar ('\n')) { const auto l = c->line.upToFirstOccurrenceOf ("\n", true, false); c->line = c->line.substring (l.length()); if (l.contains ("[chuck]") || l.contains ("EXCEPTION") || l.contains ("error:")) { if (c->err.length() < 20000) c->err << l; } else { const juce::SpinLock::ScopedTryLockType k (c->words); if (k.isLocked()) c->print (l); } }
+    }
+    void print (const String& t) { if (out.length() > 20000) out = out.substring (10000).fromFirstOccurrenceOf ("\n", false, false); out << t; } String line; bool read = false;
     std::unique_ptr<ChucK> ck; String out, err; mutable juce::SpinLock words; bool ins, ok = false; struct Name { std::string id; bool whole; }; std::vector<Name> names; int wrote = 0; bool pedal = false; std::array<bool, 128> down {}, held {}; std::vector<SAMPLE> in, o; double lastBpm = -1; int lastOn = -1; float bend = 0; long blocks = 0;
     CkCore (const String& given, const File& home, double rate, bool block = false) : ins (plays (noComments (given)))
     {
         static std::mutex one; std::lock_guard<std::mutex> l (one); Turn turn (this); const auto text = given.replace ("\r", ""); ChucK::enableSystemCall = FALSE; ck = std::make_unique<ChucK>(); ck->setChoutCallback (said); ck->setCherrCallback (complained); ck->setStdoutCallback (said); ck->setStderrCallback (complained);
         ck->setParam (CHUCK_PARAM_SAMPLE_RATE, (t_CKINT) std::lround (rate)); ck->setParam (CHUCK_PARAM_INPUT_CHANNELS, (t_CKINT) 2); ck->setParam (CHUCK_PARAM_OUTPUT_CHANNELS, (t_CKINT) 2); ck->setParam (CHUCK_PARAM_VM_HALT, (t_CKINT) 0); ck->setParam (CHUCK_PARAM_TTY_COLOR, (t_CKINT) 0); ck->setParam (CHUCK_PARAM_CHUGIN_ENABLE, (t_CKINT) 0); if (home.isDirectory()) ck->setParam (CHUCK_PARAM_WORKING_DIRECTORY, (home.getFullPathName().replaceCharacter ('\\', '/') + "/").toStdString());
         if (! ck->init() || ! ck->bind (net_query, "TLNet") || ! ck->start() || ! ck->compileCode (kBefore, "", 1, TRUE)) { broken = true; problem = "ChucK could not be started  " + err.trim(); return; } step (64); err = {}; out = {};
-        globals()->setGlobalFloat ("tl_bpm", 120); if (! ck->compileCode ((ins ? kNames + text + kAfter : text).toStdString(), "", 1, TRUE)) { broken = true; problem = tidy(); return; }
+        globals()->setGlobalFloat ("tl_bpm", 120); if (! ck->compileCode ((ins ? kNames + text + kAfter : text).toStdString(), "", 1, TRUE)) { broken = true; problem = tidy(); return; } read = true;
         if (block) { ok = true; return; } // its first moment is the one it is started for
         findKnobs (text); step (64); step (64); begun = true; if (! ins && [&] { std::vector<t_CKUINT> ids; ck->vm()->shreduler()->get_all_shred_ids (ids); return ids.empty(); }()) problem = err.isNotEmpty() ? tidy() : String ("This ended at once, so it has no sound. End an effect with:  while (true) 1::second => now;"); else if (err.isNotEmpty()) problem = tidy(); ok = true;
     }

@@ -1005,7 +1005,7 @@ void Processor::blockTick()
                 if (m.error.isNotEmpty()) now = CodeBridge::broken; else if (runs && now == BlockRack::stopped && ! engine.playing) now = CodeBridge::armed;
             }
             if (now == BlockRack::playing && cell != CodeBridge::playing && r < kClips && code.state == CodeBridge::ready) for (int k = 0; k < kClips; ++k) if (! x.native (k) && code.cells[(size_t) c][(size_t) k] == CodeBridge::playing) code.stop (c, k); // one instrument at a time
-            if (m.core) { if (const auto t = m.core->printed(); t.length() > m.heard) { code.note (t.substring (m.heard)); m.heard = t.length(); } if (m.core->problem.isNotEmpty() && ! m.told) { m.told = true; code.note (x.name (r) + ": " + m.core->problem); } } if (cell != now) { cell = now; changed = true; }
+            if (m.core) { if (const auto t = m.core->printed(); t.length() < m.heard) m.heard = t.length(); /* it threw the oldest away */ else if (t.length() > m.heard) { code.note (t.substring (m.heard)); m.heard = t.length(); } if (m.core->problem.isNotEmpty() && ! m.told) { m.told = true; code.note (x.name (r) + ": " + m.core->problem); } } if (cell != now) { cell = now; changed = true; }
         }
     }
     engine.blockLead = notice; if (changed) sendChangeMessage();
