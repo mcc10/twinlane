@@ -273,7 +273,8 @@ int Processor::newLfo()
 void Processor::addLfoTarget (int k, int t, int key)
 {
     if (k < 0 || k >= (int) model.lfos.size() || key == pTempo || ! keyInfo (t, key).exists) return; const float v = getParam (t, key); LfoTarget x { t, key, 0, 1 };
-    if (key == pVolume || key == pCode || isBusKey (key)) x.to = v > 0.01f ? v : 0.8f; else if (key == pPitch) { x.from = 0.5f - 1.0f / 48; x.to = 0.5f + 1.0f / 48; } else if (key == pPan) { x.from = 0.2f; x.to = 0.8f; } else if (v > 0.35f) { x.from = v * 0.4f; x.to = v; } else x.from = v;
+    if (isLfoKey (key)) { const int part = (key - kLfoKey) % kLfoParts; x.from = part == lfoSpeed ? 1 / 3.0f : 0.0f; x.to = part == lfoSpeed ? 2 / 3.0f : 1.0f; }
+    else if (key == pVolume || key == pCode || isBusKey (key)) x.to = v > 0.01f ? v : 0.8f; else if (key == pPitch) { x.from = 0.5f - 1.0f / 48; x.to = 0.5f + 1.0f / 48; } else if (key == pPan) { x.from = 0.2f; x.to = 0.8f; } else if (v > 0.35f) { x.from = v * 0.4f; x.to = v; } else x.from = v;
     edit ([&] (Song& s) { auto& l = s.lfos[(size_t) k]; std::erase_if (l.to, [&] (auto& o) { return o.key == key && (key >= kParams || o.track == t); }); l.to.push_back (x); });
 }
 juce::String Processor::whereIs (int t, int key) const
@@ -302,13 +303,15 @@ static const LibParam* libParam (const Song& s, int key)
 }
 static float* busParam (Song& s, int key)
 {
+    if (isLfoKey (key)) { const int k = (key - kLfoKey) / kLfoParts, part = (key - kLfoKey) % kLfoParts; return k < (int) s.lfos.size() && part != lfoOn ? (part == lfoSpeed ? &s.lfos[(size_t) k].speed : &s.lfos[(size_t) k].amount) : nullptr; }
     if (key == kMasterVolKey) return &s.master.level; if (key == kMasterCodeKey) return &s.master.codeLevel;
     if (key >= kGroupVolKey && key < kGroupVolKey + kGroups) return &s.groups[(size_t) (key - kGroupVolKey)].level; if (key >= kReturnVolKey && key < kReturnVolKey + kReturns) return &s.returns[(size_t) (key - kReturnVolKey)].level; return nullptr;
 }
 void Processor::setParam (int t, int key, float v)
 {
     v = juce::jlimit (0.0f, 1.0f, v);
-    if (isBusKey (key)) { if (auto* x = busParam (model, key)) *x = v; }
+    if (isLfoKey (key) && (key - kLfoKey) % kLfoParts == lfoOn) { if (const auto k = (size_t) ((key - kLfoKey) / kLfoParts); k < model.lfos.size()) model.lfos[k].on = v >= 0.5f; }
+    else if (isBusKey (key)) { if (auto* x = busParam (model, key)) *x = v; }
     else if (int id, k; isSynKey (key) && pluginOf (key, id, k) != nullptr) { const auto i = (size_t) synInst (key); if (k < kPlugKnobs) { auto n = std::make_shared<Instrument> (*model.instruments[i]); n->plugV[(size_t) k] = v; model.instruments[i] = n; } }
     else if (isSynKey (key) && libParam (model, key) != nullptr) { const auto i = (size_t) synInst (key); auto n = std::make_shared<Instrument> (*model.instruments[i]); auto q = std::make_shared<LibPatch> (*n->lib); q->v[(size_t) libIndex (key)] = v; n->lib = q; model.instruments[i] = n; }
     else if (isSynKey (key)) { const auto i = (size_t) synInst (key); if (i < model.instruments.size() && model.instruments[i] && model.instruments[i]->synth) { auto n = std::make_shared<Instrument> (*model.instruments[i]); auto q = std::make_shared<SynthPatch> (*n->synth); if (auto* m = q->find (synMod (key))) m->v[(size_t) synKnob (key)] = v; n->synth = q; model.instruments[i] = n; } }
@@ -323,6 +326,7 @@ static const SynthModule* moduleOf (const Song& s, int key)
 }
 float Processor::getParam (int t, int key) const
 {
+    if (isLfoKey (key) && (key - kLfoKey) % kLfoParts == lfoOn) { const auto k = (size_t) ((key - kLfoKey) / kLfoParts); return k < model.lfos.size() && model.lfos[k].on ? 1.0f : 0.0f; }
     if (isBusKey (key)) { auto* x = busParam (const_cast<Song&> (model), key); return x != nullptr ? *x : 0.0f; }
     if (int id, k; isSynKey (key) && pluginOf (key, id, k) != nullptr) return k < kPlugKnobs ? model.instruments[(size_t) synInst (key)]->plugV[(size_t) k] : 0.0f;
     if (isSynKey (key) && libParam (model, key) != nullptr) return model.instruments[(size_t) synInst (key)]->lib->v[(size_t) libIndex (key)];
@@ -333,6 +337,7 @@ float Processor::getParam (int t, int key) const
 Processor::KeyInfo Processor::keyInfo (int, int key) const
 {
     if (key < 0) return { false, {}, 0 };
+    if (isLfoKey (key)) { const int k = (key - kLfoKey) / kLfoParts, part = (key - kLfoKey) % kLfoParts; return { k < (int) model.lfos.size(), "LFO " + juce::String (k + 1) + (part == lfoOn ? " on or off" : part == lfoSpeed ? " speed" : " amount"), part == lfoSpeed ? 0.5f : 1.0f }; }
     if (isBusKey (key)) { if (key == kMasterVolKey) return { true, "Master volume", 0.8f }; if (key == kMasterCodeKey) return { true, "Master code level", 0.8f }; if (const int g = key - kGroupVolKey; g >= 0 && g < kGroups) return { model.groups[(size_t) g].used, model.groups[(size_t) g].name + " volume", 0.8f }; const int r = key - kReturnVolKey; return { r >= 0 && r < kReturns, "Return " + juce::String (r + 1) + " volume", 0.8f }; }
     if (int id, k; const auto* r = pluginOf (key, id, k)) { if (k >= (int) r->knobs.size()) return { false, {}, 0 }; return { true, r->name + " " + r->knobs[(size_t) k].name, 0.5f }; }
     if (isSynKey (key)) if (const auto* q = libParam (model, key)) return { true, model.instruments[(size_t) synInst (key)]->name + " " + q->label, q->knob (q->reset) };
@@ -351,6 +356,7 @@ juce::String Processor::keyText (int key, float v) const
     if (int id, k; pluginOf (key, id, k) != nullptr) return plugins.text (id, k, v);
     if (isSynKey (key)) if (const auto* q = libParam (model, key)) return q->text (v);
     if (isSynKey (key)) { const auto* m = moduleOf (model, key); const auto k = (size_t) synKnob (key); return m != nullptr && k < modSpec (m->type).knobs.size() ? modSpec (m->type).knobs[k].text (v) : juce::String(); }
+    if (isLfoKey (key)) { const int part = (key - kLfoKey) % kLfoParts; return part == lfoOn ? juce::String (v >= 0.5f ? "On" : "Off") : part == lfoSpeed ? "x" + juce::String (lfoTimes (v), 2) : juce::String (juce::roundToInt (v * 100)) + "%"; }
     if (! isFxKey (key)) return paramText (isBusKey (key) ? (int) pVolume : key, v);
     if (const auto* s = model.slot (fxIdOf (key))) { const auto& sp = fxSpec (s->type); const int k = s->knobOf (key); if (k < (int) sp.knobs.size()) return sp.knobs[(size_t) k].text (v); }
     return juce::String (juce::roundToInt (v * 100)) + "%";
@@ -390,7 +396,7 @@ bool Processor::shown (int key, float& v) const // where a shared fader really i
 }
 bool Processor::lfoAt (int t, int key, float& v) const
 {
-    bool any = false; for (size_t k = 0; k < model.lfos.size() && k < (size_t) kLfos; ++k) if (model.lfos[k].on) for (auto& x : model.lfos[k].to) if (x.on && x.key == key && (key >= kParams || x.track == t)) { v = x.from + (x.to - x.from) * engine.lfoValue[k]; any = true; } return any;
+    bool any = false; for (size_t k = 0; k < model.lfos.size() && k < (size_t) kLfos; ++k) if (engine.lfoDepth[k] > 0) for (auto& x : model.lfos[k].to) if (x.on && x.key == key && (key >= kParams || x.track == t)) { v += (x.from + (x.to - x.from) * engine.lfoValue[k] - v) * engine.lfoDepth[k]; any = true; } return any;
 }
 
 void Processor::editSynth (int i, const std::function<void (SynthPatch&)>& f, bool undoable)

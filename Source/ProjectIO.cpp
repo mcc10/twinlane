@@ -59,7 +59,7 @@ void saveSong (const Song& s, juce::OutputStream& out)
     for (auto& b : s.boards) root.appendChild (ValueTree ("BOARD").setProperty ("name", b.name, nullptr).setProperty ("t", b.track, nullptr).setProperty ("i", b.inst, nullptr), nullptr);
     for (auto& l : s.lfos)
     {
-        ValueTree v ("LFO"); v.setProperty ("name", l.name, nullptr).setProperty ("on", l.on, nullptr).setProperty ("shape", lfoShapeText (l.shape), nullptr).setProperty ("shapeName", l.shape.name, nullptr).setProperty ("len", l.length, nullptr).setProperty ("hz", l.hz, nullptr).setProperty ("free", l.free, nullptr)
+        ValueTree v ("LFO"); v.setProperty ("name", l.name, nullptr).setProperty ("on", l.on, nullptr).setProperty ("shape", lfoShapeText (l.shape), nullptr).setProperty ("shapeName", l.shape.name, nullptr).setProperty ("len", l.length, nullptr).setProperty ("hz", l.hz, nullptr).setProperty ("speed", l.speed, nullptr).setProperty ("amount", l.amount, nullptr).setProperty ("free", l.free, nullptr)
             .setProperty ("clock", l.clock, nullptr).setProperty ("restart", l.restart, nullptr).setProperty ("once", l.once, nullptr).setProperty ("smooth", l.smooth, nullptr).setProperty ("phase", l.phase, nullptr);
         for (auto& x : l.to) v.appendChild (ValueTree ("To").setProperty ("t", x.track, nullptr).setProperty ("p", x.key, nullptr).setProperty ("a", x.from, nullptr).setProperty ("b", x.to, nullptr).setProperty ("on", x.on, nullptr), nullptr); root.appendChild (v, nullptr);
     }
@@ -246,7 +246,7 @@ std::shared_ptr<Song> loadSong (juce::InputStream& in)
         else if (v.hasType ("LFO") && s->lfos.size() < (size_t) kLfos)
         {
             Lfo l; auto num = [&] (const char* n, double d, double lo, double hi) { const double x = v.getProperty (n, d); return std::isfinite (x) ? juce::jlimit (lo, hi, x) : d; };
-            l.name = v["name"].toString(); l.on = v.getProperty ("on", true); readLfoShape (v["shape"].toString(), l.shape); l.shape.name = v["shapeName"].toString(); l.length = num ("len", 16, 0.25, 1024); l.hz = (float) num ("hz", 1, 0.01, 40); l.free = v["free"];
+            l.name = v["name"].toString(); l.on = v.getProperty ("on", true); readLfoShape (v["shape"].toString(), l.shape); l.shape.name = v["shapeName"].toString(); l.length = num ("len", 16, 0.25, 1024); l.hz = (float) num ("hz", 1, 0.01, 40); l.speed = juce::jlimit (0.0f, 1.0f, (float) v.getProperty ("speed", 0.5f)); l.amount = juce::jlimit (0.0f, 1.0f, (float) v.getProperty ("amount", 1.0f)); l.free = v["free"];
             l.clock = (int) num ("clock", -1, -1, kTracks - 1); l.restart = (int) num ("restart", lfoPattern, 0, 2); l.once = v["once"]; l.smooth = (float) num ("smooth", 0.1, 0, 1); l.phase = (float) num ("phase", 0, 0, 1);
             for (auto x : v) l.to.push_back ({ juce::jlimit (0, kTracks - 1, (int) x["t"]), (int) x["p"], juce::jlimit (0.0f, 1.0f, (float) x["a"]), juce::jlimit (0.0f, 1.0f, (float) x["b"]), (bool) x.getProperty ("on", true) }); s->lfos.push_back (std::move (l));
         }

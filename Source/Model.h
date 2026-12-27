@@ -428,6 +428,10 @@ inline int columnsUsed (const std::vector<PatternPtr>& patterns, int track)
     int n = 1; for (auto& q : patterns) for (int l = 0; l < q->lines; ++l) for (int c = n; c < kCols; ++c) if (! q->tracks[(size_t) track].cell (l, c).empty()) n = c + 1; return n;
 }
 
+// Which slice a key plays. The first is on the lowest pad (note 36) and again on every C that has room for all of them after it, so that they are
+// under your hands in any octave; past the last one they start over.
+inline int sliceOf (int note, int count) { if (count < 1) return -1; const int turn = (count + 11) / 12 * 12, k = ((note - kSliceBase) % turn + turn) % turn; return k % count; }
+
 // How many notes each column of a track holds, in one pattern or in all. An OFF, a volume or a delay left behind is not a note.
 using ColumnCount = std::array<int, kCols>;
 inline void countNotes (const Pattern& p, int track, ColumnCount& n) { const auto& t = p.tracks[(size_t) track]; for (int l = 0; l < p.lines; ++l) for (int c = 0; c < kCols; ++c) n[(size_t) c] += t.cell (l, c).note >= 0; }

@@ -192,7 +192,7 @@ private:
         juce::Rectangle<float> area() const; juce::Point<float> spot (const tl::LfoPoint&) const; void draw (juce::Point<float>, bool fine); LfoView& view; int hold = -1, bending = -1, lastStep = -1; float bendFrom = 0; bool shutting = false;
     };
     const tl::Lfo* lfo() const; void change (const std::function<void (tl::Lfo&)>&, bool undoable = true); void shapeMenu(), targetMenu(), nextShape (int by), useShape (tl::LfoShape);
-    Processor& p; int snap = 16; juce::OwnedArray<Btn> picks; Btn add { "+ LFO" }, onB { "On" }, more { "..." }, shapeB { "" }, prev { "<" }, next { ">" }, stepsB { "Steps" }, lineB { "Line" }, count { "" }, length { "" }, clock { "" }, restart { "" }, onceB { "Once" }, link { "", col::rec };
+    Processor& p; int snap = 16; juce::OwnedArray<Btn> picks; public: std::function<void (int key)> onAutomate; private: Btn cue { "A" }; Knob amount, times; Btn add { "+ LFO" }, onB { "On" }, more { "..." }, shapeB { "" }, prev { "<" }, next { ">" }, stepsB { "Steps" }, lineB { "Line" }, count { "" }, length { "" }, clock { "" }, restart { "" }, onceB { "Once" }, link { "", col::rec };
     Knob open, fall, swing, smooth, phase, speed; Canvas canvas { *this }; juce::Viewport port; juce::Component list; juce::OwnedArray<Row> rows;
 };
 

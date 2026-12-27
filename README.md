@@ -341,7 +341,7 @@ Only the slot or pad you are editing changes. The file on disk is never touched;
 
 ## Slices
 
-**Slice** cuts a sample at its hits or into equal parts. Slice 1 plays from MIDI note 36, slice 2 from 37 and so on, which is how MPD and MPC pads count.
+**Slice** cuts a sample at its hits or into equal parts. Slice 1 is on C and each one after it a semitone higher, in every octave (with more than 12 slices, in every second one, and so on). On pads, slice 1 is pad 1.
 
 **Slice > Slices to drum rack** puts a copy of each slice on a pad of a new rack, so your pad matching applies and every slice has its own Out, level, pitch and choke. Each can be edited, or replaced with Load. The sliced sample stays in its own slot: move its slice points and send them to the same rack again, and only the sounds change.
 
@@ -443,6 +443,9 @@ Pure Data's engine is inside Twinlane, so patches play without installing anythi
 - **Knobs:** put `tl-knob cutoff 50 8000 800 log Hz` in a patch: name, lowest, highest, start. Add `log` for frequencies and times, `int` for whole numbers. `tl-knob~` gives a smooth signal. Sliders, number boxes, toggles and radios with a receive name become knobs too. The first 15 can be automated and moved by an LFO.
 - **Notes** arrive at `notein`, sound leaves at `dac~`, and an effect gets its sound from `adc~`. The song's clock is at `r tl-bpm`, `r tl-beat` and `r tl-playing`; `tl-clock 4` counts sixteenths.
 - The song holds the whole patch, and any abstractions beside it. Objects from Pd's add-on libraries (externals) do not work; the window names the first one that is missing.
+
+## LFOs that switch, and move each other
+**+ Control to move** lists everything an LFO can turn: this track's faders and each of its effects, then other tracks, instruments, drum pads, returns and the master. Every LFO also has three controls of its own: **On**, **Rate** (from an eighth to eight times as fast) and **Amount** (how far it goes). They can be the target of another LFO, and they can be automated: press **A** beside On for a lane on this track where up is on and down is off. Unless it restarts with each pattern, an LFO that is switched on starts from its beginning.
 
 ## Note columns
 A chord needs a column for each note. Press **+** on a track for another; chords you play add them by themselves. A column closes when its last note is gone and the cursor has left it. The line above a column is green when it has notes in this pattern, dotted when only other patterns use it, and dark when it is empty.

@@ -9,6 +9,8 @@
 namespace tl
 {
 constexpr int kLfos = 16;
+constexpr int kLfoKey = 940; enum { lfoOn, lfoSpeed, lfoAmount, kLfoParts }; inline int lfoKey (int lfo, int part) { return kLfoKey + lfo * kLfoParts + part; } inline bool isLfoKey (int key) { return key >= kLfoKey && key < kLfoKey + kLfos * kLfoParts; } // an LFO's own controls, for lanes and for other LFOs
+inline float lfoTimes (float v) { return std::pow (2.0f, (v - 0.5f) * 6); } // speed: from an eighth to eight times as fast, 0.5 is as set
 constexpr int kMasterVolKey = 900, kMasterCodeKey = 901, kGroupVolKey = 910, kReturnVolKey = 920; // faders that belong to no lane, as control numbers
 inline bool isBusKey (int key) { return key >= 900 && key < 1000; }
 
@@ -54,6 +56,7 @@ struct Lfo
     double length = 16; float hz = 1; bool free = false;      // one cycle: in steps of its clock, or a speed of its own
     int clock = -1, restart = lfoPattern; bool once = false;  // clock: a track, or -1 for the master
     float smooth = 0.1f, phase = 0;                           // smooth: 0 to 1, see smoothMs
+    float speed = 0.5f, amount = 1;                           // see lfoTimes; amount: how far it takes its controls from where they are set
     std::vector<LfoTarget> to;
     float smoothMs() const { return smooth < 0.005f ? 0.0f : 0.5f * std::pow (400.0f, smooth); }  // half a millisecond to a fifth of a second
 };

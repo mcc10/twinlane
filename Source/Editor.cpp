@@ -790,6 +790,7 @@ void PatternView::curveMenu (int t)
     auto item = [&] (PopupMenu& to, int key, const String& name) { to.addItem (name + String (p.pattern().tracks[(size_t) t].curves[key].empty() ? "" : "  *"), true, p.ui.curve[(size_t) t] == key, [this, t, key] { p.ui.curve[(size_t) t] = key; resized(); repaint(); }); };
     for (int i = 0; i < kParams; ++i) item (m, i, paramName (i));
     item (m, kMasterVolKey, "Master volume");
+    { PopupMenu ls; for (int n = 0; n < (int) p.song().lfos.size(); ++n) { PopupMenu q; item (q, lfoKey (n, lfoOn), "On or off"); item (q, lfoKey (n, lfoSpeed), "Speed"); item (q, lfoKey (n, lfoAmount), "Amount"); ls.addSubMenu ("LFO " + String (n + 1) + "  " + p.song().lfos[(size_t) n].name, q); } m.addSubMenu ("LFOs", ls, ls.getNumItems() > 0); }
     for (int c = 0; c < kPaths + kReturns; ++c)
         for (auto& x : p.song().chain (t, c))
         {
@@ -1047,7 +1048,7 @@ SamplerView::SamplerView (Processor& pr, std::function<void (int)> automate) : p
     loopB.onClick = [this] { p.editInstrument (p.ui.inst, [] (Instrument& i) { i.loop = (i.loop + 1) % 3; }); };
     revB.onClick = [this] { p.editInstrument (p.ui.inst, [] (Instrument& i) { i.reverse = ! i.reverse; }); };
     oneB.onClick = [this] { p.editInstrument (p.ui.inst, [] (Instrument& i) { i.oneShot = ! i.oneShot; }); };
-    oneB.setTooltip ("On: plays to the end after you let go of the key. A looped sample always stops when you let go"); sliceB.setTooltip ("Slices play from C-2 (MIDI note 36) up, which matches MPD and MPC pads");
+    oneB.setTooltip ("On: plays to the end after you let go of the key. A looped sample always stops when you let go"); sliceB.setTooltip ("Slice 1 is on C, the next one a semitone higher, and so on: on the keys, a MIDI keyboard in any octave, and the pads from pad 1 up");
     root.onChange = [this] (double v) { p.editInstrument (p.ui.inst, [v] (Instrument& i) { i.root = (int) v; }); };
     struct D { const char* n; float Instrument::* m; float lo, hi, reset; bool curve; const char* unit; };
     static const D d[] = { { "Gain", &Instrument::gain, 0, 2, 0.8f, false, "" }, { "Fine", &Instrument::fine, -100, 100, 0, false, " ct" }, { "Attack", &Instrument::attack, 0, 4, 0, true, " s" },
@@ -1418,6 +1419,7 @@ Editor::Editor (Processor& pr) : AudioProcessorEditor (pr), p (pr), view (pr), s
     chain.onReturnKey = [this] { if (setChain (chain.getText())) grabKeyboardFocus(); }; chain.onEscapeKey = [this] { chain.setText (chainText(), false); grabKeyboardFocus(); }; chain.onFocusLost = [this] { if (! setChain (chain.getText())) chain.setText (chainText(), false); };
     view.onGroupAdd = [this] { rack.addMenu(); };
     addChildComponent (mixer); view.onMixer = [this] { showMixer (true); }; mixer.onAutomate = [this] (int k) { view.automationMenu (p.ui.track, k); };
+    lfo.onAutomate = [this] (int key) { view.automationMenu (p.ui.track, key); };
     sampler.onPadFx() = [this] (int c) { p.ui.master = false; rack.showChain (c); showTab (tEffects); };
     mixer.onEffects = [this] (int c)
     {

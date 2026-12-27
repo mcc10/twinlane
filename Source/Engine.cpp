@@ -23,7 +23,7 @@ void Engine::prepare (double newRate, int block)
     {
         const juce::ScopedLock sl (buildLock);
         rate = newRate; block = std::max (block, 16);
-        for (auto& l : lfoState) l.now.assign ((size_t) block / 32 + 2, l.value); work.setSize (2, block); post.setSize (2, block); for (auto& b : sends) { b.setSize (2, block); b.clear(); } for (auto& b : groupBus) { b.setSize (4, block); b.clear(); }
+        for (auto& l : lfoState) { l.now.assign ((size_t) block / 32 + 2, l.value); l.depth.assign (l.now.size(), 0.0f); } work.setSize (2, block); post.setSize (2, block); for (auto& b : sends) { b.setSize (2, block); b.clear(); } for (auto& b : groupBus) { b.setSize (4, block); b.clear(); }
         for (auto& t : tracks)
         {
             t.filter.rate = newRate; t.filter.reset(); t.space.prepare (newRate);
@@ -686,8 +686,7 @@ void Engine::fire (TrackState& ts, const Event& e, float startParam)
     double semis = e.note - root + e.step.bend;
     if (! in.slices.empty())
     {
-        const int s = e.note - kSliceBase;
-        if (s < 0 || s >= (int) in.slices.size()) { v->active = false; return; }
+        const int s = sliceOf (e.note, (int) in.slices.size());
         v->start = in.slices[(size_t) s];
         v->end = s + 1 < (int) in.slices.size() ? in.slices[(size_t) s + 1] : len;
         semis = e.step.bend;
@@ -975,6 +974,10 @@ void Engine::mapPads (juce::MidiBuffer& hw, int inst, int from, bool mapped, boo
         if (keys) // the first pad is the lowest key, and each one after it a semitone higher
         {
             int k = mapped ? padMap[(size_t) raw].load() : -1; const int note = msg.getNoteNumber(); if (k < 0 && pads) { k = note >= 36 && note < 36 + kPads ? note - 36 : -1; if (k < 0 && over != nullptr) k = over->padFor (note); } auto o = msg; if (k >= 0 && k < kPads) o.setNoteNumber (juce::jlimit (0, 127, keysBase.load() + k)); padScratch.addEvent (o, m.samplePosition); continue;
+        }
+        if (rack == nullptr && song && slot < (int) song->instruments.size() && song->instruments[(size_t) slot] && ! song->instruments[(size_t) slot]->slices.empty()) // matched pads play the slices in the pads' order
+        {
+            const int k = mapped ? padMap[(size_t) raw].load() : -1; auto o = msg; if (k >= 0 && k < kPads) o.setNoteNumber (std::min (127, kSliceBase + k)); padScratch.addEvent (o, m.samplePosition); continue;
         }
         int pad = mapped && rack != nullptr ? padMap[(size_t) raw].load() : -1; auto out = msg; if (pad < 0 && pads && unmatched && rack != nullptr) pad = msg.getNoteNumber() - 36; if (pad >= 0 && pad < kPads && rack->notes[(size_t) pad] >= 0) out.setNoteNumber (rack->notes[(size_t) pad]); padScratch.addEvent (out, m.samplePosition);
     }
@@ -1344,6 +1347,7 @@ void Engine::placeLfos (bool started)
 }
 void Engine::runLfos (int n)
 {
+    lfoTicks = std::max (1, (n + 31) / 32);
     for (size_t k = 0; k < song->lfos.size() && k < (size_t) kLfos; ++k)
     {
         const auto& l = song->lfos[k]; auto& s = lfoState[k]; const bool own = l.clock >= 0 && song->has (l.clock); const double len = std::max (0.01, l.length);
@@ -1351,23 +1355,23 @@ void Engine::runLfos (int n)
         const int from = own ? l.clock : l.to.empty() ? -1 : l.to.front().track; const auto* notes = l.restart == lfoNote && from >= 0 && from < kTracks ? &tracks[(size_t) from] : nullptr; int ev = 0; double place = 0;
         for (int i = 0, w = 0; i < n && w < (int) s.now.size(); i += 32, ++w)
         {
-            const int m = std::min (32, n - i);
+            const int m = std::min (32, n - i); tick = w; const int own3 = lfoKey ((int) k, 0); const bool lit = busLevel (own3 + lfoOn, l.on ? 1.0f : 0.0f, i) >= 0.5f; if (lit && ! s.lit && l.restart != lfoPattern) s.lines = 0; s.lit = lit; // switched on in the middle of a song, it starts from its beginning
+            s.depth[(size_t) w] = lit ? busLevel (own3 + lfoAmount, l.amount, i) : 0.0f; const float sp = busLevel (own3 + lfoSpeed, l.speed, i); const double fast = std::abs (sp - 0.5f) < 1.0e-4f ? 1.0 : (double) lfoTimes (sp);
             if (notes) for (; ev < notes->numEvents && notes->events[(size_t) ev].offset < i + m; ++ev) if (const int kind = notes->events[(size_t) ev].type; kind == 0 || kind == 3) s.lines = 0;
             place = s.lines / len; place = l.once ? std::min (1.0, place) : place - std::floor (place); double x = place; if (! l.once) { x += l.phase; x -= std::floor (x); }
-            const float v = l.shape.at (x); s.value = s.fresh ? v : s.value + (v - s.value) * c; s.fresh = false; s.now[(size_t) w] = s.value; s.lines += step * m;
+            const float v = l.shape.at (x); s.value = s.fresh ? v : s.value + (v - s.value) * c; s.fresh = false; s.now[(size_t) w] = s.value; s.lines += step * fast * m;
         }
-        lfoValue[k] = s.value; lfoPlace[k] = (float) place;
+        lfoDepth[k] = s.depth[(size_t) std::min ((n + 31) / 32 - 1, (int) s.depth.size() - 1)]; lfoValue[k] = s.value; lfoPlace[k] = (float) place;
     }
-    lfoTicks = std::max (1, (n + 31) / 32);
 }
 void Engine::applyLfo (int t, int first, int count, float* v) const
 {
     for (size_t k = 0; k < song->lfos.size() && k < (size_t) kLfos; ++k)
     {
-        const auto& l = song->lfos[k]; if (! l.on) continue;
+        const auto& l = song->lfos[k]; const auto at = (size_t) std::min (tick, lfoTicks - 1); const float d = lfoState[k].depth[at]; if (d <= 0) continue;
         for (auto& x : l.to)
             if (x.on && x.key >= first && x.key < first + count && (x.key >= kParams || (x.track == t && ! (touched[(size_t) t] & (1 << x.key)))) && (x.key < kParams || ! held (x.key)))
-                v[x.key - first] = juce::jlimit (0.0f, 1.0f, x.from + (x.to - x.from) * lfoState[k].now[(size_t) std::min (tick, lfoTicks - 1)]);
+                { auto& to = v[x.key - first]; to = juce::jlimit (0.0f, 1.0f, to + (x.from + (x.to - x.from) * lfoState[k].now[at] - to) * d); }
     }
 }
 

@@ -118,7 +118,7 @@ public:
 
     std::atomic<bool> codeBusy { false }, waiting { false }; // codeBusy: code is playing in time, so Play waits for its next bar
     SongPlace whereNow() { const juce::SpinLock::ScopedLockType l (placeLock); return place; }
-    std::array<std::atomic<float>, kLfos> lfoValue {}, lfoPlace {}; // each LFO now: its height, and how far through its cycle
+    std::array<std::atomic<float>, kLfos> lfoDepth {}, lfoValue {}, lfoPlace {}; // each LFO now: its height, and how far through its cycle
     std::array<std::atomic<int>, 8> heldKeys {};       // effect knobs under a hand, by automation number
 
     // Sample recorder: raw audio out through a FIFO; the message thread trims and files it.
@@ -221,7 +221,7 @@ private:
     void renderGroups (juce::AudioBuffer<float>& out, int pos, int n);
     void renderReturns (juce::AudioBuffer<float>& out, int pos, int n);
     bool held (int key) const { for (auto& h : heldKeys) if (h == key) return true; return false; }
-    struct LfoState { double lines = 0; float value = 0; bool fresh = true, done = false; std::vector<float> now; }; std::array<LfoState, kLfos> lfoState; int tick = 0; // now: a value for every 32 samples of this segment
+    struct LfoState { double lines = 0; float value = 0; bool fresh = true, done = false; std::vector<float> now, depth; bool lit = true; }; std::array<LfoState, kLfos> lfoState; int tick = 0; // now: a value for every 32 samples of this segment
     void runLfos (int n), placeLfos (bool started); void applyLfo (int track, int firstKey, int count, float* v) const; // turns v, whose controls are numbered from firstKey
     float busLevel (int key, float level, int offset) const; int lfoTicks = 1; float* fxRear[2] {}; bool fxRearUsed = false; // for the Stereo effect: where the back speakers' share goes
     SongPlace place; juce::SpinLock placeLock;
