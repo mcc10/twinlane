@@ -146,7 +146,7 @@ private:
 struct CodeDoc { juce::CodeDocument doc; };
 struct CodeBox : CodeDoc, juce::CodeEditorComponent // a code editor that knows what Ctrl+Enter means
 {
-    enum Lang { sc, cs }; explicit CodeBox (int language = sc); const int lang; static juce::CodeTokeniser& words (int language = sc); std::function<void()> onRun, onEval, onLeave, onPanic; juce::String block(); void paintOverChildren (juce::Graphics&) override;
+    enum Lang { sc, cs, ck }; explicit CodeBox (int language = sc); const int lang; static juce::CodeTokeniser& words (int language = sc); std::function<void()> onRun, onEval, onLeave, onPanic; juce::String block(); void paintOverChildren (juce::Graphics&) override;
     bool keyPressed (const juce::KeyPress&) override; void caretPositionMoved() override; void focusLost (FocusChangeType) override; ~CodeBox() override;
     std::function<void (const juce::String& word)> onHelp; std::function<juce::StringArray()> names; juce::String wordAtCaret(); void takeSuggestion(); // see HelpView.cpp
 private:

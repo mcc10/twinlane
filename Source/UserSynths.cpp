@@ -33,6 +33,7 @@ static void range (LibParam& p, float d)
     if (has ({ "buf" })) return set (0, std::max (32.0f, d), LibParam::steps, ""); if (d == 0) return set (0, 1, LibParam::lin, ""); if (d < 0) return set (4 * d, -4 * d, LibParam::lin, ""); if (d >= 50) return set (d / 10, d * 10, LibParam::exp, ""); if (d <= 1 && ! has ({ "ratio", "index", "gain", "harm" })) return set (0, 1, LibParam::lin, ""); return set (0, 4 * d, LibParam::lin, "");
 }
 static String nice (const String& s) { String o; bool low = false; for (auto p = s.getCharPointer(); ! p.isEmpty();) { auto c = p.getAndAdvance(); if (c == '_' || c == '-') c = ' '; if (low && c >= 'A' && c <= 'Z') o << " "; low = c >= 'a' && c <= 'z'; o << String::charToString (c); } return o.substring (0, 1).toUpperCase() + o.substring (1); }
+LibParam guessParam (const String& name, float start) { LibParam q; q.name = name; q.label = nice (name); range (q, start); return q; }
 bool describeDef (const juce::MemoryBlock& b, LibSynth& o)
 {
     const auto* d = (const juce::uint8*) b.getData(); const size_t n = b.getSize(); size_t p = 0; bool bad = false; auto need = [&] (size_t k) { if (p + k > n) { bad = true; return false; } return true; };

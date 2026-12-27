@@ -221,6 +221,18 @@ The strip at the bottom of the window shows what your controller is playing.
 
 **Sound > New > Piano.** A sampled Yamaha C5 grand for an MPK Mini or any other keyboard. It answers to how hard you play and to the sustain pedal.
 
+## ChucK
+
+ChucK is a language where time is part of the code: `1::second => now;` waits a second. Its engine is built in, so nothing needs installing.
+
+- **Effects:** **Add effect**, then type a name or `chuck`. **Instruments:** Sound > New > ChucK instrument. There are 13 effects and 10 instruments to start from.
+- An effect takes the sound from `adc` and gives it to `dac`. It has to keep going: `while (true) 1::ms => now;`
+- An instrument has a function that plays one note: `fun void note (int key, float velocity, Event off)`. It is started for each note you play, and `off => now;` waits until the key is let go.
+- **Every global is a slider:** `800 => global float cutoff;`. Its range or its choices go in a comment, as with SuperCollider: `// cutoff 50 12000 exp Hz`.
+- **The song:** `TL.beat()` and `TL.bar()` are durations that follow its speed, `TL.sync(0.25)` waits for the next sixteenth, `TL.at()` is where it is in beats, `TL.bpm()` its speed, and `TL.on()` is 1 while it plays.
+- A mistake is named with its line, and what worked before plays on. A loop that never lets time pass is stopped.
+- Patches can read files but not write them, start programs or load extensions (chugins). MIDI, keyboard and network classes are left out.
+
 ## Audio files
 
 WAV, AIFF, MP3, FLAC and OGG load everywhere a sample can go: slots, pads, lanes, kits and the browser. So do AIFC, CAF, AU and SND, W64, RF64, VOC, IFF and 8SVX. M4A and AAC, and Opus, do not.

@@ -24,4 +24,5 @@ private:
 };
 PatchLanguage scLanguage(); bool scIsInstrument (const juce::String& text);
 std::vector<PatchKnob> scKnobs (const juce::String& text, const juce::MemoryBlock& def); // the arguments, with the ranges the comments give: // cutoff 50 12000 exp Hz
+void knobRanges (const juce::String& text, std::vector<PatchKnob>&); PatchKnob guessKnob (const juce::String& name, float start); // those comments alone; and what a name and a start suggest, when there is none
 } // namespace tl

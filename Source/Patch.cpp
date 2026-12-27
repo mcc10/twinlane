@@ -8,7 +8,7 @@ float PatchKnob::value (float k) const
 }
 float PatchKnob::knob (float v) const { if (hi == lo) return 0; return juce::jlimit (0.0f, 1.0f, log && lo > 0 && hi > 0 && v > 0 ? std::log (v / lo) / std::log (hi / lo) : (v - lo) / (hi - lo)); }
 
-const std::vector<PatchLanguage>& patchLanguages() { static const std::vector<PatchLanguage> all { scLanguage(), pdLanguage(), csLanguage() }; return all; }
+const std::vector<PatchLanguage>& patchLanguages() { static const std::vector<PatchLanguage> all { scLanguage(), pdLanguage(), csLanguage(), ckLanguage() }; return all; }
 const PatchLanguage* patchLanguage (const String& key) { for (auto& l : patchLanguages()) if (l.key == key) return &l; return nullptr; }
 static const char* const kMark = "\n#--- another file: ";
 std::vector<PatchFile> patchFiles (const String& b)
@@ -88,7 +88,7 @@ void PatchPlug::processBlock (juce::AudioBuffer<float>& b, juce::MidiBuffer& mid
     core->time (bpm, beat, on); for (int i = 0; i < used; ++i) if (knobs[(size_t) i]->fresh.exchange (false)) core->set (i, knobs[(size_t) i]->k.value (knobs[(size_t) i]->v));
     for (const auto m : midi) if (m.numBytes >= 2) core->midi (m.data[0], m.data[1], m.numBytes > 2 ? m.data[2] : 0); midi.clear();
     float* l = b.getWritePointer (0); float* r = b.getWritePointer (b.getNumChannels() > 1 ? 1 : 0); core->run (l, r, b.getNumSamples());
-    for (int i = 0; i < b.getNumSamples(); ++i) { if (! (std::abs (l[i]) < 32)) l[i] = 0; if (! (std::abs (r[i]) < 32)) r[i] = 0; } // a patch can blow up
+    for (int i = 0; i < b.getNumSamples(); ++i) for (float* c : { l, r }) if (const float a = std::abs (c[i]); ! (a <= 2)) c[i] = ! (a < 1000) ? 0.0f : std::copysign (2 + 2 * std::tanh ((a - 2) / 2), c[i]); // a patch can blow up: 12 dB over full at most, whatever it does
 }
 void PatchPlug::getStateInformation (juce::MemoryBlock& m)
 {
