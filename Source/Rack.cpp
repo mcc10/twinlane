@@ -300,7 +300,7 @@ struct RackView::Finder : juce::Component, juce::ListBoxModel, juce::KeyListener
             for (auto& e : l.examples()) if (! e.instrument) all.push_back ({ e.name, portal + ", " + e.group.toLowerCase(), e.about, [put, q, n = e.name] { put (PatchPlug::describe (*q, n, n, false)); }, col::play });
             all.push_back ({ "From a file...", portal, "a file of yours", [this, put, q] { patchMenu (*q, false, put).showMenuAsync (PopupMenu::Options().withTargetComponent (r.add)); }, col::play });
         }
-        if (p.plugins.vst) { for (auto& d : p.plugins.found (false)) all.push_back ({ d.name, "VST3 plug-ins", d.manufacturerName, [put, d] { put (d); }, col::inst }); all.push_back ({ "More VST3 plug-ins...", "VST3 plug-ins", "look for new ones, or in another folder", [this, put] { r.p.plugins.menu (false, put).showMenuAsync (PopupMenu::Options().withTargetComponent (r.add)); }, col::inst }); }
+        if (p.plugins.vst) { for (auto& d : p.plugins.found (false)) all.push_back ({ d.name, "VST plug-ins", d.manufacturerName, [put, d] { put (d); }, col::inst }); all.push_back ({ "More VST plug-ins...", "VST plug-ins", "look for new ones, or in another folder", [this, put] { r.p.plugins.menu (false, put).showMenuAsync (PopupMenu::Options().withTargetComponent (r.add)); }, col::inst }); }
         fill();
     }
     void fill()

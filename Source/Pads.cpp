@@ -139,7 +139,7 @@ void PadsView::kitMenu()
     {
         chooser = std::make_unique<juce::FileChooser> ("Choose a folder of drum samples"); chooser->launchAsync (juce::FileBrowserComponent::openMode | juce::FileBrowserComponent::canSelectDirectories, [this] (const juce::FileChooser& c)
         {
-            const auto f = c.getResult(); if (! f.isDirectory()) return; auto files = f.findChildFiles (juce::File::findFiles, false, audioWildcard()); struct { static int compareElements (const juce::File& a, const juce::File& b) { return a.getFileName().compareNatural (b.getFileName()); } } order; files.sort (order);
+            const auto f = c.getResult(); if (! f.isDirectory() || takeKit (f)) return; auto files = f.findChildFiles (juce::File::findFiles, false, audioWildcard()); struct { static int compareElements (const juce::File& a, const juce::File& b) { return a.getFileName().compareNatural (b.getFileName()); } } order; files.sort (order);
             juce::StringArray names; for (auto& x : files) names.add (x.getFullPathName()); if (names.isEmpty()) tell ("No samples there", f.getFileName()); else fill (bank * 16, names);
         });
     });
@@ -162,13 +162,18 @@ void PadsView::openKits() // the kits by themselves; waits a little for the firs
     if (! p.kits.looked) p.kits.look(); if (p.kits.looking && p.kits.found.empty() && kitWait++ < 12) { juce::Component::SafePointer<PadsView> me (this); juce::Timer::callAfterDelay (250, [me] { if (me) me->openKits(); }); return; } kitWait = 0;
     PopupMenu m; gizmoMenu (m); PopupMenu::MenuItemIterator i (m); if (i.next() && i.getItem().subMenu) i.getItem().subMenu->showMenuAsync (PopupMenu::Options().withTargetComponent (kit));
 }
+bool PadsView::takeKit (const juce::File& f) // a kit's own file, or a folder with one in it, however it got here
+{
+    if (f.isDirectory()) { const auto start = juce::Time::getMillisecondCounter(); const auto k = findDrumGizmo ({ f }, [start] { return juce::Time::getMillisecondCounter() - start > 3000; }); if (k.empty()) return false; if (k.size() == 1) { loadGizmo (k[0].file); return true; } PopupMenu m; m.addSectionHeader ("Which kit?"); for (auto& x : k) m.addItem (x.name, [this, x] { loadGizmo (x.file); }); m.showMenuAsync (PopupMenu::Options().withTargetComponent (kit)); return true; }
+    if (! f.hasFileExtension ("xml")) return false; DrumGizmoKit k; String why; if (readDrumGizmo (f, k, why)) loadGizmo (f); else tell ("The kit did not load", why); return true;
+}
 void PadsView::loadGizmo (juce::File f)
 {
     juce::Component::SafePointer<PadsView> me (this); const int slot = p.ui.inst;
     p.kits.load (f, settings().getIntValue ("dgLayers", 8), [me, slot] (DrumGizmoLoad r)
     {
         if (me == nullptr) return; auto& p = me->p; if (! r.inst) { tell ("The kit did not load", r.report); return; } const auto& is = p.song().instruments; if (slot >= (int) is.size() || ! is[(size_t) slot] || ! is[(size_t) slot]->rack) { tell ("The kit did not load", "Its drum rack was removed meanwhile"); return; }
-        p.editInstrument (slot, [&] (Instrument& i) { auto n = std::make_shared<Rack> (*r.inst->rack); n->home = i.rack->home; i.rack = n; i.name = r.inst->name; }); me->refresh(); tell (r.inst->name, r.report + ".");
+        p.editInstrument (slot, [&] (Instrument& i) { auto n = std::make_shared<Rack> (*r.inst->rack); n->home = i.rack->home; i.rack = n; i.name = r.inst->name; }); me->sel = me->bank = 0; me->refresh(); me->play (0, 118); juce::Timer::callAfterDelay (700, [me] { if (me) me->play (-1, 0); }); tell (r.inst->name, r.report + ".\n\nYou should be hearing the first drum now, " + r.inst->rack->pads[0].name + ".");
     });
     refresh();
 }
@@ -183,7 +188,7 @@ void PadsView::loadPad()
     chooser = std::make_unique<juce::FileChooser> ("Load samples: the first goes on pad " + padName (sel), juce::File(), audioWildcard());
     chooser->launchAsync (juce::FileBrowserComponent::openMode | juce::FileBrowserComponent::canSelectFiles | juce::FileBrowserComponent::canSelectMultipleItems, [this] (const juce::FileChooser& c) { juce::StringArray n; for (auto& f : c.getResults()) n.add (f.getFullPathName()); if (! n.isEmpty()) fill (sel, n); });
 }
-void PadsView::filesDropped (const juce::StringArray& f, int x, int y) { const int k = padAt ({ x, y }) >= 0 ? padAt ({ x, y }) : sel; sel = k; refresh(); const auto* r = rack(); if (! r) return; const auto& q = r->pads[(size_t) k];
+void PadsView::filesDropped (const juce::StringArray& f, int x, int y) { const int k = padAt ({ x, y }) >= 0 ? padAt ({ x, y }) : sel; sel = k; refresh(); const auto* r = rack(); if (! r || (f.size() == 1 && takeKit (juce::File (f[0])))) return; const auto& q = r->pads[(size_t) k];
     if (f.size() == 1 && q.sample && q.more.size() < 3) { PopupMenu m; m.addItem ("Replace " + q.name, [this, k, f] { fill (k, f); refresh(); }); m.addItem ("Add as a layer", [this, f] { if (auto s = loadAudioFile (juce::File (f[0]), 60)) addLayer (s); }); m.showMenuAsync (PopupMenu::Options()); return; } fill (k, f); refresh(); }
 void PadsView::addLayer (SamplePtr s) { if (s) change ([&] (Pad& x) { if (! x.sample) { x.sample = s; x.name = s->name; x.start = 0; x.end = 1; } else if (x.more.size() < 3) x.more.push_back ({ s, s->name }); if (x.plays == padSynth) x.plays = padBoth; }); refresh(); }
 void PadsView::layerMenu()

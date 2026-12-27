@@ -98,7 +98,6 @@ void LogBox::show (Processor& p) { if (seen == p.code.logCount) return; seen = p
 
 // ---------------------------------------------------------------- the clip launcher
 constexpr int colW = 176, rowH2 = 27, sceneW = 112;
-static Colour langColour (const String& l) { return l == "pd" ? Colour (0xff3f7fd0) : l == "cs" ? Colour (0xffb5542c) : l == "ck" ? Colour (0xff8a4fc0) : Colour (0xff3a8f5a); }
 void CodeView::focus() { if (shown == 3) { if (pane) pane->grabKeyboardFocus(); } else box->grabKeyboardFocus(); }
 CodeView::CodeView (Processor& pr) : p (pr)
 {
@@ -161,7 +160,7 @@ void CodeView::resized()
 void CodeView::paint (juce::Graphics& g)
 {
     { const int seen = std::max (1, grid.getWidth() - sceneW - 6); scrollX = juce::jlimit (0, std::max (0, widest() - seen), scrollX); bar.setRangeLimits (0, std::max (seen, widest()), juce::dontSendNotification); bar.setCurrentRange (scrollX, seen, juce::dontSendNotification); }
-    const bool anyOther = p.anyNative(); scrollY = juce::jlimit (0, std::max (0, tallest() - rowsShown), scrollY); g.fillAll (col::panel); hits.clear(); const auto& s = p.song(); const int n = (int) s.layout.size() + 1; auto area = grid.withTrimmedRight (sceneW + 6);
+    scrollY = juce::jlimit (0, std::max (0, tallest() - rowsShown), scrollY); g.fillAll (col::panel); hits.clear(); const auto& s = p.song(); const int n = (int) s.layout.size() + 1; auto area = grid.withTrimmedRight (sceneW + 6);
     auto cell = [&] (Rectangle<int> q, const String& t, Colour back, Colour ink, bool left = false, int less = 0) { q = q.reduced (1); g.setColour (back); g.fillRect (q); g.setColour (ink); g.setFont (sans (13)); g.drawFittedText (t, q.reduced (5, 0).withTrimmedRight (less), left ? juce::Justification::centredLeft : juce::Justification::centred, 1, 0.75f); };
     {
         juce::Graphics::ScopedSaveState ss (g); g.reduceClipRegion (area);
@@ -178,7 +177,7 @@ void CodeView::paint (juce::Graphics& g)
                 auto go = b.removeFromLeft (26); const bool wait = st == CodeBridge::queued && (juce::Time::getMillisecondCounter() / 200) % 2 == 0; const auto lit = fx ? col::inst : col::code;
                 cell (go, fx ? (live ? "on" : "fx") : live ? String::charToString (0x25a0) : String::charToString (0x25b6), live || wait ? lit : st == CodeBridge::broken || (st == CodeBridge::waiting && has) ? col::rec : col::raised, live || wait || st == CodeBridge::broken ? col::bg : has ? col::text : col::dim.withAlpha (0.5f)); if (x.runs (r) && has && ! live) { g.setColour (st == CodeBridge::waiting ? col::rec : lit); g.drawRect (go.reduced (1), 2); } // it will run with Play
                 hits.push_back ({ go, c, r, live ? halt : launch, k }); if (dragging && c == dragCh && r == dragRow) g.setOpacity (0.4f);
-                cell (b, has ? (fx ? x.name (r) : String (r + 1) + "  " + x.name (r)) : fx ? String ("effect") : String (r + 1) + "  instrument", has ? (live ? (fx ? Colour (0xff24477f) : col::now) : fx ? Colour (0xff2d3850) : col::raised) : col::beat, has ? juce::Colours::white : col::dim.withAlpha (0.75f), true, has && (anyOther || x.lang[(size_t) r].isNotEmpty()) ? 26 : 0); hits.push_back ({ b, c, r, pick, k }); if (const auto& l = x.lang[(size_t) r]; l.isNotEmpty() || (has && anyOther)) { auto z = b.removeFromRight (sel ? 48 : 26).withTrimmedRight (sel ? 22 : 0).withSizeKeepingCentre (22, 15); g.setColour (langColour (l)); g.fillRoundedRectangle (z.toFloat(), 2.5f); g.setColour (juce::Colours::white); g.setFont (sans (10.5f, true)); g.drawText (l == "cs" ? "Cs" : l == "ck" ? "Ck" : l == "pd" ? "Pd" : "SC", z, juce::Justification::centred); if (sel) b = b.withRight (b.getRight() + 48); }
+                cell (b, has ? (fx ? x.name (r) : String (r + 1) + "  " + x.name (r)) : fx ? String ("effect") : String (r + 1) + "  instrument", has ? (live ? (fx ? Colour (0xff24477f) : col::now) : fx ? Colour (0xff2d3850) : col::raised) : col::beat, has ? juce::Colours::white : col::dim.withAlpha (0.75f), true, has ? langWide (x.lang[(size_t) r], true) + 4 + (sel ? 20 : 0) : 0); hits.push_back ({ b, c, r, pick, k }); if (const auto& l = x.lang[(size_t) r]; l.isNotEmpty() || has) { auto z = b.withTrimmedRight (sel ? 22 : 3); drawLang (g, l, z.removeFromRight (langWide (l, true)), true); }
                 if (sel) { g.setColour (col::cursor); g.drawRect (b.reduced (1), 2); auto away = b.removeFromRight (22); const auto z = away.toFloat().withSizeKeepingCentre (8, 8); g.setColour (col::text.withAlpha (0.8f)); g.drawLine ({ z.getTopLeft(), z.getBottomRight() }, 1.4f); g.drawLine ({ z.getTopRight(), z.getBottomLeft() }, 1.4f); hits.insert (hits.end() - 1, { away, c, r, remove, k }); }
             }
             if (scrollY > 0 || scrollY + rowsShown <= (int) stack.size()) { g.setColour (col::dim); g.setFont (sans (11)); g.drawText (scrollY + rowsShown <= (int) stack.size() ? "more below" : "", q.withHeight (3), juce::Justification::centredRight); }
@@ -190,6 +189,7 @@ void CodeView::paint (juce::Graphics& g)
     { int most = 0; for (int i = 0; i < n; ++i) { int k = 0; for (int r : s.codeOf (channelAt (i)).blocks()) k += ! isFxRow (r); most = std::max (most, k); } auto z = q.removeFromTop ((rowsShown - 1) * rowH2); for (int k = std::min (scrollY, std::max (0, most - rowsShown + 1)); k < most && z.getHeight() >= rowH2; ++k) { auto b = z.removeFromTop (rowH2); cell (b, "Scene " + String (k + 1) + "  " + String::charToString (0x25b6), col::raised, col::text); hits.push_back ({ b, 0, k, scene }); } }
     { auto b = q.removeFromTop (rowH2); const bool on = p.anyCodeRecording(); cell (b, on ? "Stop recording" : "Rec all code", on ? col::rec : col::raised, on ? col::bg : col::text); hits.push_back ({ b, 0, 0, tapeAll }); }
     auto b = q.removeFromTop (rowH2).withTrimmedTop (3); cell (b, "Stop all code", col::raised, col::text); hits.push_back ({ b, 0, 0, stopAll });
+    if (row >= 0) { const auto& l = s.codeOf (ch).lang[(size_t) row]; const int w = langWide (l); if (const Rectangle<int> z (examples.getRight() + 12, examples.getY(), w, examples.getHeight()); examples.isVisible() && examples.getWidth() > 0) drawLang (g, l, z); } // what the editor below is for
     if (dragging) cell (Rectangle<int> (dragAt.x - 20, dragAt.y - 14, colW - 40, 28), (juce::ModifierKeys::currentModifiers.isCommandDown() ? "+ " : "") + s.codeOf (dragCh).name (dragRow), col::now, juce::Colours::white, true);
 }
 void CodeView::mouseDown (const juce::MouseEvent& e)

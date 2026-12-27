@@ -1086,7 +1086,7 @@ void SamplerView::newMenu()
     auto place = [this, slot] (InstPtr i) { p.edit ([&] (Song& s) { if (slot >= (int) s.instruments.size()) s.instruments.resize ((size_t) slot + 1); s.instruments[(size_t) slot] = i; }); p.selectInstrument (slot); };
     auto drums = [this, slot, place] (bool kit) { auto i = std::make_shared<Instrument> (*makeRack (kit)); auto r = std::make_shared<Rack> (*i->rack); r->home = p.ui.track; i->rack = r; place (i); p.claimPads (slot); };
     for (auto& l : patchLanguages()) m.addSubMenu (l.name + " instrument" + (l.key == "sc" ? ", as code" : ""), patchMenu (l, true, [this, slot] (juce::PluginDescription d) { p.addPlugin (d, slot); }));
-    if (p.plugins.vst) m.addSubMenu ("VST3 instrument", p.plugins.menu (true, [this, slot] (juce::PluginDescription d) { p.addPlugin (d, slot); }));
+    if (p.plugins.vst) m.addSubMenu ("VST instrument", p.plugins.menu (true, [this, slot] (juce::PluginDescription d) { p.addPlugin (d, slot); }));
     m.addSubMenu ("SuperCollider synth library", LibraryView::menu (p, [place] (int k) { place (makeLibrary (k)); }));
     m.addItem ("Modular synth...", [this, slot] { synth.presetMenu (newB, slot); }); m.addItem ("Drum rack with the starter kit", [drums] { drums (true); }); m.addItem ("Drum rack with a DrumGizmo kit...", [this, drums] { drums (false); juce::Component::SafePointer<SamplerView> me (this); juce::Timer::callAfterDelay (250, [me] { if (me) me->pads.openKits(); }); }); m.addItem ("Drum rack, empty", [drums] { drums (false); }); m.addItem ("Piano", [place] { place (makePiano()); }); m.showMenuAsync (PopupMenu::Options().withTargetComponent (newB));
 }

@@ -210,7 +210,9 @@ Each pad can play its **sample**, a **synth**, or **both**. The synth is one fro
 
 The strip at the bottom of the window shows what your controller is playing.
 
-**DrumGizmo kits:** **Kit > DrumGizmo kit** lists the kits it finds in Documents, Downloads, Music, Desktop and folders with names like VSTs, Kits or Drums at the top of a drive. **Look in another folder** adds yours, or open the kit's .xml file yourself. **New > Drum rack with a DrumGizmo kit** does it in one go. You do not need DrumGizmo installed, only an unpacked kit.
+**DrumGizmo kits:** **Kit > DrumGizmo kit** lists the kits it finds in Documents, Downloads, Music, Desktop and folders with names like VSTs, Kits or Drums at the top of a drive. **Look in another folder** adds yours, or open the kit's .xml file yourself. **New > Drum rack with a DrumGizmo kit** does it in one go. You do not need DrumGizmo installed, only an unpacked kit. You can also drop the kit's folder on the rack. The first drum plays when it is ready.
+
+If you would rather use the DrumGizmo plug-in itself, put its .dll in `C:\VSTs` or another plug-in folder, choose **Sound > New > VST instrument > Look for new plug-ins**, and load the kit and its midimap in its own window.
 
 - Each drum goes on a pad with up to 16 of its hits, spread from soft to hard; 8 unless you change it. Small changes between repeats keep rolls from sounding like a machine gun.
 - The kit's MIDI map sets each pad's number in the patterns, so notes written for the kit in another program land on the right drums. Kicks, snares and hi-hats come first on the pads. Hi-hats and other groups cut each other off.
@@ -341,7 +343,7 @@ In the Code view, **+ Block** adds an instrument or an effect in **SuperCollider
 - **The song:** in ChucK `TL.sync(1)` waits for the next beat. In Csound the channels `beat`, `bpm` and `playing` say where it is. In Pd use `tl-clock`.
 - A mistake is named in the log under the code, and what played before plays on.
 
-**The code terminal** (Windows > Code terminal) has documents in all four languages: **+** beside the tabs, and pick one. A ChucK, Csound or Pure Data document plays into the master, or the channel under **To**, whether or not the song plays. Up to twelve play at once; a green line marks them. **Run again** replaces what a document plays, **Stop** ends it alone. The ones under **Effects, for your audio input** change what comes in from your sound card.
+**The code terminal** (Windows > Code terminal) has documents in all four languages: **+ New** beside the tabs, and pick one. Each tab says which language it is in. A ChucK, Csound or Pure Data document plays into the master, or the channel under **To**, whether or not the song plays. Up to twelve play at once; a green line marks them. **Run again** replaces what a document plays, **Stop** ends it alone. The ones under **Effects, for your audio input** change what comes in from your sound card.
 
 **Blocks can talk to each other** through values with a name, up to 64 of them. Any block can set one and any block can read it, in any channel and language. Csound and Pd put @ in front of the name; patches in Sound and Effects can join in.
 
@@ -546,11 +548,11 @@ Csound 7 is inside Twinlane too. Nothing to install, and its code is written and
 - `.csd` and `.orc` files open with Open a file. Stereo, `0dbfs = 1`, and `ksmps` up to 64. Csound plugins that come as separate files do not load.
 - **Drum pads:** Synth > New Csound instrument, or An instrument of this song. Any Csound, Pd or VST3 instrument can be on any number of pads; **Pitch** sets which note a pad plays, from middle C.
 
-## VST3 plug-ins
-The Twinlane program can use VST3 plug-ins from other makers. (Twinlane as a plug-in cannot; there the host does that.)
+## VST plug-ins
+The Twinlane program can use VST3 plug-ins from other makers, and the older VST2 kind (64-bit .dll files). (Twinlane as a plug-in cannot; there the host does that.)
 
-- **Instruments:** Sound > New > VST3 instrument. **Effects:** Add effect > VST3 plug-ins, in any chain: tracks, paths, returns, groups and the master.
-- The first start looks for them in the usual folder, `C:\Program Files\Common Files\VST3`. **Look for new plug-ins** in the same menu looks again. Each is opened in a separate helper first, so a broken one cannot stop Twinlane.
+- **Instruments:** Sound > New > VST instrument. **Effects:** Add effect > VST plug-ins, in any chain: tracks, paths, returns, groups and the master.
+- The first start looks for them in the usual folders: `C:\Program Files\Common Files\VST3`, and for VST2 `C:\VSTs`, `C:\Program Files\VSTPlugins` and `C:\Program Files\Steinberg\VstPlugins`. **Look for new plug-ins** in the same menu looks again. Each is opened in a separate helper first, so a broken one cannot stop Twinlane.
 - A plug-in's first 8 parameters get knobs in Twinlane, which you can automate like any other. For others: move the control in its window, then **Knobs** > **Put what I just moved on a knob**. Up to 15 each.
 - A plug-in follows the song's tempo and position, and its settings are saved with the song. Tracks are kept in time when a plug-in on one of them adds delay. Returns are not.
 - One plug-in instrument plays into one track at a time: the one that last sent it a note. Use a second copy for a second track.

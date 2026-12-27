@@ -19,8 +19,8 @@ struct Terminal : juce::Component, juce::Timer, juce::KeyListener
     struct Tabs : juce::Component, juce::SettableTooltipClient
     {
         explicit Tabs (Terminal& q) : t (q) {}
-        int wide (int i) const { return juce::jlimit (70, 220, juce::GlyphArrangement::getStringWidthInt (sans (13), t.docs[i]->title()) + (t.docs[i]->lang.isEmpty() ? 46 : 70)); }
-        Rectangle<int> box (int i) const { int x = -shift; for (int k = 0; k < i; ++k) x += wide (k) + 2; return { x, 0, i < t.docs.size() ? wide (i) : 28, getHeight() }; } // the one after the last is the +
+        int wide (int i) const { return juce::jlimit (70, 170, juce::GlyphArrangement::getStringWidthInt (sans (13), t.docs[i]->title()) + 40) + langWide (t.docs[i]->lang) + 8; }
+        Rectangle<int> box (int i) const { int x = -shift; for (int k = 0; k < i; ++k) x += wide (k) + 2; return { x, 0, i < t.docs.size() ? wide (i) : 62, getHeight() }; } // the one after the last is the +
         int at (juce::Point<int> q) const { for (int i = 0; i <= t.docs.size(); ++i) if (box (i).contains (q)) return i; return -1; }
         void resized() override { shift = 0; if (t.now >= 0 && t.now < t.docs.size()) show (t.now); }
         void show (int i) { if (getWidth() < 1) return; const auto b = box (i); if (b.getX() < 0) shift += b.getX(); else if (const int over = std::min (b.getRight() + 30, box (t.docs.size()).getRight()) - getWidth(); over > 0) shift += over; shift = std::max (0, std::min (shift, box (t.docs.size()).getRight() + shift - getWidth())); repaint(); }
@@ -29,12 +29,12 @@ struct Terminal : juce::Component, juce::Timer, juce::KeyListener
             for (int i = 0; i < t.docs.size(); ++i)
             {
                 auto b = box (i); const bool on = i == t.now; g.setColour (on ? col::raised : col::bg); g.fillRect (b); if (t.p.termOf (t.docs[i]->key()) >= 0) { g.setColour (col::now); g.fillRect (b.withTop (b.getBottom() - 3)); } if (on) { g.setColour (col::code); g.fillRect (b.removeFromTop (2)); }
-                auto x = b.removeFromRight (22); g.setFont (sans (13)); g.setColour (on ? col::text : col::dim); if (const auto& l = t.docs[i]->lang; l.isNotEmpty()) { auto z = b.removeFromLeft (30).withTrimmedLeft (6).withSizeKeepingCentre (22, 15); g.setColour (l == "pd" ? Colour (0xff3f7fd0) : l == "cs" ? Colour (0xffb5542c) : Colour (0xff8a4fc0)); g.fillRoundedRectangle (z.toFloat(), 2.5f); g.setColour (juce::Colours::white); g.setFont (sans (10.5f, true)); g.drawText (l == "cs" ? "Cs" : l == "ck" ? "Ck" : "Pd", z, juce::Justification::centred); g.setColour (on ? col::text : col::dim); g.setFont (sans (13)); } g.drawText (t.docs[i]->title(), b.withTrimmedLeft (t.docs[i]->lang.isEmpty() ? 10 : 4), juce::Justification::centredLeft);
+                auto x = b.removeFromRight (22); g.setFont (sans (13)); g.setColour (on ? col::text : col::dim); { const auto& l = t.docs[i]->lang; const int w = langWide (l); b.removeFromLeft (6); drawLang (g, l, b.removeFromLeft (w)); } g.setColour (on ? col::text : col::dim); g.setFont (sans (13)); g.drawText (t.docs[i]->title(), b.withTrimmedLeft (6), juce::Justification::centredLeft);
                 const auto c = x.toFloat().withSizeKeepingCentre (8, 8); if (t.docs[i]->changed() && over != i) { g.setColour (col::inst); g.fillEllipse (c); } else { g.setColour (over == i ? col::text : col::dim.withAlpha (0.6f)); g.drawLine ({ c.getTopLeft(), c.getBottomRight() }, 1.4f); g.drawLine ({ c.getTopRight(), c.getBottomLeft() }, 1.4f); }
             }
-            g.setColour (col::dim); g.setFont (sans (18)); g.drawText ("+", box (t.docs.size()), juce::Justification::centred);
+            g.setColour (col::text); g.setFont (sans (13)); g.drawText ("+ New", box (t.docs.size()), juce::Justification::centred);
         }
-        void mouseMove (const juce::MouseEvent& e) override { const int i = at (e.getPosition()); if (i != over) { over = i; setTooltip (i >= 0 && i < t.docs.size() ? (t.docs[i]->file.isNotEmpty() ? t.docs[i]->file + (t.docs[i]->changed() ? "  (not saved)" : "") : String ("Kept in the song. Double-click to rename, Ctrl+S to save it as a file")) : i == t.docs.size() ? String ("New document  (Ctrl+N)") : String()); repaint(); } }
+        void mouseMove (const juce::MouseEvent& e) override { const int i = at (e.getPosition()); if (i != over) { over = i; setTooltip (i >= 0 && i < t.docs.size() ? (t.docs[i]->file.isNotEmpty() ? t.docs[i]->file + (t.docs[i]->changed() ? "  (not saved)" : "") : String ("Kept in the song. Double-click to rename, Ctrl+S to save it as a file")) : i == t.docs.size() ? String ("New document in SuperCollider, Pure Data, Csound or ChucK") : String()); repaint(); } }
         void mouseExit (const juce::MouseEvent&) override { over = -1; repaint(); }
         void mouseDown (const juce::MouseEvent& e) override
         {

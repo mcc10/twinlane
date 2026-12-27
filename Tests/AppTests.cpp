@@ -37,7 +37,12 @@ struct AppTest
         std::cout << "A second rack\n"; const int two = rackWith ({ 0, 1, 2 }); p.selectInstrument (two); CHECK (sounding (0, 36) == 3); p.selectInstrument (rack); CHECK (sounding (0, 36) == 1); p.claimKeyboard (kMpd, p.ui.track, two); p.selectInstrument (rack); CHECK (sounding (0, 36) == 3); // kept on one by hand, it stays there
         v.sel = 5; v.playKeys(); CHECK (sounding (0, 36) == 16); p.selectInstrument (two); CHECK (! v.keysOn() && p.engine.keysInst < 0);
         std::cout << "Library synths opened as code\n"; const int lib = p.addInstrument (makeLibrary (librarySynth ("FMRhodes1"))); CHECK (lib >= 0); auto loudest = [&] { Result z; for (int i = 0; i < 3; ++i) { const auto x = hit (1, 1, 60, 0.4); if (x.peak > z.peak) z = x; } return z; }; const auto a = loudest(); CHECK (p.libraryToCode (lib)); CHECK (p.song().instruments[(size_t) lib]->plugin != nullptr && p.song().instruments[(size_t) lib]->lib == nullptr); const auto b = loudest(); std::cout << "        library " << a.peak << ", code " << b.peak << "\n"; CHECK (a.peak > 0.02f && b.peak > a.peak * 0.5f && b.peak < a.peak * 2.0f);
-        blocks();
+        oldPlug(); blocks();
+    }
+    void oldPlug() // a plug-in of the older kind, with its sound on extra outputs
+    {
+        std::cout << "A VST2 plug-in\n"; juce::VSTPluginFormat f; juce::OwnedArray<juce::PluginDescription> ds; f.findAllTypesForFile (ds, OLD_PLUG); CHECK (ds.size() == 1 && ds[0]->isInstrument); if (ds.isEmpty()) return; const bool was = std::exchange (p.plugins.vst, true); const int slot = p.emptySlot (-1); p.addPlugin (*ds[0], slot); CHECK (p.song().instruments[(size_t) slot] && p.song().instruments[(size_t) slot]->plugin); p.selectInstrument (slot);
+        for (int i = 0; i < 20; ++i) block(); const auto a = hit (1, 1, 60, 0.3); std::cout << "        it sounds at " << a.peak << "\n"; CHECK (a.peak > 0.05f); juce::MemoryBlock m; p.getStateInformation (m); p.setStateInformation (m.getData(), (int) m.getSize()); p.selectInstrument (slot); for (int i = 0; i < 20; ++i) block(); const auto b = hit (1, 1, 60, 0.3); CHECK (b.peak > a.peak * 0.7f && b.peak < a.peak * 1.4f); p.plugins.vst = was; fresh();
     }
 
     // Blocks of code in the other languages. Everything is measured on what comes out of the program.

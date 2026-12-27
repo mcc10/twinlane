@@ -12,7 +12,11 @@ const juce::Colour bg { 0xff17181a }, panel { 0xff222326 }, raised { 0xff383a3f 
                    play { 0xff4d8dff }, rec { 0xffff4b55 }, audio { 0xff35c46a }, curve { 0xff9fc4ff }, blue { 0xff4d8dff }, code { 0xff57e07f };
 }
 
+inline juce::Colour langColour (const juce::String& l) { return l == "pd" ? juce::Colour (0xff3f7fd0) : l == "cs" ? juce::Colour (0xffb5542c) : l == "ck" ? juce::Colour (0xff8a4fc0) : juce::Colour (0xff3a8f5a); }
+inline juce::String langName (const juce::String& l, bool brief = false) { return l == "pd" ? (brief ? "Pd" : "Pure Data") : l == "cs" ? "Csound" : l == "ck" ? "ChucK" : brief ? "SC" : "SuperCollider"; }
 inline juce::Font sans (float h, bool bold = false) { return juce::Font (juce::FontOptions (h, bold ? juce::Font::bold : juce::Font::plain)); }
+inline int langWide (const juce::String& l, bool brief = false) { return juce::GlyphArrangement::getStringWidthInt (sans (11, true), langName (l, brief)) + 10; } // which language a terminal or a block is in, on a colour of its own
+inline void drawLang (juce::Graphics& g, const juce::String& l, juce::Rectangle<int> r, bool brief = false) { r = r.withSizeKeepingCentre (langWide (l, brief), 16); g.setColour (langColour (l)); g.fillRoundedRectangle (r.toFloat(), 3); g.setColour (juce::Colours::white); g.setFont (sans (11, true)); g.drawText (langName (l, brief), r, juce::Justification::centred); }
 void ask (const juce::String& title, const juce::String& message, const juce::String& initial, std::function<void (juce::String)> done);
 void tell (const juce::String& title, const juce::String& message);
 
@@ -219,7 +223,7 @@ private:
     const tl::Rack* rack() const; void changeRack (const std::function<void (tl::Rack&)>&, bool undoable = true); void change (const std::function<void (tl::Pad&)>&, bool undoable = true); void fill (int from, const juce::StringArray&);
     juce::Rectangle<int> cell (int k) const; int padAt (juce::Point<int>) const; void synthMenu(); juce::String viaName (const tl::Pad&) const; void editSynth(); void playKeys (bool quiet = false); bool keysOn() const;
 public: void switchKeys();
-private: void padMenu(); void kitMenu(), gizmoMenu (juce::PopupMenu&), loadGizmo (juce::File); void loadPad(); void trackMenu (Btn&, bool forPad);
+private: void padMenu(); void kitMenu(), gizmoMenu (juce::PopupMenu&), loadGizmo (juce::File); bool takeKit (const juce::File&); void loadPad(); void trackMenu (Btn&, bool forPad);
     Processor& p; void beginMatch (int pad); void endMatch(); void matchTo (int pad); void layerMenu(); void addLayer (tl::SamplePtr); juce::String codeText (int code) const; int bank = 0, matching = -1, rawSeen = 0, heard = 0, playing = -1; juce::uint32 lastRaw = 0; std::set<int> matched; juce::String said; bool saidBad = false; juce::Rectangle<int> guide; juce::Rectangle<int> grid, title; juce::OwnedArray<Btn> banks; std::array<Knob, 7> knobs; std::unique_ptr<juce::FileChooser> chooser;
     public: std::function<void (int chain)> onFx; private: Btn fxB { "fx", col::fx }; Btn learn { "Match pads" }, backM { "Back" }, skipM { "Skip this pad" }, fillM { "Fill the rest in order" }, wipeM { "Start over" }, doneM { "Done", col::play }, layersB { "" }, kit { "Kit" }, home { "" }, out { "", col::audio }, mode { "" }, choke { "" }, loop { "Loop" }, rev { "Reverse" }, load { "Load" }, waveB { "Edit" }, files { "Files" }, asSample { "Sample" }, asSynth { "Synth", col::code }, asBoth { "Both", col::code }, synthB { "" }, editB { "Edit" }, keysB { "Keys" };
 };

@@ -14,7 +14,7 @@ struct PluginHost::Live : PluginBox, juce::AudioProcessorListener, juce::AudioPl
     {
         rate = r; plug->releaseResources(); auto l = plug->getBusesLayout(); const auto st = juce::AudioChannelSet::stereo(), mono = juce::AudioChannelSet::mono(); for (int i = 1; i < l.inputBuses.size(); ++i) l.inputBuses.getReference (i) = juce::AudioChannelSet::disabled(); for (int i = 1; i < l.outputBuses.size(); ++i) l.outputBuses.getReference (i) = juce::AudioChannelSet::disabled();
         auto with = [&] (const juce::AudioChannelSet& a, const juce::AudioChannelSet& b) { auto x = l; if (! x.inputBuses.isEmpty()) x.inputBuses.getReference (0) = a; if (! x.outputBuses.isEmpty()) x.outputBuses.getReference (0) = b; return plug->setBusesLayout (x); };
-        if (! with (st, st) && ! with (juce::AudioChannelSet::disabled(), st) && ! with (mono, st)) with (mono, mono);
+        if (plug->getPluginDescription().pluginFormatName == "VST") {} /* the older kind has the channels it has */ else if (! with (st, st) && ! with (juce::AudioChannelSet::disabled(), st) && ! with (mono, st)) with (mono, mono);
         plug->setPlayHead (this); plug->setRateAndBufferSizeDetails (r, kBlock); plug->prepareToPlay (r, kBlock); ins = plug->getTotalNumInputChannels(); outs = plug->getTotalNumOutputChannels(); buf.setSize (std::max ({ 2, ins, outs }), kBlock); queue.ensureSize (8192); late = std::max (0, plug->getLatencySamples());
     }
     void map (std::shared_ptr<const PluginRef> r)
@@ -32,7 +32,7 @@ struct PluginHost::Live : PluginBox, juce::AudioProcessorListener, juce::AudioPl
     {
         bpm = t; beat = at; playing = p; buf.clear(); const juce::ScopedLock sl (plug->getCallbackLock());
         if (ins == 1) { buf.copyFrom (0, 0, l, kBlock, 0.5f); buf.addFrom (0, 0, r, kBlock, 0.5f); } else if (ins >= 2) { buf.copyFrom (0, 0, l, kBlock); buf.copyFrom (1, 0, r, kBlock); }
-        plug->processBlock (buf, queue); queue.clear(); clock += kBlock; if (outs < 1) return; std::copy_n (buf.getReadPointer (0), kBlock, l); std::copy_n (buf.getReadPointer (outs > 1 ? 1 : 0), kBlock, r);
+        plug->processBlock (buf, queue); queue.clear(); clock += kBlock; if (outs < 1) return; std::copy_n (buf.getReadPointer (0), kBlock, l); std::copy_n (buf.getReadPointer (outs > 1 ? 1 : 0), kBlock, r); for (int c = 2; c < outs; ++c) juce::FloatVectorOperations::add (c % 2 ? r : l, buf.getReadPointer (c), kBlock); // the older kind can't switch its extra outputs off, and a drum kit uses them
     }
     void set (int k, float v) override { if (auto* p = on[(size_t) k].load()) p->setValue (v); }
     int latency() const override { return late; }
@@ -62,7 +62,9 @@ struct PluginHost::Scanner : juce::Thread
     ~Scanner() override { stopThread (45000); }
     void run() override
     {
-        juce::VST3PluginFormat f; auto paths = f.getDefaultLocationsToSearch(); for (auto& d : folders) paths.addIfNotAlreadyThere (File (d)); const auto files = f.searchPathsForPlugins (paths, true, false); count = files.size(); const auto exe = File::getSpecialLocation (File::currentExecutableFile);
+        juce::StringArray files; { juce::VST3PluginFormat f; auto paths = f.getDefaultLocationsToSearch(); for (auto& d : folders) paths.addIfNotAlreadyThere (File (d)); files = f.searchPathsForPlugins (paths, true, false); }
+        { juce::VSTPluginFormat f; auto paths = f.getDefaultLocationsToSearch(); for (auto& d : folders) paths.addIfNotAlreadyThere (File (d)); for (auto* d : { "C:\\VSTs", "C:\\VST", "C:\\VstPlugins", "C:\\Program Files\\VSTPlugins", "C:\\Program Files\\Common Files\\VST2" }) if (File::isAbsolutePath (d) && File (d).isDirectory()) paths.addIfNotAlreadyThere (File (d)); for (auto& x : f.searchPathsForPlugins (paths, true, false)) if (! x.containsIgnoreCase (".vst3")) files.addIfNotAlreadyThere (x); } // the older kind: any .dll might be one
+        count = files.size(); const auto exe = File::getSpecialLocation (File::currentExecutableFile);
         for (auto& p : files)
         {
             if (threadShouldExit()) return; ++at; { const juce::ScopedLock l (lock); name = File (p).getFileNameWithoutExtension(); } const bool bad = ! everything && failed.count (p) > 0; if (bad || (! everything && known (p))) continue;
@@ -78,7 +80,7 @@ struct PluginHost::Scanner : juce::Thread
 };
 bool PluginHost::scanInThisProcess (const juce::StringArray& a)
 {
-    const int i = a.indexOf ("--scan-plugin"); if (i < 0 || i + 2 >= a.size()) return false; juce::VST3PluginFormat f; juce::OwnedArray<juce::PluginDescription> ds; f.findAllTypesForFile (ds, a[i + 1].unquoted()); juce::XmlElement x ("PLUGINS"); for (auto* d : ds) x.addChildElement (d->createXml().release()); x.writeTo (File (a[i + 2].unquoted())); std::_Exit (0);
+    const int i = a.indexOf ("--scan-plugin"); if (i < 0 || i + 2 >= a.size()) return false; const auto what = a[i + 1].unquoted(); juce::OwnedArray<juce::PluginDescription> ds; if (what.containsIgnoreCase (".vst3")) { juce::VST3PluginFormat f; f.findAllTypesForFile (ds, what); } else { juce::VSTPluginFormat f; f.findAllTypesForFile (ds, what); } juce::XmlElement x ("PLUGINS"); for (auto* d : ds) x.addChildElement (d->createXml().release()); x.writeTo (File (a[i + 2].unquoted())); std::_Exit (0);
 }
 void PluginHost::scan (bool all)
 {
@@ -89,11 +91,11 @@ std::vector<juce::PluginDescription> PluginHost::found (bool instruments) const 
 juce::PopupMenu PluginHost::menu (bool instruments, std::function<void (juce::PluginDescription)> chosen)
 {
     juce::PopupMenu m; std::map<String, std::vector<juce::PluginDescription>> by; int n = 0; for (auto& d : list.getTypes()) if (d.isInstrument == instruments && File (d.fileOrIdentifier).exists()) { by[d.manufacturerName.isEmpty() ? String ("Other") : d.manufacturerName].push_back (d); ++n; }
-    for (auto& [maker, ds] : by) { std::sort (ds.begin(), ds.end(), [] (auto& a, auto& b) { return a.name.compareIgnoreCase (b.name) < 0; }); juce::PopupMenu sub; for (auto& d : ds) (n > 14 ? sub : m).addItem (n > 14 ? d.name : d.name + "   " + maker, [chosen, d] { chosen (d); }); if (n > 14) m.addSubMenu (maker, sub); }
-    if (n == 0) m.addItem (scanning().isNotEmpty() ? "Still looking..." : list.getNumTypes() == 0 ? "No VST3 plug-ins found yet" : instruments ? "No VST3 instruments found" : "No VST3 effects found", false, false, nullptr);
+    for (auto& [maker, ds] : by) { std::sort (ds.begin(), ds.end(), [] (auto& a, auto& b) { return a.name.compareIgnoreCase (b.name) < 0; }); juce::PopupMenu sub; for (auto& d : ds) (n > 14 ? sub : m).addItem ((n > 14 ? d.name : d.name + "   " + maker) + (d.pluginFormatName == "VST" ? "   (VST2)" : ""), [chosen, d] { chosen (d); }); if (n > 14) m.addSubMenu (maker, sub); }
+    if (n == 0) m.addItem (scanning().isNotEmpty() ? "Still looking..." : list.getNumTypes() == 0 ? "No VST plug-ins found yet" : instruments ? "No VST instruments found" : "No VST effects found", false, false, nullptr);
     m.addSeparator(); juce::WeakReference<PluginHost> me (this);
     if (const auto s = scanning(); s.isNotEmpty()) m.addItem ("Looking: " + s, false, false, nullptr); else m.addItem ("Look for new plug-ins", [me] { if (me) me->scan (false); });
-    m.addItem ("Look in another folder...", [me] { if (! me) return; me->chooser = std::make_unique<juce::FileChooser> ("A folder with VST3 plug-ins"); me->chooser->launchAsync (juce::FileBrowserComponent::openMode | juce::FileBrowserComponent::canSelectDirectories, [me] (const juce::FileChooser& c) { if (me && c.getResult().isDirectory()) { me->folders.addIfNotAlreadyThere (c.getResult().getFullPathName()); me->saveList(); me->scan (false); } }); });
+    m.addItem ("Look in another folder...", [me] { if (! me) return; me->chooser = std::make_unique<juce::FileChooser> ("A folder with VST plug-ins"); me->chooser->launchAsync (juce::FileBrowserComponent::openMode | juce::FileBrowserComponent::canSelectDirectories, [me] (const juce::FileChooser& c) { if (me && c.getResult().isDirectory()) { me->folders.addIfNotAlreadyThere (c.getResult().getFullPathName()); me->saveList(); me->scan (false); } }); });
     if (! failed.empty()) { juce::PopupMenu f; for (auto& x : failed) f.addItem (File (x).getFileNameWithoutExtension(), false, false, nullptr); f.addSeparator(); f.addItem ("Try these again", [me] { if (me) { me->failed.clear(); me->scan (false); } }); m.addSubMenu ("Could not be opened (" + String (failed.size()) + ")", f); }
     return m;
 }
@@ -103,7 +105,7 @@ File PluginHost::file (const char* n) const { return settings().getFile().getSib
 void PluginHost::saveList() { if (auto x = list.createXml()) { x->setAttribute ("folders", folders.joinIntoString ("|")); juce::StringArray f; for (auto& q : failed) f.add (q); x->setAttribute ("failed", f.joinIntoString ("|")); x->writeTo (file ("plugins.xml")); } }
 PluginHost::PluginHost()
 {
-    formats.addFormat (new juce::VST3PluginFormat()); if (auto x = juce::parseXML (file ("plugins.xml"))) { list.recreateFromXml (*x); folders.addTokens (x->getStringAttribute ("folders"), "|", ""); folders.removeEmptyStrings(); juce::StringArray f; f.addTokens (x->getStringAttribute ("failed"), "|", ""); for (auto& q : f) if (q.isNotEmpty()) failed.insert (q); }
+    formats.addFormat (new juce::VST3PluginFormat()); formats.addFormat (new juce::VSTPluginFormat()); if (auto x = juce::parseXML (file ("plugins.xml"))) { list.recreateFromXml (*x); folders.addTokens (x->getStringAttribute ("folders"), "|", ""); folders.removeEmptyStrings(); juce::StringArray f; f.addTokens (x->getStringAttribute ("failed"), "|", ""); for (auto& q : f) if (q.isNotEmpty()) failed.insert (q); }
 }
 PluginHost::~PluginHost() { scanner.reset(); windows.clear(); live.clear(); masterReference.clear(); }
 std::shared_ptr<PluginBox> PluginHost::box (int id) { const auto i = live.find (id); return i == live.end() ? nullptr : i->second; }

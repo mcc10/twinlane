@@ -1,5 +1,5 @@
 cmake_minimum_required(VERSION 3.22)
-project(Twinlane VERSION 0.24.0 LANGUAGES C CXX)
+project(Twinlane VERSION 0.25.0 LANGUAGES C CXX)
 # Build the Microsoft runtime in, so the program runs without installing it separately.
 set(CMAKE_MSVC_RUNTIME_LIBRARY "MultiThreaded$<$<CONFIG:Debug>:Debug>")
 set(CMAKE_CXX_STANDARD 20)
@@ -43,8 +43,9 @@ juce_add_plugin(Twinlane
   COPY_PLUGIN_AFTER_BUILD FALSE)
 
 target_sources(Twinlane PRIVATE Source/Engine.cpp Source/Blocks.cpp Source/Effects.cpp Source/FaustFx.cpp Source/Tune.cpp Source/Limiter.cpp Source/Synth.cpp Source/SynthText.cpp Source/ProjectIO.cpp Source/WindowsMedia.cpp Source/Demos.cpp Source/Score.cpp Source/Engrave.cpp Source/Lfo.cpp Source/Processor.cpp Source/Editor.cpp Source/Rack.cpp Source/SynthView.cpp Source/Browser.cpp Source/Code.cpp Source/CodeView.cpp Source/Scopes.cpp Source/Kits.cpp Source/DrumGizmo.cpp Source/Pads.cpp Source/SongBar.cpp Source/SynthLibrary.cpp Source/UserSynths.cpp Source/Help.cpp Source/LibraryView.cpp Source/HelpView.cpp Source/Plugins.cpp Source/PluginView.cpp Source/Patch.cpp Source/PdPatch.cpp Source/PdDoc.cpp Source/CsPatch.cpp Source/ScPatch.cpp Source/CkPatch.cpp Source/Manual.cpp Source/PatchView.cpp Source/PdEdit.cpp Source/RecorderView.cpp Source/ScoreView.cpp Source/LfoView.cpp Source/SampleEdit.cpp Source/SampleView.cpp Source/Terminal.cpp Source/KeysView.cpp Source/KeysHelp.cpp Source/MixerView.cpp Source/ExportView.cpp)
+target_include_directories(Twinlane PRIVATE Fst) # a free description of the older VST kind, by reverse engineering (GPL)
 target_compile_definitions(Twinlane PUBLIC
-  JUCE_WEB_BROWSER=0 JUCE_USE_MP3AUDIOFORMAT=1 JUCE_USE_CURL=0 JUCE_VST3_CAN_REPLACE_VST2=0 JUCE_PLUGINHOST_VST3=1 JUCE_DISPLAY_SPLASH_SCREEN=0)
+  JUCE_WEB_BROWSER=0 JUCE_USE_MP3AUDIOFORMAT=1 JUCE_USE_CURL=0 JUCE_VST3_CAN_REPLACE_VST2=0 JUCE_PLUGINHOST_VST3=1 JUCE_PLUGINHOST_VST=1 JUCE_DISPLAY_SPLASH_SCREEN=0)
 target_link_libraries(Twinlane
   PRIVATE juce::juce_audio_utils juce::juce_dsp juce::juce_cryptography TwinlaneData scserver twinlane_pd twinlane_csound twinlane_chuck twinlane_verovio
   PUBLIC juce::juce_recommended_config_flags $<$<BOOL:${TWINLANE_LTO}>:juce::juce_recommended_lto_flags>)
@@ -69,6 +70,11 @@ if(TWINLANE_TESTS)
   endif()
   target_include_directories(TwinlaneAppTests PRIVATE $<TARGET_PROPERTY:Twinlane,INCLUDE_DIRECTORIES>)
   target_compile_definitions(TwinlaneAppTests PRIVATE $<TARGET_PROPERTY:Twinlane,COMPILE_DEFINITIONS>)
+  add_library(TwinlaneOldPlug MODULE Tests/OldPlug.cpp)
+  target_include_directories(TwinlaneOldPlug PRIVATE Fst)
+  set_target_properties(TwinlaneOldPlug PROPERTIES PREFIX "" CXX_STANDARD 20)
+  add_dependencies(TwinlaneAppTests TwinlaneOldPlug)
+  target_compile_definitions(TwinlaneAppTests PRIVATE OLD_PLUG="$<TARGET_FILE:TwinlaneOldPlug>")
   target_link_libraries(TwinlaneAppTests PRIVATE Twinlane TwinlaneData scserver twinlane_pd twinlane_csound twinlane_chuck twinlane_verovio)
 endif()
 if (TRY_CSOUND)

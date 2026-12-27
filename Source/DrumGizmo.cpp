@@ -43,6 +43,7 @@ static int sideOf (const String& c) // -1 left, 1 right
     const auto s = c.toLowerCase().trim(); if (s.contains ("left")) return -1; if (s.contains ("right")) return 1; if (s.length() < 3) return 0; const auto last = s.getLastCharacter(), before = c.trim()[s.length() - 2]; const bool apart = before == '_' || before == ' ' || before == '-' || (juce::CharacterFunctions::isLowerCase (before) && juce::CharacterFunctions::isUpperCase (c.trim().getLastCharacter())) || isRoom (c);
     return ! apart ? 0 : last == 'l' ? -1 : last == 'r' ? 1 : 0;
 }
+static String withoutSide (const String& c) { auto s = c.toLowerCase().trim(); for (auto* w : { "left", "right" }) if (s.contains (w)) return s.replace (w, "").trim(); return sideOf (c) != 0 ? s.dropLastCharacters (1) : s; }
 static int orderOf (const String& name) // where a drum goes among the pads
 {
     const auto s = name.toLowerCase(); auto has = [&] (std::initializer_list<const char*> l) { for (auto* x : l) if (s.contains (x)) return true; return false; };
@@ -71,11 +72,12 @@ DrumGizmoLoad loadDrumGizmo (const DrumGizmoKit& k, int layers, const std::funct
             }
             if (mics.empty() || len < 2) continue; const bool named = std::any_of (mics.begin(), mics.end(), [&] (auto& q) { return d->mains.contains (q.name); }), rooms = std::any_of (mics.begin(), mics.end(), [] (auto& q) { return isRoom (q.name); });
             float close = 0; for (auto& q : mics) if (! isRoom (q.name)) close = std::max (close, q.peak);
+            auto twin = [&] (const Mic& q) { for (auto& o : mics) if (sideOf (q.name) != 0 && sideOf (o.name) == -sideOf (q.name) && ! isRoom (o.name) && withoutSide (o.name) == withoutSide (q.name) && o.peak >= close * 0.999f) return true; return false; }; // the other half of the loudest: a kit mixed to stereo has just a left and a right
             auto out = std::make_shared<SampleData>(); out->rate = rate; out->name = d->name; juce::AudioBuffer<float> mix (2, len); mix.clear();
             for (auto& q : mics)
             {
                 // The drum's own microphones in full and the overheads and room behind them. What leaks into the other drums' microphones stays out.
-                const bool room = isRoom (q.name), main = named ? d->mains.contains (q.name) : room || q.peak >= close * 0.999f; const float g = main ? 1.0f : room ? 0.5f : 0.0f; if (g <= 0) continue; const int side = sideOf (q.name), m2 = q.audio.getNumSamples();
+                const bool room = isRoom (q.name), main = named ? d->mains.contains (q.name) : room || q.peak >= close * 0.999f || twin (q); const float g = main ? 1.0f : room ? 0.5f : 0.0f; if (g <= 0) continue; const int side = sideOf (q.name), m2 = q.audio.getNumSamples();
                 mix.addFrom (0, 0, q.audio, 0, 0, m2, g * (side > 0 ? 0.0f : side < 0 ? 1.0f : 0.7071f)); mix.addFrom (1, 0, q.audio, 0, 0, m2, g * (side < 0 ? 0.0f : side > 0 ? 1.0f : 0.7071f));
             }
             juce::ignoreUnused (rooms); const float peak = mix.getMagnitude (0, len); if (! (peak > 1.0e-6f) || ! std::isfinite (peak)) continue;

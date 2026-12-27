@@ -297,6 +297,13 @@ static void testDrumGizmo()
     CHECK (! loadDrumGizmo (k, 4, [] (float) { return false; }).inst); kit.getChildFile ("Kick").deleteRecursively(); kit.getChildFile ("Snare/samples").deleteRecursively(); CHECK (readDrumGizmo (kit.getChildFile ("MyKit.xml"), k, why) && k.drums.size() == 1 && ! loadDrumGizmo (k, 4, [] (float) { return true; }).inst); kit.getChildFile ("Snare").deleteRecursively(); CHECK (! readDrumGizmo (kit.getChildFile ("MyKit.xml"), k, why) && why.contains ("unpacked")); CHECK (! readDrumGizmo (kit.getChildFile ("Midimap.xml"), k, why)); dir.deleteRecursively();
 }
 
+static void testStereoKit() // mixed to a left and a right, like CrocellKit: both have to be there
+{
+    const auto dir = juce::File::getSpecialLocation (juce::File::tempDirectory).getChildFile ("twinlane-kit-test2"); dir.deleteRecursively(); dir.createDirectory(); const auto bom = juce::String::charToString ((juce::juce_wchar) 0xfeff); juce::String x = bom + "<?xml version=\"1.0\" encoding=\"utf-8\"?>\n<instrument version=\"2.0\" name=\"KDrum\"><samples>";
+    for (int j = 1; j < 4; ++j) { juce::AudioBuffer<float> b (2, 9000); for (int i = 0; i < 9000; ++i) { const float v = 0.1f * (float) j * std::sin (i * 0.01f) * std::exp (-i / 2000.0f); b.setSample (0, i, v); b.setSample (1, i, v * 0.8f); } juce::WavAudioFormat f; auto o = dir.getChildFile (juce::String (j) + ".wav").createOutputStream(); std::unique_ptr<juce::AudioFormatWriter> w (f.createWriterFor (o.release(), 48000, 2u, 24, {}, 0)); w->writeFromAudioSampleBuffer (b, 0, 9000); x << "<sample name=\"k" << j << "\" power=\"" << j << "\">"; int c = 0; for (auto* n : { "Left", "Right", "KDrumInside", "OHLeft" }) x << "<audiofile channel=\"" << n << "\" file=\"" << j << ".wav\" filechannel=\"" << ++c << "\"/>"; x << "</sample>"; }
+    dir.getChildFile ("K.xml").replaceWithText (x + "</samples></instrument>"); dir.getChildFile ("Kit.xml").replaceWithText (bom + "<?xml version=\"1.0\" encoding=\"utf-8\"?>\n<drumkit name=\"Mix\" samplerate=\"48000\"><channels><channel name=\"Left\"/><channel name=\"Right\"/></channels><instruments><instrument name=\"KDrum\" file=\"K.xml\"><channelmap in=\"Left\" out=\"Left\"/><channelmap in=\"Right\" out=\"Right\"/></instrument></instruments></drumkit>");
+    DrumGizmoKit k; juce::String why; CHECK (readDrumGizmo (dir.getChildFile ("Kit.xml"), k, why)); const auto r = loadDrumGizmo (k, 3, [] (float) { return true; }); CHECK (r.inst != nullptr); if (r.inst) { const auto& s = *r.inst->rack->pads[0].more.back().sample; const float a = s.audio.getMagnitude (0, 0, s.length()), b = s.audio.getMagnitude (1, 0, s.length()); CHECK_NEAR (a, 0.95, 0.02); CHECK_NEAR (b / a, 0.8, 0.02); } dir.deleteRecursively();
+}
 static void testRun()
 {
     CHECK (deviceName ("MPD226") == "MPD226" && deviceName ("MIDIIN2 (MPD226)") == "MPD226" && deviceName ("MIDIIN4 (MPD226)") == "MPD226" && deviceName ("MPD226 Port A") == "MPD226" && deviceName ("MPK mini 3") == "MPK mini 3" && deviceName ("Port Royal keys") == "Port Royal keys");
@@ -735,6 +742,11 @@ int main (int argc, char** argv)
     if (argc > 1 && juce::String (argv[1]) == "--effects") { testFaust (true); std::cout << failures << " failures\n"; return failures; }
     if (argc > 1 && juce::String (argv[1]) == "--engrave") { testEngrave (argc > 2 ? juce::File (argv[2]) : juce::File()); std::cout << failures << " failures\n"; return failures; }
     if (argc > 1 && juce::String (argv[1]) == "--ckhelp") { testChuckHelp(); std::cout << failures << " failures\n"; return failures; }
+    if (argc > 2 && juce::String (argv[1]) == "--kit") // loads a DrumGizmo kit and plays every pad of it
+    {
+        DrumGizmoKit k; juce::String why; if (! readDrumGizmo (juce::File (argv[2]), k, why)) { std::cout << why << "\n"; return 1; } std::cout << k.name << ": " << k.drums.size() << " drums, rate " << k.rate << ", map " << k.midimap.getFileName() << "\n"; const double t0 = juce::Time::getMillisecondCounterHiRes(); const auto r = loadDrumGizmo (k, argc > 3 ? juce::String (argv[3]).getIntValue() : 8, [] (float) { return true; }); std::cout << r.report << "  (" << (int) (juce::Time::getMillisecondCounterHiRes() - t0) << " ms)\n"; if (! r.inst) return 1;
+        for (int i = 0; i < kPads; ++i) if (const auto& pad = r.inst->rack->pads[(size_t) i]; pad.sample) { juce::String l = juce::String (i + 1) + " " + pad.name + " note " + juce::String (r.inst->rack->notes[(size_t) i]) + ":"; for (int vel : { 20, 64, 127 }) { auto s = std::make_shared<Song>(); s->addTrack (0); auto p = std::make_shared<Pattern> (16); p->tracks[(size_t) s->layout[0]].cell (0, 0) = { r.inst->rack->notes[(size_t) i], 0, vel }; s->patterns = { p }; s->order = { 0 }; s->instruments.push_back (r.inst); auto b = renderOffline (s, 48000, false, 0, 30000); l << "  " << juce::String (b.getMagnitude (0, 0, 30000), 3) << "/" << juce::String (b.getMagnitude (1, 0, 30000), 3); } std::cout << l << "\n"; } return 0;
+    }
     if (argc > 1 && juce::String (argv[1]) == "--patches") { juce::ScopedJuceInitialiser_GUI gui; testPatches (true); std::cout << failures << " failures\n"; return failures; }
     if (argc > 4 && juce::String (argv[1]) == "--hear") // --hear "Example or file" note file.wav [knob=value ...]
     {
@@ -750,7 +762,7 @@ int main (int argc, char** argv)
     std::cout << std::unitbuf; // so a crash does not swallow what came before it
     if (argc > 1 && juce::String (argv[1]) == "--code") { testCode(); std::cout << (failures ? "FAILURES" : "All passed") << "\n"; return failures; }
     const double sr = 48000; // 120 bpm, 4 lines per beat -> 6000 samples per line
-    testSampleEdit(); testChords(); testArp(); testLimits(); testTune(); testRun(); testCues(); testLfo(); testDrumGizmo(); testScore(); testPads(); testPlugins();
+    testSampleEdit(); testChords(); testArp(); testLimits(); testTune(); testRun(); testCues(); testLfo(); testDrumGizmo(); testStereoKit(); testScore(); testPads(); testPlugins();
     std::cout << "Names, hints and help for code\n";
     {
         auto n = Symbols::read ("C Object\t\nS new\tmaxSize = 0\nC UGen\tObject\nM lpf\tfreq = 440, rq = 1\nM range\tlo = 0, hi = 1\nC SinOsc\tUGen\nS ar\tfreq = 440, phase = 0, mul = 1, add = 0\nS kr\tfreq = 440, phase = 0, mul = 1, add = 0\nC Saw\tUGen\nS ar\tfreq = 440, mul = 1, add = 0\nC Synth\tObject\nS new\tdefName, args, target, addAction = 'addToHead'\n");
