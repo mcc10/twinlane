@@ -1,0 +1,105 @@
+#pragma once
+#include <juce_audio_formats/juce_audio_formats.h>
+#include <juce_data_structures/juce_data_structures.h>
+#include <juce_graphics/juce_graphics.h>
+#include <array>
+#include <atomic>
+#include <condition_variable>
+#include <deque>
+#include <functional>
+#include <map>
+#include <memory>
+#include <mutex>
+#include <thread>
+#include <vector>
+
+// Twinlane Video: what a project is made of. Everything on the timeline is measured in beats, so it lines up with Twinlane.
+namespace tv
+{
+using juce::String; using juce::File;
+
+// ---------------------------------------------------------------- pictures
+struct Frame // blue, green, red, alpha; the colours are already multiplied by the alpha
+{
+    Frame (int width, int height) : w (width), h (height), px ((size_t) width * (size_t) height * 4) {}
+    int w, h; std::vector<juce::uint8> px;
+    juce::uint8* row (int y) { return px.data() + (size_t) y * (size_t) w * 4; }
+    const juce::uint8* row (int y) const { return px.data() + (size_t) y * (size_t) w * 4; }
+    std::shared_ptr<const Frame> half() const; // the same picture at half the size, kept once made
+private:
+    mutable std::mutex lock; mutable std::shared_ptr<const Frame> small;
+};
+using FramePtr = std::shared_ptr<const Frame>;
+juce::Image toImage (const Frame&);
+FramePtr fromImage (const juce::Image&);
+
+class Pool // shares work between the processor's cores. The caller works too, so a call from inside a call cannot get stuck
+{
+public:
+    Pool(); ~Pool(); void each (int n, const std::function<void (int)>& f);
+private:
+    struct Job { const std::function<void (int)>* f; int n; std::atomic<int> next { 0 }, done { 0 }; };
+    void help (Job&); std::vector<std::thread> threads; std::mutex lock; std::condition_variable wake, finished; std::deque<std::shared_ptr<Job>> jobs; bool quit = false;
+};
+struct ComThread { ComThread(); ~ComThread(); bool on = false; }; // every thread that touches Windows' media parts holds one
+
+// ---------------------------------------------------------------- settings of a clip
+enum P { pOpacity, pX, pY, pSize, pRotate, pHue, pSat, pLight, pContrast, pTint, pKey, pPulseSize, pPulseLight, pPulseWarp, pSound,
+         pTextSize, pReveal, pOutline, pFreqX, pFreqY, pWarp, pRate, pSynHue, pSpread, pSynSat, pFold, pMirror, pPixel, kParams };
+struct ParamInfo { const char* id; const char* name; float lo, hi, def; const char* unit; float skew; };
+const ParamInfo& info (int p);
+String paramText (int p, float v);
+
+enum Kind { kVideo, kPicture, kText, kSynth, kColour, kAudio };
+enum Blend { bNormal, bAdd, bScreen, bMultiply, bDifference, bLighten, kBlends };
+extern const char* const blendNames[kBlends];
+enum Shape { sBars, sRings, sPlasma, sTunnel, sWeave, sMoire, sScope, sClouds, kShapes };
+extern const char* const shapeNames[kShapes];
+extern const char* const bandNames[4];
+
+struct Key { double beat = 0; float v = 0; int kind = 0; }; // kind: how it goes on from here. 0 straight, 1 smooth, 2 stays
+using Curve = std::vector<Key>;
+float curveAt (const Curve&, double beat);
+
+struct Clip
+{
+    int id = 0; Kind kind = kText; String name, file, text { "Text" }, font; double start = 0, len = 16, in = 0, speed = 1, spb = 0.5, media = 0; // in, media: seconds. spb: seconds in a beat when it was placed
+    double fadeIn = 0, fadeOut = 0; bool follow = false, loop = false, fill = false, bold = true, italic = false, guide = false; // follow: speed goes with the tempo. guide: the song itself, silent inside Twinlane
+    int align = 1, shape = sPlasma, source = 0, band = 1; juce::uint32 colour = 0xffffffff, tint = 0xff4d8dff, key = 0xff00c040;
+    std::array<float, kParams> v; std::map<int, Curve> curves;
+    Clip();
+    double end() const { return start + len; } bool covers (double b) const { return b >= start && b < end(); }
+    float at (int p, double beat) const { const auto i = curves.find (p); return i == curves.end() || i->second.empty() ? v[(size_t) p] : curveAt (i->second, beat - start); }
+    double turns (double beat) const; // how far the synth has moved since the clip began: the rate added up, so automating it never jumps
+    float fade (double beat) const;
+    bool picture() const { return kind != kAudio; } bool sounds() const { return kind == kAudio || kind == kVideo; }
+    bool has (int p) const;
+};
+struct Track { int id = 0; String name; bool mute = false, solo = false; float opacity = 1, tintBy = 0; juce::uint32 tint = 0xff4d8dff; int blend = bNormal; std::vector<Clip> clips; };
+
+// ---------------------------------------------------------------- the video synth, as the numbers it is drawn from
+struct SynthState
+{
+    float shape = sPlasma, fx = 2, fy = 2, warp = 0.3f, phase = 0, hue = 0, spread = 0.4f, sat = 0.9f, fold = 1, mirror = 1, pixel = 0, light = 1; int voices = 1;
+    struct Voice { float level = 1, freq = 1, hue = 0; } voice[4];
+};
+struct SynthTake { struct At { double beat; int channel; SynthState s; }; std::vector<At> all; struct Knobs { double beat; std::array<float, 16> v; }; std::vector<Knobs> knobs; const std::array<float, 16>* knobsAt (double beat) const; const SynthState* find (int channel, double beat) const; };
+
+struct Project
+{
+    std::vector<Track> tracks; // the first is in front
+    double bpm = 120; int w = 1920, h = 1080, fps = 30, nextId = 1; std::vector<std::pair<double, double>> timing; // beat, second: where the tempo changes, from a capture
+    std::shared_ptr<const SynthTake> take;
+    double secAt (double beat) const, beatAt (double sec) const, end() const;
+    double source (const Clip&, double beat) const; // second in the clip's file, or -1 when it has run out
+    Clip* find (int id); const Clip* find (int id) const { return const_cast<Project*> (this)->find (id); } int trackOf (int clip) const;
+    bool shown (const Track&) const; int newId() { return nextId++; }
+    Clip& add (int track, Clip); int freeTrack (double from, double to, const String& nameForNew);
+    String toXml() const; static bool fromXml (const String&, Project&);
+};
+using ProjectPtr = std::shared_ptr<const Project>;
+Project starter(); Project demo();
+Clip makeClip (Project&, Kind, double start, double len);
+void splitClip (Project&, int id, double beat);
+void trimLeft (const Project&, Clip&, double to); // moves its start and keeps everything in it where it was
+} // namespace tv

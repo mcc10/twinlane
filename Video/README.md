@@ -1,0 +1,46 @@
+# Twinlane Video
+
+A video editor and a video synthesizer for [Twinlane](../README.md). Both are VST3 plug-ins and programs of their own.
+
+- **Twinlane Video**: layers of video, pictures, text, colour and video synth on a timeline in beats, with a colour, opacity and blend for every layer. It records the screen and exports MP4.
+- **Twinlane Video Synth**: an instrument. Notes from a track play its picture, and the editor can show it as a clip.
+
+Windows 10 or 11, 64-bit. Nothing else has to be installed: Windows itself reads and writes the video.
+
+## In Twinlane
+
+1. Copy the two `.vst3` folders to `C:\Program Files\Common Files\VST3`. In Twinlane, choose **Add effect > VST plug-ins > Look for new plug-ins**.
+2. Put **Twinlane Video** on the **master**, as an effect. It passes the sound through unchanged and follows the song's tempo and position.
+3. Its first 8 knobs in Twinlane are Fade to black, Layer 1 to 4 opacity, Hue, Synth warp and Synth colour. Automate them or put an LFO on them like any other knob.
+4. For notes that play pictures: **Sound > New > VST instrument > Twinlane Video Synth** on a track. In the editor add a **Synth** clip and set **Played by** to its channel.
+5. The project is saved inside the song.
+
+**To export with sound:** press **Capture song**, play the song from the start, and let it stop. That keeps the sound, the tempo changes, the knobs you automated and what the Video Synth played. Then **Export**.
+
+## The editor
+
+- **+ Video, + Text, + Synth, + Colour, + Sound**, or drop files on the window. Drag a clip to move it, its ends to trim it, and the small squares at its top corners to fade it. Ctrl+drag copies.
+- **Automation:** press **A** beside any setting. Its line appears in the clip: click to add a point, drag it, right-click it for smooth or stepped. Moving a setting that is automated adds a point at the playhead.
+- **Layers:** each has opacity, a blend (Normal, Add, Screen, Multiply, Difference, Lighten) and a colour. The top one is in front. Overlap two clips and fade them for a crossfade.
+- **Moves with the music:** any picture can pulse in size and light with the bass, middle, treble or everything.
+- **Colour key** makes one colour see-through, for green screens.
+- In the picture: drag moves the chosen clip, the wheel sizes it, double-click fills the screen.
+- Keys: Space plays (program only), S splits, Del deletes, Ctrl+D duplicates, Ctrl+Z and Ctrl+Y, Ctrl+S saves, Ctrl+wheel zooms the timeline.
+
+## Recording the screen
+
+**Record screen**, choose the screen, press **Stop**. The recording appears as a clip on a layer named Screen, and is kept in `Videos\Twinlane Video\Recordings`. In the same menu: the song in Twinlane, what the computer plays, the microphone.
+
+## Known limits
+
+- It records whole screens, not single windows. Screens larger than 2600 x 1700 are recorded at half size.
+- "What the computer plays" cannot be recorded while a program has the sound card to itself (Windows Audio Exclusive Mode).
+- Which videos open depends on Windows: MP4 and MOV with H.264, and WMV, always do. HEVC (many phones) needs Microsoft's HEVC Video Extensions.
+- Export is MP4 (H.264 and AAC). Changing a clip's speed changes the pitch of its sound.
+- The picture is made by the processor, not the graphics card. If the preview falls behind the music, an export still has every picture.
+
+## Build
+
+`cmake -S Video -B build-video` and `cmake --build build-video --config Release`, with Visual Studio 2022. Add `-DVIDEO_TESTS=ON` for the tests. On Linux it needs the `ffmpeg` program.
+
+License: GNU AGPL version 3 or later, as Twinlane.

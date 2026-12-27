@@ -1,0 +1,41 @@
+#pragma once
+#include "Jobs.h"
+#include "Link.h"
+#include <juce_audio_processors/juce_audio_processors.h>
+#include <set>
+namespace tv
+{
+enum HostKnob { kFade, kLayer1, kLayer2, kLayer3, kLayer4, kHostHue, kWarp, kSynthColour, kLayer5, kLayer6, kLayer7, kLayer8, kSaturation, kHostKnobs };
+class VideoProcessor : public juce::AudioProcessor, private juce::Timer
+{
+public:
+    VideoProcessor(); ~VideoProcessor() override;
+    const bool alone; // the standalone program has its own clock; the plug-in follows its host
+    // ---- the project. The message thread changes it, any thread may read it
+    ProjectPtr project() const { const juce::SpinLock::ScopedLockType l (lock); return now; }
+    void edit (const std::function<void (Project&)>&, bool step = true); // step false: part of the change before, for a drag
+    void set (Project, bool keepUndo = false); void undo(); void redo(); bool canUndo() const { return ! past.empty(); } bool canRedo() const { return ! future.empty(); } int version = 0;
+    void import (const juce::StringArray& files, double beat, int track, std::function<void (int clip)> added = {}); void addRecording (const File&, double beat); // reads them in the background
+    SoundPtr sound (const String& file) const; juce::Image thumb (const String& file) const; bool busy() const { return waiting > 0; } String message; juce::uint32 messageAt = 0; void say (const String& s) { message = s; messageAt = juce::Time::getMillisecondCounter(); }
+    std::shared_ptr<const Mix> mixNow() const { const juce::SpinLock::ScopedLockType l (lock); return mix; }
+    // ---- time
+    double beat() const; bool playing() const { return isPlaying; } void play (bool); void seek (double beat); std::atomic<bool> loop { false }; double tempo() const { return bpmNow; }
+    Live live() const; Ears ears;
+    // ---- keeping the host's song
+    enum Capture { off, armed, running, ended }; std::atomic<int> capture { off }; bool startCapture(); void stopCapture(); double captured() const { return capSamples / std::max (1.0, rate); }
+    std::unique_ptr<Exporter> exporter; std::unique_ptr<ScreenRecorder> recorder; std::shared_ptr<SoundTap> hostTap; std::atomic<bool> tapping { false }; double recordFrom = 0; bool startRecording (const Screen&, int fps, bool computer, bool mic, bool host);
+    File file; bool dirty = false; static File folder (const char* sub);
+    struct Ui { int clip = 0, param = pOpacity; double zoom = 14, from = 0; int top = 0, w = 1180, h = 760, tools = 280; bool snap = true; } ui;
+
+    void prepareToPlay (double, int) override; void releaseResources() override {} void processBlock (juce::AudioBuffer<float>&, juce::MidiBuffer&) override; bool isBusesLayoutSupported (const BusesLayout&) const override;
+    juce::AudioProcessorEditor* createEditor() override; bool hasEditor() const override { return true; } const String getName() const override { return "Twinlane Video"; } bool acceptsMidi() const override { return false; } bool producesMidi() const override { return false; } double getTailLengthSeconds() const override { return 0; }
+    int getNumPrograms() override { return 1; } int getCurrentProgram() override { return 0; } void setCurrentProgram (int) override {} const String getProgramName (int) override { return {}; } void changeProgramName (int, const String&) override {} void getStateInformation (juce::MemoryBlock&) override; void setStateInformation (const void*, int) override;
+private:
+    static BusesProperties busesFor (bool alone); void timerCallback() override; void changed(); void need(); void finishCapture(); void swapMix(); void work (std::function<void()>);
+    mutable juce::SpinLock lock; ProjectPtr now; std::shared_ptr<const Mix> mix; std::vector<ProjectPtr> past, future; std::map<String, SoundPtr> sounds; std::map<String, juce::Image> thumbs; std::set<String> asked; int waiting = 0;
+    std::array<juce::AudioParameterFloat*, kHostKnobs> knobs {}; std::atomic<bool> isPlaying { false }, wantPlay { false }; std::atomic<double> at { 0 }, seekTo { -1 }, stamp { 0 }, bpmNow { 120 }; double lastHost = -1, rate = 48000; std::vector<float> tmp[2];
+    struct Loader; std::unique_ptr<Loader> loader; SynthLink link; std::shared_ptr<Microphone> mic;
+    std::unique_ptr<juce::AudioFormatWriter::ThreadedWriter> capOut; juce::TimeSliceThread capThread { "capture" }; File capFile; std::vector<std::pair<double, double>> capPoints; std::atomic<int> capCount { 0 }; std::atomic<double> capSamples { 0 }; double capBeat = 0, capEnd = 0; std::shared_ptr<SynthTake> capTake; double capSeen = -1;
+    JUCE_DECLARE_WEAK_REFERENCEABLE (VideoProcessor)
+};
+} // namespace tv
