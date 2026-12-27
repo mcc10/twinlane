@@ -86,6 +86,7 @@ Code plays live, so MIDI and WAV export leave it out. To keep it, record it in t
 
 - **Rec** under a channel records that channel's code alone into its twinlane, from before the effects, so you can still change those. Press it again to finish; the clip stops and the recording takes over.
 - **Rec all code** does the same for every channel with a clip playing.
+- The two thin meters under a channel's name show what it plays: green for the grid (its notes and audio), red for its code. A code effect counts as code. Clips played through another channel show there.
 - **Solo** and **Mute** are at the foot of every channel. Solo leaves only the channels that have it on; Ctrl+click to hear one and no other, and right-click a channel's name for **No solo**. They are the same switches as in the grid and the mixer, so they take the track's notes and audio along. A channel played through another one (**Out**) is heard through it, together with whatever else that track plays. The master's own clips fall silent during a solo.
 - **Rec** under the master records the whole mix to a new, muted track.
 

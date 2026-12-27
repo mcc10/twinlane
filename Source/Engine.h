@@ -147,7 +147,7 @@ public:
     std::array<std::atomic<double>, kTracks> trackLine {}, trackBpm {}, twinLine {};
     std::array<std::atomic<float>, kTracks> level {};
     std::array<std::atomic<float>, kGroups> groupLevel {};
-    std::atomic<float> masterLevel { 0 }, inputLevel { 0 }; std::array<std::atomic<float>, 2> masterPeak {};
+    std::atomic<float> masterLevel { 0 }, inputLevel { 0 }; std::array<std::atomic<float>, kCodeChannels> gridLevel {}, codeLevel {}; /* of a channel's level, what comes from its notes and audio and what from its code */ std::array<std::atomic<float>, 2> masterPeak {};
     // The last second or so of the master channel, for the scopes. One writer, any number of readers.
     static constexpr int kTap = 1 << 16; std::array<std::array<std::atomic<float>, kTap>, 2> tap {}; std::atomic<juce::int64> tapped { 0 };
     void dropCode();                                   // message thread: frees a server the audio thread has let go
@@ -276,7 +276,7 @@ private:
     std::shared_ptr<SynthHost> synthHost, nextHost; bool hasNextHost = false; unsigned hostBlock = 0; int hostPos = 0, libId = 1 << 24; std::array<int, kMaxInst * kPads> padOwner {}; juce::AudioBuffer<float> padWork { 2, 64 }; int padBusOf (int slot, int pad) const { for (size_t i = 0; i < graph->pads.size(); ++i) if (graph->pads[i].slot == slot && graph->pads[i].pad == pad) return (int) i; return -1; } /* padOwner: the track + 1 a pad was last played on */ juce::AudioBuffer<float> hostOut { (kTracks + kPadBuses) * 2, SynthHost::kBlock }; int hostAt (int offset) const { return std::min (SynthHost::kBlock - 1, hostPos + offset); }
     void fireLib (int t, const Event&, int inst, const LibPatch&, float note, float level, float pan, int pad = -1); void renderLibs (int t, const PatternTrack&, float* l, float* r, int n, double line, double linc); void letLibsGo (TrackState&, bool now); float libValue (const Instrument&, int inst, int param, const PatternTrack*, double line) const;
     std::shared_ptr<CodeSource> code, nextCode; bool hasNextCode = false, blocksOn = false; std::shared_ptr<CodeSource> codeSet; CodeClock codeClock; int codePos = 0, lead = 0; double masterLines = 0; float masterGain = -1, masterCode = -1;
-    void renderMaster (juce::AudioBuffer<float>& out, int pos, int n); void mixCode (int channel, float& gain, float to, float* l, float* r, int n, float* tapeL = nullptr, float* tapeR = nullptr);
+    std::array<std::array<float, 2>, kCodeChannels> parts {}; void shareLevel (int channel, float total); void renderMaster (juce::AudioBuffer<float>& out, int pos, int n); void mixCode (int channel, float& gain, float to, float* l, float* r, int n, float* tapeL = nullptr, float* tapeR = nullptr);
     juce::AudioBuffer<float> codeIn { kCodeChannels * 2, CodeSource::kBlock }, codeWas { kCodeChannels * 2, CodeSource::kBlock }, codeOut { kCodeChannels * 2, CodeSource::kBlock }, codeLive { 2, CodeSource::kBlock }, codeLiveWas { 2, CodeSource::kBlock };
     juce::AudioBuffer<float> work;
 

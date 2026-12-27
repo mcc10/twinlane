@@ -312,10 +312,16 @@ void Engine::startCode (bool now)
 // so the channel itself waits that long too and the two line up.
 void Engine::mixCode (int ch, float& gain, float to, float* l, float* r, int n, float* tapeL, float* tapeR)
 {
-    if (gain < 0) gain = to; const float d = (to - gain) / (float) n;
+    if (gain < 0) gain = to; const float d = (to - gain) / (float) n; float grid = 0, made = 0;
     float *a = codeIn.getWritePointer (ch * 2, codePos), *b = codeIn.getWritePointer (ch * 2 + 1, codePos); const float *wa = codeWas.getReadPointer (ch * 2, codePos), *wb = codeWas.getReadPointer (ch * 2 + 1, codePos), *oa = codeOut.getReadPointer (ch * 2, codePos), *ob = codeOut.getReadPointer (ch * 2 + 1, codePos);
-    for (int i = 0; i < n; ++i) { gain += d; a[i] = l[i]; b[i] = r[i]; const float x = oa[i] * gain, y = ob[i] * gain; l[i] = wa[i] + (std::abs (x) < 16 ? x : 0); r[i] = wb[i] + (std::abs (y) < 16 ? y : 0); if (tapeL) { tapeL[i] = l[i] - wa[i]; tapeR[i] = r[i] - wb[i]; } } // code can blow up; a NaN fails this test too
-    gain = to;
+    for (int i = 0; i < n; ++i) { gain += d; a[i] = l[i]; b[i] = r[i]; const float x = oa[i] * gain, y = ob[i] * gain; grid = std::max ({ grid, std::abs (wa[i]), std::abs (wb[i]) }); if (std::abs (x) < 16 && std::abs (y) < 16) made = std::max ({ made, std::abs (x), std::abs (y) }); l[i] = wa[i] + (std::abs (x) < 16 ? x : 0); r[i] = wb[i] + (std::abs (y) < 16 ? y : 0); if (tapeL) { tapeL[i] = l[i] - wa[i]; tapeR[i] = r[i] - wb[i]; } } // code can blow up; a NaN fails this test too
+    gain = to; auto& p = parts[(size_t) ch]; p[0] = std::max (p[0], grid); p[1] = std::max (p[1], made);
+}
+// The two meters of a channel on the code page. The parts are taken before the effects and the fader, the level after them, so an echo that goes on is
+// put down to what was heard last.
+void Engine::shareLevel (int ch, float total)
+{
+    auto& p = parts[(size_t) ch]; const float most = std::max (p[0], p[1]); const bool any = most > 1.0e-5f && code != nullptr; gridLevel[(size_t) ch] = any ? total * p[0] / most : code ? 0.0f : total; codeLevel[(size_t) ch] = any ? total * p[1] / most : 0.0f; for (auto& x : p) x *= 0.97f;
 }
 void Engine::runCode()
 {
@@ -529,7 +535,7 @@ void Engine::process (juce::AudioBuffer<float>& out, const juce::AudioBuffer<flo
     }
     waiting = lead > 0;
     masterLine = playing ? std::fmod (free, (double) song->patterns[(size_t) currentPattern()]->lines) : 0.0;
-    masterLevel = std::max (masterLevel * 0.9f, out.getMagnitude (0, n));
+    masterLevel = std::max (masterLevel * 0.9f, out.getMagnitude (0, n)); shareLevel (kMaster, masterLevel);
     if (in.getNumChannels() > 0) inputLevel = std::max (inputLevel * 0.9f, in.getMagnitude (0, n));
 }
 
@@ -1301,7 +1307,7 @@ void Engine::renderTrack (int t, juce::AudioBuffer<float>& out, const juce::Audi
         ts.gL = tl_; ts.gR = tr_;
     }
     for (int k = 0; k < kParams; ++k) live[(size_t) t][(size_t) k] = p[k];
-    level[(size_t) t] = std::max (level[(size_t) t] * 0.92f, peak);
+    level[(size_t) t] = std::max (level[(size_t) t] * 0.92f, peak); shareLevel (t, level[(size_t) t]);
 
     bool apart = false; if (const int k = song->posOf (t); k >= 0 && k < kDirect && direct[(size_t) k][0] != nullptr) { apart = tr.direct; juce::FloatVectorOperations::add (direct[(size_t) k][0] + pos, wl, n); juce::FloatVectorOperations::add (direct[(size_t) k][1] + pos, wr, n); }
     if (apart) {} // it left by its own output only
