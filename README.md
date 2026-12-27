@@ -264,6 +264,30 @@ Open the **Effects** tab. Sound runs from top to bottom.
 - Drive, Crush, Cab, Filter, EQ, EQ 10, Compressor, Chop, Chorus, Phaser, Delay, Reverb. Delay, Chop and the Filter's LFO are timed in lines of the track's own clock.
 - **Mix** blends an effect with the sound going in. Delay and Reverb have **Send** instead: automate it up for one hit and back down, and only that hit echoes.
 
+### For guitar, and for anything else
+Eighteen effects, in the same list as the others. Their sliders can be automated and moved by an LFO like any other.
+
+| | |
+|---|---|
+| **Guitar amp** | Tweed, Black, Plexi, Lead, Chime, Bass or Crunch voice, with bass, mid, treble and presence. It has no speaker: put a **Cab** after it |
+| **Fuzz** | **Scoop** hollows out the middle, **Starve** makes notes sputter and die as they fade |
+| **Tape** | drive, wow, flutter and hiss at three speeds |
+| **Wah** | **Moves by**: Pedal (the slider, so automate it or give it a controller), Touch (how hard you play) or Itself. Classic or Vowel |
+| **Analog filter** | six old synth filters, with an LFO and **Touch**, which opens or closes it as you play |
+| **Noise gate** | set **Threshold** just above the hum |
+| **Punch** | more or less of the hit, and of what follows it |
+| **Multiband** | three compressors. With **Amount** at 0 it is a three-band level control |
+| **Octaver** | one and two octaves down, one up. One note at a time |
+| **Harmonizer** | two voices, up to two octaves either way |
+| **Shifter** | moves everything by hertz: slow phasing near the middle, clangs further out, or a ring modulator |
+| **Rotary speaker** | Stopped, Slow or Fast. **Ramp** is how long it takes to change |
+| **Vibe**, **Flanger** | Flanger has **Through zero** |
+| **Spring reverb**, **Plate reverb**, **Hall**, **Shimmer** | **Send** feeds them and **Dry** is the sound itself, as on Reverb |
+
+**Ready-made stacks**, at the end of the list, has whole rigs: Clean, Crunch, Lead, Metal and Dream guitar, and a Bass rig. They work best on a guitar recorded straight in, without an amp.
+
+The code of these effects is in the `Faust` folder. `make.py` turns it into the C++ that is built.
+
 ### EQ 10
 Drag a numbered handle, or its fader. Below the graph are the selected band's kind of filter and one **Width** slider for it. **Right-click and drag** a band to change its width: up or right is wider, Shift is finer. **Right-click** without dragging for everything at once: bell, low or high shelf, low or high cut, notch, its width, and automation. Double-click resets a band's gain, frequency and width.
 
@@ -293,7 +317,7 @@ Both are under + Add effect > Tone, level and pitch, and look 1.5 ms ahead, so n
 
 ## Tune and Stereo
 
-**Tune** (Effects > Add > Tone, level and pitch) corrects the pitch of a voice. Pick a **Key** and **Scale**, and each note goes to the nearest one in it.
+**Tune** (Effects > Add > Pitch) corrects the pitch of a voice. Pick a **Key** and **Scale**, and each note goes to the nearest one in it.
 
 - **Retune:** *Hard* jumps straight to the note, for the robotic sound. Higher is slower and leaves vibrato and slides alone; 20 to 80 ms sounds natural.
 - **Amount** goes part of the way. **Transpose** moves the voice by semitones, and the vowels stay the same. **Throat** changes the vowels instead, from a bigger to a smaller singer. **Tuning** sets the A.

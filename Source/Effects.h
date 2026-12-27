@@ -22,10 +22,12 @@ struct FxSpec
     bool send = false;   // Mix feeds the effect, and turning it down lets the tail ring
 };
 const FxSpec& fxSpec (int type);
+FxSpec faustSpec (int type); const char* faustGroup (int type); const char* faustAbout (int type); int faustDry (int type); // the ones from fxAmp on, in FaustFx.cpp. faustDry: which knob is Dry, or -1
 double eqBandQ (float width);                               // what a band's width is as Q
 double eq10Db (const float* v, double hz, double rate);   // the 10-band EQ's curve, for drawing
 inline double eqHz (float v) { return 20.0 * std::pow (1000.0, (double) v); }
 inline int stepOf (float v, int steps) { return juce::jlimit (0, steps - 1, (int) (v * (float) steps)); }
+void readyStack (Song&, int track, int which); // whole chains: guitar rigs and the like
 FxSlot makeFx (int type, int id, bool wetOnly = false); // wetOnly: no dry signal, for returns and parallel paths
 
 // A speaker impulse response, prepared for one sample rate. Built on the message thread.
@@ -61,7 +63,7 @@ struct Device
 };
 // Notes an autotuned voice may sing. shape: which of the twelve, from the key up.
 struct TuneScale { const char* name; int shape; }; constexpr int kTuneScales = 10; const TuneScale& tuneScale (int);
-std::shared_ptr<Device> makeTune(); std::shared_ptr<Device> makeLimiter(); std::shared_ptr<Device> makeMaximizer();
+std::shared_ptr<Device> makeFaust (int type); std::shared_ptr<Device> makeTune(); std::shared_ptr<Device> makeLimiter(); std::shared_ptr<Device> makeMaximizer();
 std::shared_ptr<Device> makeDevice (int type, double rate);
 
 // Handles on/off, mix and knob smoothing the same way for every effect.

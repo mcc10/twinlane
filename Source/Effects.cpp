@@ -36,7 +36,7 @@ static std::vector<KnobSpec> eq10Knobs()
 
 const FxSpec& fxSpec (int type)
 {
-    static const std::array<FxSpec, kFxTypes> specs {{
+    static const std::array<FxSpec, fxAmp> specs {{
         { "Drive", { { "Amount", 0.35f, pct }, { "Type", 0, [] (float v) { return String (std::array { "Tube", "Hard", "Fuzz", "Fold" }[(size_t) stepOf (v, 4)]); }, 4 }, { "Tone", 1, pct }, { "Output", 0.5f, db18 } }, "Mix", 1 },
         { "Crush", { { "Bits", 0.5f, [] (float v) { return String (16 - 12.5f * v, 1) + " bits"; } }, { "Rate", 0.3f, [] (float v) { return "1/" + String (1 + 39 * v * v, 1) + " rate"; } } }, "Mix", 1 },
         { "Filter", { { "Cutoff", 0.6f, [] (float v) { return hzText (cutoffHz (v)); } }, { "Reso", 0.3f, pct }, { "Mode", 0, [] (float v) { return String (std::array { "Low", "Band", "High", "Notch" }[(size_t) stepOf (v, 4)]); }, 4 },
@@ -64,7 +64,8 @@ const FxSpec& fxSpec (int type)
         { "Maximizer", { { "Loudness", 0.25f, [] (float v) { return "+" + String (24 * v, 1) + " dB"; } }, { "Ceiling", 0.975f, [] (float v) { return String (-12 + 12 * v, 1) + " dB"; } }, { "Rounding", 0.35f, pct }, { "Release", 0.45f, [] (float v) { return String (juce::roundToInt (10 * std::pow (60.0, (double) v))) + " ms"; } },
                          { "Same level", 0, [] (float v) { return String (v >= 0.5f ? "On, to compare" : "Off"); }, 2 } }, "Mix", 1 },
     }};
-    return specs[(size_t) juce::jlimit (0, kFxTypes - 1, type)];
+    static const auto more = [] { std::vector<FxSpec> v; for (int t = fxAmp; t < kFxTypes; ++t) v.push_back (faustSpec (t)); return v; }();
+    return type >= fxAmp ? more[(size_t) (juce::jmin (type, kFxTypes - 1) - fxAmp)] : specs[(size_t) juce::jmax (0, type)];
 }
 
 FxSlot makeFx (int type, int id, bool wetOnly)
@@ -75,7 +76,23 @@ FxSlot makeFx (int type, int id, bool wetOnly)
     s.v[kMix] = wetOnly && type != fxCab ? 1.0f : sp.mixDef;
     if (wetOnly && type == fxDelay) s.v[4] = 0;
     if (wetOnly && type == fxReverb) s.v[3] = 0;
+    if (const int k = faustDry (type); wetOnly && k >= 0) s.v[(size_t) k] = 0;
     return s;
+}
+
+void readyStack (Song& s, int t, int which) // in the order of the list in Rack.cpp
+{
+    auto put = [&] (int c, int type, std::initializer_list<std::pair<int, float>> v, int target = 1) { auto x = makeFx (type, s.newFx (type), c != 0); for (auto [k, y] : v) x.v[(size_t) k] = y; x.target = target; s.chain (t, c).push_back (x); };
+    if (which == 0) { put (0, fxDrive, { { 0, 0.55f }, { 3, 0.42f } }); put (0, fxCab, { { 0, 0.42f } }); put (0, fxDelay, { { kMix, 0.2f } }); put (0, fxReverb, { { kMix, 0.18f } }); }
+    const auto voice = [] (int v) { return ((float) v + 0.5f) / 7; }; // of the Guitar amp: drive, voice, bass, mid, treble, presence, level
+    if (which == 3) { put (0, fxComp, { { 0, 0.55f }, { 1, 0.35f }, { 4, 0.15f } }); put (0, fxAmp, { { 0, 0.12f }, { 1, voice (1) }, { 6, 0.75f } }); put (0, fxCab, { { 0, 0.08f } }); put (0, fxSpring, { { kMix, 0.25f } }); }
+    if (which == 4) { put (0, fxGate, { { 0, 0.3f } }); put (0, fxAmp, { { 0, 0.42f }, { 1, voice (2) }, { 2, 0.4f }, { 3, 0.6f } }); put (0, fxCab, { { 0, 0.42f } }); put (0, fxPlate, { { kMix, 0.15f } }); }
+    if (which == 5) { put (0, fxGate, { { 0, 0.35f } }); put (0, fxAmp, { { 0, 0.75f }, { 1, voice (3) }, { 3, 0.7f } }); put (0, fxCab, { { 0, 0.42f } }); put (0, fxDelay, { { kMix, 0.25f } }); put (0, fxPlate, { { kMix, 0.2f } }); }
+    if (which == 6) { put (0, fxGate, { { 0, 0.45f }, { 3, 0.4f } }); put (0, fxEq, { { 0, 0.55f }, { 2, 0.65f }, { 3, 0.45f } }); put (0, fxDrive, { { 0, 0.2f }, { 3, 0.6f } }); put (0, fxAmp, { { 0, 0.85f }, { 1, voice (3) }, { 2, 0.55f }, { 3, 0.4f }, { 4, 0.6f }, { 5, 0.6f } }); put (0, fxCab, { { 0, 0.42f } }); }
+    if (which == 7) { put (0, fxVibe, { { 0, 0.4f }, { 1, 0.5f } }); put (0, fxAmp, { { 0, 0.2f }, { 1, voice (4) }, { 6, 0.65f } }); put (0, fxCab, { { 0, 0.25f } }); put (0, fxDelay, { { kMix, 0.35f }, { 1, 0.5f } }); put (0, fxShimmer, { { kMix, 0.4f } }); }
+    if (which == 8) { put (0, fxComp, { { 0, 0.5f }, { 1, 0.45f }, { 4, 0.2f } }); put (0, fxAmp, { { 0, 0.2f }, { 1, voice (5) }, { 2, 0.65f }, { 4, 0.45f }, { 6, 0.65f } }); put (0, fxCab, { { 0, 0.58f }, { 3, 0 } }); }
+    if (which == 1) { put (0, fxSend, { { kMix, 0.6f } }); put (1, fxCrush, { { 0, 0.75f }, { 1, 0.4f } }); put (1, fxComp, { { 0, 0.4f }, { 1, 0.7f }, { 4, 0.3f } }); }
+    if (which == 2) { put (0, fxSend, {}); put (0, fxFilter, { { 0, 0.42f }, { 1, 0 } }); put (1, fxFilter, { { 0, 0.42f }, { 1, 0 }, { 2, 0.6f } }); put (1, fxDrive, { { 0, 0.5f } }); }
 }
 
 // ---------------------------------------------------------------- building blocks
@@ -622,7 +639,7 @@ std::shared_ptr<Device> makeDevice (int type, double rate)
         case fxDelay: d = std::make_shared<Delay>(); break;       case fxReverb: d = std::make_shared<Reverb>(); break;
         case fxCab: d = std::make_shared<Cab>(); break;           case fxStereo: d = std::make_shared<Stereo>(); break;     case fxTune: d = makeTune(); break;
         case fxLimit: d = makeLimiter(); break;                  case fxMax: d = makeMaximizer(); break;
-        default: return nullptr; // Send and Return are handled by the engine
+        default: if (type >= fxAmp && type < kFxTypes) { d = makeFaust (type); break; } return nullptr; // Send and Return are handled by the engine
     }
     d->type = type; d->prepare (rate);
     return d;

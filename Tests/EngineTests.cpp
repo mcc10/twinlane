@@ -338,6 +338,76 @@ static void testLimits()
       auto s = run (fxMax, { { 0, 0.02f }, { 1, 1.0f }, { 2, 0 }, { 4, 1 } }, quiet, &late); double d = 0; for (size_t i = 2000; i < quiet.size() - 64; ++i) d = std::max (d, (double) std::abs (s[i] - quiet[i - (size_t) late])); CHECK (d < 1e-3); } // louder; and on "same level" a quiet sound comes back as it was
     { auto half = run (fxLimit, { { kMix, 0.5f } }, quiet, &late); double d = 0; for (size_t i = 400; i < quiet.size() - 64; ++i) d = std::max (d, (double) std::abs (half[i] - quiet[i - (size_t) late])); CHECK (d < 1e-4); } // dry and wet stay in step
 }
+static void testFaust (bool show)
+{
+    std::printf ("Effects for guitar and the rest\n"); using W = std::vector<float>;
+    struct Out { W l, r; double load = 0; };
+    auto run = [] (int type, std::map<juce::String, float> set, const W& in, double rate = 48000, int block = 32) // set: by the knob's name, 0 to 1
+    {
+        auto d = makeDevice (type, rate); auto s = makeFx (type, 1); const auto& sp = fxSpec (type);
+        for (auto& [n, v] : set) { bool there = n == "Mix"; if (there) s.v[kMix] = v; for (size_t k = 0; k < sp.knobs.size(); ++k) if (n == sp.knobs[k].name) { s.v[k] = v; there = true; } CHECK (there); }
+        Out o { in, in }; Context cx {}; cx.line = -1; cx.linesPerSample = 0; const auto t0 = juce::Time::getMillisecondCounterHiRes();
+        for (size_t i = 0; i + (size_t) block <= in.size(); i += (size_t) block) runDevice (*d, true, s.v.data(), o.l.data() + i, o.r.data() + i, block, rate, cx);
+        o.load = (juce::Time::getMillisecondCounterHiRes() - t0) / ((double) in.size() / rate * 10); return o;
+    };
+    auto rms = [] (const W& x, double from, double to, double rate = 48000) { double s = 0; const size_t a = (size_t) (from * rate), b = std::min (x.size(), (size_t) (to * rate)); for (size_t i = a; i < b; ++i) s += (double) x[i] * x[i]; return 10 * std::log10 (s / (double) (b - a) + 1e-20); };
+    auto top = [] (const Out& o) { float m = 0; for (auto* x : { &o.l, &o.r }) for (float v : *x) { if (! std::isfinite (v)) return 1.0e9f; m = std::max (m, std::abs (v)); } return m; };
+    auto at = [] (const W& x, double hz, double from, double to, double rate = 48000) { double a = 0, b = 0; const size_t f = (size_t) (from * rate), e = (size_t) (to * rate); for (size_t i = f; i < e; ++i) { const double w = 0.5 - 0.5 * std::cos (6.283185307 * (double) (i - f) / (double) (e - f)), p = 6.283185307 * hz * (double) i / rate; a += x[i] * w * std::cos (p); b += x[i] * w * std::sin (p); } return 20 * std::log10 (std::sqrt (a * a + b * b) * 4 / (double) (e - f) + 1e-12); };
+    auto tone = [] (double hz, double level, double seconds, double rate = 48000) { W w ((size_t) (seconds * rate)); for (size_t i = 0; i < w.size(); ++i) w[i] = (float) (level * std::sin (6.283185307 * hz * (double) i / rate)); return w; };
+    auto strum = [] (double rate, double seconds) // plucked strings, a chord twice a second
+    {
+        W w ((size_t) (seconds * rate)); juce::Random rnd (7); const double hz[] = { 82.4, 123.5, 164.8, 207.7, 246.9, 329.6 };
+        for (double t = 0; t < seconds; t += 0.5) for (int s = 0; s < 6; ++s) { W line ((size_t) (rate / hz[s])); float low = 0; for (auto& x : line) x = low += 0.5f * (rnd.nextFloat() * 2 - 1 - low); size_t p = 0; for (size_t i = (size_t) ((t + s * 0.006) * rate); i < std::min (w.size(), (size_t) ((t + 0.5) * rate)); ++i) { const size_t q = (p + 1) % line.size(); w[i] += line[p] * 0.22f; line[p] = 0.498f * (line[p] + line[q]); p = q; } }
+        return w;
+    };
+    const auto guitar = strum (48000, 4), quiet = W (48000, 0.0f);
+    if (show) std::printf ("%-16s %7s %7s %7s %7s %7s %7s\n", "", "out-in", "peak", "stereo", "dc", "96k", "load");
+    for (int type = fxAmp; type < kFxTypes; ++type)
+    {
+        const auto& sp = fxSpec (type); CHECK (sp.knobs.size() <= (size_t) kMix && juce::String (faustAbout (type)).isNotEmpty()); for (auto& k : sp.knobs) CHECK (k.text (k.def).isNotEmpty() && k.text (0).isNotEmpty() && k.text (1).isNotEmpty() && k.def >= 0 && k.def <= 1); for (auto& k : sp.knobs) for (float v = 0; v <= 1; v += 0.093f) CHECK (k.text (v).length() < 14);
+        const std::map<juce::String, float> wet = sp.send ? std::map<juce::String, float> { { "Mix", 1.0f }, { "Dry", 0.0f } } : std::map<juce::String, float> {}; auto o = run (type, wet, guitar); double dc = 0; for (float v : o.l) dc += v; dc /= (double) o.l.size();
+        const auto guitar2 = strum (96000, 4); auto h = run (type, wet, guitar2, 96000); const double gain = rms (o.l, 0.5, 4) - rms (guitar, 0.5, 4), gain2 = rms (h.l, 0.5, 4, 96000) - rms (guitar2, 0.5, 4, 96000); double diff = 0; for (size_t i = 0; i < o.l.size(); ++i) diff += juce::square (o.l[i] - o.r[i]);
+        if (show) std::printf ("%-16s %7.1f %7.2f %7.1f %7.4f %7.1f %6.2f%%\n", sp.name, gain, top (o), 10 * std::log10 (diff / (double) o.l.size() + 1e-20) - rms (o.l, 0, 4), dc, gain2 - gain, o.load);
+        CHECK (gain > -14 && gain < 8 && top (o) < 2 && std::abs (dc) < 0.01 && std::abs (gain2 - gain) < 3.5); if (! show && (gain <= -14 || gain >= 8 || top (o) >= 2 || std::abs (dc) >= 0.01 || std::abs (gain2 - gain) >= 3.5)) std::printf ("  %s\n", sp.name);
+        auto small = run (type, wet, guitar, 48000, 16); float most = 0; if (type != fxTape) for (size_t i = 0; i < 4800; ++i) most = std::max (most, std::abs (small.l[i] - o.l[i])); CHECK (most < 0.02f); // the same whatever the block size
+        W ends = guitar; ends.resize (guitar.size() + 48000 * 25, 0.0f); auto e = run (type, wet, ends); CHECK (rms (e.l, 28, 29) < (type == fxTape ? -90 : -100)); if (rms (e.l, 28, 29) >= -90) std::printf ("  %s still sounds: %.1f dB\n", sp.name, rms (e.l, 28, 29));
+        // Every knob anywhere, jumping about, with loud and with broken input: it must stay finite, within reason, and get over it.
+        juce::Random dice (type); for (int turn = 0; turn < 12; ++turn)
+        {
+            auto d = makeDevice (type, turn % 3 == 0 ? 44100 : turn % 3 == 1 ? 96000 : 192000); auto s = makeFx (type, 1); Context cx {}; float worst = 0; bool fine = true; W a (32), b (32);
+            for (int n = 0; n < 4000; ++n)
+            {
+                if (n % 200 == 0) for (size_t k = 0; k < sp.knobs.size(); ++k) s.v[k] = dice.nextInt (3) == 0 ? (float) dice.nextInt (2) : dice.nextFloat();
+                for (int i = 0; i < 32; ++i) { a[(size_t) i] = (n / 300) % 3 == 0 ? 0.0f : (dice.nextFloat() * 2 - 1) * ((n / 300) % 3 == 1 ? 1.0f : 4.0f); b[(size_t) i] = -a[(size_t) i] * 0.7f; } runDevice (*d, n % 977 > 40, s.v.data(), a.data(), b.data(), 32, 48000, cx);
+                for (int i = 0; i < 32; ++i) { fine &= std::isfinite (a[(size_t) i]) && std::isfinite (b[(size_t) i]); worst = std::max ({ worst, std::abs (a[(size_t) i]), std::abs (b[(size_t) i]) }); }
+            }
+            CHECK (fine && worst < 120); if (! fine || worst >= 120) { std::printf ("  %s: %s, %.1f at worst\n", sp.name, fine ? "finite" : "not finite", worst); break; }
+        }
+    }
+    { auto o = run (fxOctaver, { { "Dry", 0 }, { "Octave down", 1 } }, tone (220, 0.3, 2)); CHECK (at (o.l, 110, 0.5, 1.5) > at (o.l, 220, 0.5, 1.5) + 12 && at (o.l, 110, 0.5, 1.5) > -22); auto t = run (fxOctaver, { { "Dry", 0 }, { "Octave down", 0 }, { "Two down", 1 } }, tone (220, 0.3, 2)); CHECK (at (t.l, 55, 0.5, 1.5) > at (t.l, 110, 0.5, 1.5) + 12); auto u = run (fxOctaver, { { "Dry", 0 }, { "Octave down", 0 }, { "Octave up", 1 } }, tone (220, 0.3, 2)); CHECK (at (u.l, 440, 0.5, 1.5) > at (u.l, 220, 0.5, 1.5) + 20);
+      if (show) std::printf ("octaver: %.1f %.1f, %.1f %.1f, %.1f %.1f\n", at (o.l, 110, 0.5, 1.5), at (o.l, 220, 0.5, 1.5), at (t.l, 55, 0.5, 1.5), at (t.l, 110, 0.5, 1.5), at (u.l, 440, 0.5, 1.5), at (u.l, 220, 0.5, 1.5)); }
+    { auto o = run (fxShift, { { "Shift", (std::cbrt (0.1f) + 1) / 2 }, { "Feedback", 0 } }, tone (500, 0.3, 2)); CHECK (at (o.l, 600, 0.5, 1.5) > -13 && at (o.l, 400, 0.5, 1.5) < at (o.l, 600, 0.5, 1.5) - 35 && at (o.l, 500, 0.5, 1.5) < at (o.l, 600, 0.5, 1.5) - 35); auto t = run (fxShift, { { "Shift", (std::cbrt (0.1f) + 1) / 2 }, { "Feedback", 0 }, { "Mode", 0.5f } }, tone (500, 0.3, 2)); CHECK (at (t.r, 400, 0.5, 1.5) > at (t.r, 600, 0.5, 1.5) + 35);
+      if (show) std::printf ("shifter: up %.1f, down %.1f, straight %.1f; other side %.1f %.1f\n", at (o.l, 600, 0.5, 1.5), at (o.l, 400, 0.5, 1.5), at (o.l, 500, 0.5, 1.5), at (t.r, 400, 0.5, 1.5), at (t.r, 600, 0.5, 1.5)); }
+    { auto o = run (fxHarmony, { { "Dry", 0 }, { "Detune", 0 }, { "Voice 1", 36.5f / 49 } }, tone (300, 0.3, 3)); double most = -200; for (double f = 580; f < 620; f += 1) most = std::max (most, at (o.l, f, 1, 2)); CHECK (most > -22 && at (o.l, 300, 1, 2) < most - 20); if (show) std::printf ("harmonizer: %.1f against %.1f\n", most, at (o.l, 300, 1, 2)); }
+    { W in = tone (200, 0.3, 1); auto hiss = tone (3000, 0.001, 2); in.insert (in.end(), hiss.begin(), hiss.end()); auto o = run (fxGate, {}, in); CHECK (std::abs (rms (o.l, 0.2, 0.9) - rms (in, 0.2, 0.9)) < 0.2 && rms (o.l, 2, 3) < -110); if (show) std::printf ("gate: open %.2f dB, shut %.0f\n", rms (o.l, 0.2, 0.9) - rms (in, 0.2, 0.9), rms (o.l, 2, 3)); }
+    { W in (96000); for (size_t i = 0; i < in.size(); ++i) { const double t = (double) (i % 24000) / 48000; in[i] = (float) (0.4 * std::sin (6.283 * 180 * t) * std::exp (-t * 8)); } auto shape = [&] (float hit, float body) { auto o = run (fxPunch, { { "Hit", hit }, { "Body", body } }, in); return std::pair (rms (o.l, 1, 1.012) - rms (in, 1, 1.012), rms (o.l, 1.2, 1.4) - rms (in, 1.2, 1.4)); }; const auto a = shape (1, 0.5f), b = shape (0, 0.5f), c = shape (0.5f, 1), d = shape (0.5f, 0); CHECK (a.first > 2 && b.first < -2 && c.second > 2 && d.second < -2); CHECK (std::abs (c.first) < 4); if (show) std::printf ("punch: hit %+.1f %+.1f (after %+.1f %+.1f), body %+.1f %+.1f (hit %+.1f %+.1f)\n", a.first, b.first, a.second, b.second, c.second, d.second, c.first, d.first); }
+    { auto low = run (fxBands, { { "Amount", 0 }, { "Low", 1 }, { "Mid", 0.5f }, { "High", 0 } }, tone (60, 0.1, 1)), high = run (fxBands, { { "Amount", 0 }, { "Low", 1 }, { "High", 0 } }, tone (9000, 0.1, 1)), mid = run (fxBands, { { "Amount", 0 } }, tone (700, 0.1, 1)); const double in = 20 * std::log10 (0.1 / std::sqrt (2.0)); CHECK_NEAR (rms (mid.l, 0.3, 0.9) - in, 0, 1); CHECK (rms (low.l, 0.3, 0.9) - in > 9 && rms (high.l, 0.3, 0.9) - in < -9); if (show) std::printf ("multiband: %+.1f %+.1f %+.1f\n", rms (low.l, 0.3, 0.9) - in, rms (mid.l, 0.3, 0.9) - in, rms (high.l, 0.3, 0.9) - in);
+      CHECK (rms (mid.r, 0.3, 0.9) - in > -1 && rms (mid.r, 0.3, 0.9) - in < 1); }
+    for (int m = 0; m < 6; ++m) { const float v = (m + 0.5f) / 6; auto lo = run (fxAnalog, { { "Model", v }, { "Cutoff", 0.55f } }, tone (100, 0.1, 1)), hi = run (fxAnalog, { { "Model", v }, { "Cutoff", 0.55f } }, tone (8000, 0.1, 1)); const double a = rms (lo.l, 0.3, 0.9), b = rms (hi.l, 0.3, 0.9); if (show) std::printf ("analog %s: low %.1f, high %.1f\n", fxSpec (fxAnalog).knobs[2].text (v).toRawUTF8(), a, b); CHECK (m == 3 ? b > a + 18 : m == 5 ? b < -30 : a > b + 20); }
+    for (int m = 0; m < 7; ++m) { const float v = (m + 0.5f) / 7; std::printf (show ? "amp %s:" : "", fxSpec (fxAmp).knobs[1].text (v).toRawUTF8()); for (float dr : { 0.0f, 0.4f, 1.0f }) { auto o = run (fxAmp, { { "Voice", v }, { "Drive", dr } }, guitar); const double g = rms (o.l, 0.5, 4) - rms (guitar, 0.5, 4); CHECK (g > -14 && g < 12); if (show) std::printf (" %+.1f (%.2f)", g, top (o)); } if (show) std::printf ("\n"); }
+    for (int which : { 0, 3, 4, 5, 6, 7, 8 }) for (float hard : { 1.0f, 0.3f }) // the ready-made rigs, on a guitar plugged straight in, played hard and softly
+    {
+        Song song; readyStack (song, 0, which); W l = guitar, r; for (auto& x : l) x *= hard; r = l; const double in = rms (l, 0.5, 4);
+        for (auto& x : song.chain (0, 0)) { auto d = makeDevice (x.type, 48000); Context cx {}; cx.line = -1; cx.linesPerSample = 8.0 / 48000; for (size_t i = 0; i + 32 <= l.size(); i += 32) runDevice (*d, true, x.v.data(), l.data() + i, r.data() + i, 32, 48000, cx); }
+        Out o { l, r }; const double out = rms (l, 0.5, 4); CHECK (out > -34 && out < -6 && top (o) < 1.3f); if (show) std::printf ("rig %d: in %.1f, out %.1f dB, peak %.2f\n", which, in, out, top (o));
+    }
+    for (int type : { (int) fxAmp, (int) fxFuzz, (int) fxTape }) // what folds back down from above hearing: a 5210 Hz tone's harmonics 5 to 9 would land on these
+    {
+        auto o = run (type, type == fxAmp ? std::map<juce::String, float> { { "Drive", 0.8f } } : std::map<juce::String, float> {}, tone (5210, 0.5, 2)); double most = -200; for (int k = 5; k < 10; ++k) most = std::max (most, at (o.l, std::abs (5210.0 * k - 48000), 0.5, 1.5)); const double own = at (o.l, 5210, 0.5, 1.5); CHECK (most < own - 45); if (show) std::printf ("%s: folded back %.0f dB under the tone\n", fxSpec (type).name, own - most);
+    }
+    if (show) for (int m = 0; m < 7; ++m) { std::printf ("amp %-7s", fxSpec (fxAmp).knobs[1].text ((m + 0.5f) / 7).toRawUTF8()); for (double f : { 80.0, 160.0, 320.0, 640.0, 1280.0, 2560.0, 5120.0 }) { auto o = run (fxAmp, { { "Voice", (m + 0.5f) / 7 }, { "Drive", 0.0f } }, tone (f, 0.01, 1)); std::printf (" %6.1f", at (o.l, f, 0.4, 0.9) + 40); } std::printf ("\n"); }
+    for (int type : { (int) fxSpring, (int) fxPlate, (int) fxHall, (int) fxShimmer }) { W in (48000 * 6, 0.0f); in[4800] = 1; auto o = run (type, { { "Mix", 1.0f }, { "Dry", 0.0f } }, in); CHECK (rms (o.l, 0.15, 0.5) > rms (o.l, 2, 3) + 6 && rms (o.l, 0.15, 0.5) > -70); if (show) std::printf ("%s after a click: %.1f, %.1f, %.1f, %.1f\n", fxSpec (type).name, rms (o.l, 0.1, 0.2), rms (o.l, 0.5, 1), rms (o.l, 2, 3), rms (o.l, 5, 6)); }
+}
 static void testChords()
 {
     { auto d = std::make_shared<SampleData>(); d->rate = 44100; d->audio.setSize (2, 1000); for (int c = 0; c < 2; ++c) for (int i = 0; i < 1000; ++i) d->audio.setSample (c, i, (float) i / 1000); d->buildPeaks(); Instrument in; in.name = "loop"; in.sample = d; in.slices = { 0, 300, 700 }; Rack r; r.pads[1].out = 3; r.pads[1].choke = 2; r.pads[1].sample = d; r.pads[1].level = 0.3f; // slices onto pads: the sounds change, the pads' settings stay
@@ -625,6 +695,7 @@ int main (int argc, char** argv)
     if (argc > 2 && juce::String (argv[1]) == "--sounds") { int bad = 0; for (auto& f : juce::File (argv[2]).findChildFiles (juce::File::findFiles, false)) { const auto d = loadAudioFile (f, 0); const float m = d ? d->audio.getMagnitude (0, d->audio.getNumSamples()) : 0; const bool ok = m > 0.2f && m < 1.1f && std::abs (d->length() / d->rate - 1) < 0.12; bad += ! ok; std::cout << (ok ? "ok    " : "FAIL  ") << f.getFileName() << "  " << (d ? d->length() : 0) << " at " << (d ? d->rate : 0) << ", peak " << m << "\n"; } return bad; }
     if (argc > 1 && juce::String (argv[1]) == "--sclib") { juce::ScopedJuceInitialiser_GUI gui; return compareLibrary (argc > 2); }
     if (argc > 3 && juce::String (argv[1]) == "--block") { juce::ScopedJuceInitialiser_GUI gui; const auto& l = *tl::patchLanguage (argv[2]); const auto t = juce::File::getCurrentWorkingDirectory().getChildFile (argv[3]).loadFileAsString(); auto c = l.makeBlock ? l.makeBlock (t, 48000) : l.make (t, {}, 48000); std::cout << "problem: " << c->problem << "\n"; if (l.holds && l.holds (t)) c->midi (0x90, 48, 100); for (int s = 0; s < 6; ++s) { float top = 0; for (int i = 0; i < 375; ++i) { float a[64] {}, b[64] {}; c->time (120, (s * 375 + i) * 64 / 24000.0, true); c->run (a, b, 64); for (float x : a) top = std::max (top, std::abs (x)); } std::cout << top << " "; } std::cout << "\n" << c->printed() << "\n" << c->problem << "\n"; return 0; } // --block ck file: six half seconds of it
+    if (argc > 1 && juce::String (argv[1]) == "--effects") { testFaust (true); std::cout << failures << " failures\n"; return failures; }
     if (argc > 1 && juce::String (argv[1]) == "--patches") { juce::ScopedJuceInitialiser_GUI gui; testPatches (true); std::cout << failures << " failures\n"; return failures; }
     if (argc > 4 && juce::String (argv[1]) == "--hear") // --hear "Example or file" note file.wav [knob=value ...]
     {

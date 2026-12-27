@@ -343,7 +343,8 @@ struct Instrument
 using InstPtr = std::shared_ptr<const Instrument>;
 
 // ---- Effect chains: a lane has a main chain and two parallel paths; four returns are shared by all lanes.
-enum FxType { fxDrive, fxCrush, fxFilter, fxEq, fxComp, fxChop, fxChorus, fxPhaser, fxDelay, fxReverb, fxCab, fxSend, fxReturn, fxEq10, fxPlugin, fxStereo, fxTune, fxLimit, fxMax, kFxTypes }; // saved by number, so add new ones at the end
+enum FxType { fxDrive, fxCrush, fxFilter, fxEq, fxComp, fxChop, fxChorus, fxPhaser, fxDelay, fxReverb, fxCab, fxSend, fxReturn, fxEq10, fxPlugin, fxStereo, fxTune, fxLimit, fxMax,
+              fxAmp, fxFuzz, fxWah, fxOctaver, fxRotary, fxVibe, fxSpring, fxPlate, fxHall, fxShimmer, fxTape, fxGate, fxPunch, fxBands, fxFlanger, fxHarmony, fxAnalog, fxShift, /* from Faust/make.py, in its order */ kFxTypes }; // saved by number, so add new ones at the end
 // An effect has 8 settings, or up to 40; a big one takes several ids in a row so each setting keeps its own automation number.
 constexpr int kFxKnobs = 40, kEqBands = 10; inline int fxIds (int type) { return type == fxEq10 ? 5 : type == fxPlugin ? 2 : 1; }
 enum { eqOut = 0, eqLowType = 1, eqHighType = 2, eqGain = 8, eqFreq = 18, eqWidth = 28 }; // the 10-band EQ: each of the last three plus the band
