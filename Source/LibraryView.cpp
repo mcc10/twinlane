@@ -3,9 +3,10 @@ using namespace tl; using juce::String; using juce::Rectangle; using juce::Popup
 
 LibraryView::LibraryView (Processor& q, std::function<void (int)> a, int onPad) : pad (onPad), p (q), automate (std::move (a))
 {
-    for (auto* b : { &pick, &prev, &next, &dice, &reset }) addAndMakeVisible (b); addAndMakeVisible (port); port.setViewedComponent (&inner, false); port.setScrollBarsShown (true, false); port.setScrollBarThickness (9);
+    for (auto* b : { &pick, &prev, &next, &dice, &reset, &code }) addAndMakeVisible (b); addAndMakeVisible (port); port.setViewedComponent (&inner, false); port.setScrollBarsShown (true, false); port.setScrollBarThickness (9);
     pick.setTooltip ("Choose another synth. The notes stay as they are"); prev.setTooltip ("The one before, to try them one after another"); next.setTooltip ("The next one"); dice.setTooltip ("Moves every setting a little way at random. Undo brings it back");
     pick.onClick = [this] { menu (p, [this] (int k) { choose (k); }).showMenuAsync (PopupMenu::Options().withTargetComponent (pick)); }; prev.onClick = [this] { step (-1); }; next.onClick = [this] { step (1); };
+    code.setTooltip ("Open the SuperCollider code of this synth, with the same sliders beside it. Undo brings this back"); code.onClick = [this] { if (! p.libraryToCode (p.ui.inst)) juce::AlertWindow::showMessageBoxAsync (juce::MessageBoxIconType::InfoIcon, "No code to open", "The file this synth was made from is not there any more."); }; code.setVisible (pad < 0);
     reset.onClick = [this] { change ([] (LibPatch& l) { l = *makeLibrary (l.index)->lib; }); };
     dice.onClick = [this] { change ([] (LibPatch& l) { auto& r = juce::Random::getSystemRandom(); for (auto& v : l.v) v = juce::jlimit (0.0f, 1.0f, v + (r.nextFloat() - 0.5f) * 0.35f); }); };
     addChildComponent (level); level.setVisible (pad < 0); level.name = "Level"; level.nameW = 60; level.valueW = 70; level.colour = col::inst; level.reset = 0.4f; level.text = [] (float v) { return v < 0.001f ? String ("silent") : String (juce::Decibels::gainToDecibels (v * 2 / 0.8f), 1) + " dB"; };
@@ -80,7 +81,7 @@ void LibraryView::refresh()
 void LibraryView::layout() { const int w = port.getWidth() - 10; int y = 0; for (auto& k : knobs) { k->setBounds (0, y, w, kRow - 2); y += kRow; } inner.setSize (std::max (1, w), std::max (1, y)); }
 void LibraryView::resized()
 {
-    auto r = getLocalBounds(); auto a = r.removeFromTop (26); prev.setBounds (a.removeFromLeft (28)); a.removeFromLeft (3); reset.setBounds (a.removeFromRight (54)); a.removeFromRight (3); dice.setBounds (a.removeFromRight (64)); a.removeFromRight (3); next.setBounds (a.removeFromRight (28)); a.removeFromRight (3); pick.setBounds (a);
+    auto r = getLocalBounds(); auto a = r.removeFromTop (26); prev.setBounds (a.removeFromLeft (28)); a.removeFromLeft (3); reset.setBounds (a.removeFromRight (54)); a.removeFromRight (3); dice.setBounds (a.removeFromRight (64)); a.removeFromRight (3); if (pad < 0) { code.setBounds (a.removeFromRight (50)); a.removeFromRight (3); } next.setBounds (a.removeFromRight (28)); a.removeFromRight (3); pick.setBounds (a);
     r.removeFromTop (38); if (pad < 0) { level.setBounds (r.removeFromTop (kRowSmall)); r.removeFromTop (6); } port.setBounds (r); layout();
 }
 void LibraryView::paint (juce::Graphics& g)

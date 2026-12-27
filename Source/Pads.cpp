@@ -10,9 +10,9 @@ PadsView::PadsView (Processor& pr) : p (pr)
     for (int i = 0; i < 4; ++i) { auto* b = banks.add (new Btn (String::charToString ((juce::juce_wchar) ('A' + i)), col::play)); addAndMakeVisible (b); b->setTooltip ("Pads " + String (i * 16 + 1) + " to " + String (i * 16 + 16)); b->onClick = [this, i] { bank = i; sel = i * 16 + sel % 16; if (matching >= 0) matchTo (sel); refresh(); }; }
     for (auto* b : { &learn, &kit, &home, &out, &mode, &choke, &loop, &rev, &load, &waveB, &files, &asSample, &asSynth, &asBoth, &synthB, &editB, &keysB, &layersB, &fxB }) addAndMakeVisible (b); fxB.setTooltip ("Effects for this pad alone. After them its sound goes to its Out. Not for pads that play your own SuperCollider code"); fxB.onClick = [this] { if (! rack() || ! onFx) return; const int c = padChain (p.ui.inst, sel); int used = 0; for (auto& [k, x] : p.song().padFx) used += ! x.empty(); if (p.song().chain (0, c).empty() && used >= kPadBuses) return tell ("That is as many as there can be", String (kPadBuses) + " pads have effects of their own already."); onFx (c); }; for (auto* b : { &backM, &skipM, &fillM, &wipeM, &doneM }) addChildComponent (b);
     files.setTooltip ("Shows the file browser under the pads, to drag sounds onto them"); files.onClick = [this] { filesOpen = ! filesOpen; if (onFiles) onFiles(); refresh(); };
-    asSample.setTooltip ("This pad plays its sample"); asSynth.setTooltip ("This pad plays a synth: one from the library, or your own SuperCollider code"); asBoth.setTooltip ("Its sample and its synth together"); synthB.setTooltip ("Which synth is on this pad"); editB.setTooltip ("The synth's settings, or its code"); keysB.setTooltip ("Plays this pad's sound across the whole keyboard, in tune. Press it again to come back");
+    asSample.setTooltip ("This pad plays its sample"); asSynth.setTooltip ("This pad plays a synth: one from the library, or your own SuperCollider code"); asBoth.setTooltip ("Its sample and its synth together"); synthB.setTooltip ("Which synth is on this pad"); editB.setTooltip ("The synth's settings, or its code"); keysB.setTooltip ("The pads of your controller, and any keyboard, play this pad's sound as notes, a semitone each. Click another pad here to play that one. Press it again to go back to drums");
     auto plays = [this] (int v) { return [this, v] { const auto* q = rack(); if (! q) return; const auto& x = q->pads[(size_t) sel]; const bool none = v != padSample && ! x.lib && x.code.isEmpty() && x.via < 0; change ([v] (Pad& y) { y.plays = v; }); if (none) synthMenu(); }; }; asSample.onClick = plays (padSample); asSynth.onClick = plays (padSynth); asBoth.onClick = plays (padBoth);
-    synthB.onClick = [this] { synthMenu(); }; editB.onClick = [this] { editSynth(); }; keysB.onClick = [this] { playKeys(); };
+    synthB.onClick = [this] { synthMenu(); }; editB.onClick = [this] { editSynth(); }; keysB.onClick = [this] { if (keysOn()) { p.openKeys (-1, -1); refresh(); } else playKeys(); };
 learn.setTooltip ("Teaches Twinlane which pad on your controller is which. Click a pad here, then hit the real one"); layersB.setTooltip ("More samples on the same pad: all at once, by how hard you hit, or taking turns"); layersB.onClick = [this] { layerMenu(); };
     kit.setTooltip ("Fill the pads from a folder of samples, or load the starter kit"); home.setTooltip ("The track that SuperCollider code plays this rack on");
     out.setTooltip ("The track this pad plays on: it gets that track's effects, volume and twinlane. The notes stay on the rack's track"); mode.setTooltip ("One-shot: plays to the end. While held: stops when you let go. On / off: hit once to start, again to stop"); choke.setTooltip ("Pads with the same choke number cut each other off, like an open and a closed hat");
@@ -50,7 +50,7 @@ void PadsView::tick()
     if (n != heard)
     {
         heard = n; const int note = p.engine.heardNote;
-        if (matching < 0 && playing < 0) if (const int k = r->padFor (note); k >= 0 && k != sel) { sel = k; bank = k / 16; refresh(); } // follows the pad you hit
+        if (matching < 0 && playing < 0 && ! keysOn()) if (const int k = r->padFor (note); k >= 0 && k != sel) { sel = k; bank = k / 16; refresh(); } // follows the pad you hit
     }
     if (matching >= 0 && p.engine.rawCount != rawSeen)
     {
@@ -64,7 +64,7 @@ void PadsView::tick()
 void PadsView::refresh()
 {
     const auto* r = rack(); if (! r) return; const auto& x = r->pads[(size_t) sel]; auto on = [] (Btn& b, bool v) { b.setToggleState (v, juce::dontSendNotification); };
-    for (int i = 0; i < 4; ++i) on (*banks[i], bank == i); const bool m = matching >= 0; on (learn, m); for (auto* b : { &kit, &home, &out, &mode, &choke, &loop, &rev, &load, &waveB, &files, &asSample, &asSynth, &asBoth, &synthB, &editB, &keysB, &layersB, &fxB }) b->setVisible (! m); { const auto n = p.song().chain (0, padChain (p.ui.inst, sel)).size(); fxB.setButtonText (n > 0 ? "fx " + String (n) : String ("fx")); on (fxB, n > 0); } for (auto& k : knobs) k.setVisible (! m); for (auto* b : { &backM, &skipM, &fillM, &wipeM, &doneM }) b->setVisible (m); backM.setEnabled (matching > 0);
+    for (int i = 0; i < 4; ++i) on (*banks[i], bank == i); const bool m = matching >= 0; on (learn, m); on (keysB, keysOn()); for (auto* b : { &kit, &home, &out, &mode, &choke, &loop, &rev, &load, &waveB, &files, &asSample, &asSynth, &asBoth, &synthB, &editB, &keysB, &layersB, &fxB }) b->setVisible (! m); { const auto n = p.song().chain (0, padChain (p.ui.inst, sel)).size(); fxB.setButtonText (n > 0 ? "fx " + String (n) : String ("fx")); on (fxB, n > 0); } for (auto& k : knobs) k.setVisible (! m); for (auto* b : { &backM, &skipM, &fillM, &wipeM, &doneM }) b->setVisible (m); backM.setEnabled (matching > 0);
     layersB.setButtonText (x.more.empty() ? String ("+ Layer") : String (x.more.size() + 1) + " layers"); on (layersB, ! x.more.empty());
     home.setButtonText ("Code: " + String (p.song().posOf (r->home) + 1)); on (files, filesOpen); on (asSample, x.plays == padSample); on (asSynth, x.plays == padSynth); on (asBoth, x.plays == padBoth); const bool syn = x.plays != padSample, has = x.useCode || x.lib || x.via >= 0;
     p.ui.pad = sel; waveB.setEnabled (x.sample != nullptr); synthB.setEnabled (syn); editB.setEnabled (syn && has); synthB.setButtonText (x.via >= 0 ? viaName (x) : x.useCode ? String ("Own code") : x.lib ? synthLibrary()[(size_t) x.lib->index].label : String ("Choose a synth")); out.setButtonText (x.out < 0 ? String ("Out: rack's track") : "Out: track " + String (p.song().posOf (x.out) + 1)); on (out, x.out >= 0);
@@ -101,7 +101,7 @@ void PadsView::paint (juce::Graphics& g)
         }
         c.reduce (5, 3); auto top = c.removeFromTop (14); g.setFont (sans (11)); g.setColour (glow > 0.5f ? col::bg : col::dim); g.drawText (i < 16 ? padName (i) : padName (i) + "   = " + String (i + 1), top, juce::Justification::centredLeft); // code counts the pads 1 to 64
          if (x.choke > 0) g.drawText ("choke " + String (x.choke), top, juce::Justification::centredRight);
-        auto low = c.removeFromBottom (14); g.drawText (r->notes[(size_t) i] < 0 ? String ("no note") : juce::MidiMessage::getMidiNoteName (r->notes[(size_t) i], true, true, 4), low, juce::Justification::centredLeft); if (x.out >= 0) { g.setColour (glow > 0.5f ? col::bg : col::audio); g.drawText ("to " + String (p.song().posOf (x.out) + 1), low, juce::Justification::centredRight); }
+        auto low = c.removeFromBottom (14); if (keysOn()) { g.setColour (col::inst); g.setFont (sans (12, true)); g.drawText (juce::MidiMessage::getMidiNoteName (juce::jlimit (0, 127, p.engine.keysBase.load() + i), true, true, 4), low, juce::Justification::centredRight); } else g.drawText (r->notes[(size_t) i] < 0 ? String ("no note") : juce::MidiMessage::getMidiNoteName (r->notes[(size_t) i], true, true, 4), low, juce::Justification::centredLeft); if (x.out >= 0) { g.setColour (glow > 0.5f ? col::bg : col::audio); g.drawText ("to " + String (p.song().posOf (x.out) + 1), low, juce::Justification::centredRight); }
         g.setFont (sans (13)); const String syn = x.via >= 0 ? viaName (x) : x.useCode ? String ("code") : x.lib ? synthLibrary()[(size_t) x.lib->index].label : String(); if (x.plays != padSample) { g.setColour (bad ? col::rec : col::code); g.drawFittedText (syn, x.plays == padBoth ? c.removeFromBottom (15) : c, juce::Justification::centredLeft, 1, 0.8f); }
         g.setColour (glow > 0.5f ? col::bg : has ? col::text : col::dim); if (x.plays != padSynth || syn.isEmpty()) g.drawFittedText (x.name.isNotEmpty() ? x.name : String ("empty"), c, juce::Justification::centredLeft, 1, 0.8f);
     }
@@ -109,19 +109,19 @@ void PadsView::paint (juce::Graphics& g)
     {
         auto q = guide; g.setColour (juce::Colours::white); g.setFont (sans (21, true)); g.drawFittedText ("Hit the pad you want as " + padName (matching), q.removeFromTop (30), juce::Justification::centredLeft, 1, 0.8f); g.setFont (sans (14)); g.setColour (said.isEmpty() ? Colour (0xffb8b8b8) : saidBad ? Colour (0xffffb060) : Colour (0xff62d272)); g.drawFittedText (said.isEmpty() ? String (p.engine.rawCount > 0 ? "It moves on by itself. Or click any pad here to choose it first." : "Nothing has come from a controller yet. If hitting pads does nothing here, check Options > Audio/MIDI Settings.") : said, q, juce::Justification::topLeft, 3, 0.9f); return;
     }
-    const auto& x = r->pads[(size_t) sel]; g.setFont (sans (13, true)); g.setColour (col::inst); g.drawText ("Pad " + padName (sel) + "   " + (x.sample || x.synthOn() ? (p.code.padErrors.count ({ p.ui.inst, sel }) ? p.code.padErrors[{ p.ui.inst, sel }] : x.name) : String ("empty: drop a sample on it, or press Load")), title, juce::Justification::centredLeft);
+    const auto& x = r->pads[(size_t) sel]; g.setFont (sans (13, true)); g.setColour (col::inst); if (keysOn()) { const auto& v = p.song().instruments; const int k = p.engine.keysInst; g.drawFittedText ("Keys: the pads play  " + (k < (int) v.size() && v[(size_t) k] ? v[(size_t) k]->name.replace (" keys", "") : String()) + "  as notes", title, juce::Justification::centredLeft, 1, 0.8f); return; } g.drawText ("Pad " + padName (sel) + "   " + (x.sample || x.synthOn() ? (p.code.padErrors.count ({ p.ui.inst, sel }) ? p.code.padErrors[{ p.ui.inst, sel }] : x.name) : String ("empty: drop a sample on it, or press Load")), title, juce::Justification::centredLeft);
 }
 void PadsView::play (int pad, int vel)
 {
     auto send = [this] (juce::MidiMessage m) { p.keys.addMessageToQueue (m.withTimeStamp (juce::Time::getMillisecondCounterHiRes() * 0.001)); };
     if (playing >= 0) send (juce::MidiMessage::noteOff (1, playing)); playing = -1; if (pad < 0) return; const auto* r = rack(); if (! r || r->notes[(size_t) pad] < 0 || (p.engine.recording && ! p.engine.playing)) return; // a click while editing only selects
-    playing = r->notes[(size_t) pad]; send (juce::MidiMessage::noteOn (1, playing, (juce::uint8) juce::jlimit (1, 127, vel)));
+    playing = keysOn() ? 60 : r->notes[(size_t) pad]; send (juce::MidiMessage::noteOn (1, playing, (juce::uint8) juce::jlimit (1, 127, vel)));
 }
 void PadsView::mouseDown (const juce::MouseEvent& e)
 {
     if (auto* ed = getParentComponent() ? getParentComponent()->getParentComponent() : nullptr) ed->grabKeyboardFocus();
     const int k = padAt (e.getPosition()); if (k < 0) return; sel = k; if (matching >= 0) { said = {}; matchTo (k); return; } if (e.mods.isPopupMenu()) { refresh(); return padMenu(); }
-    const auto c = cell (k % 16); play (k, 127 - 87 * (e.y - c.getY()) / c.getHeight()); refresh(); // harder towards the top
+    if (keysOn()) playKeys (true); const auto c = cell (k % 16); play (k, 127 - 87 * (e.y - c.getY()) / c.getHeight()); refresh(); // harder towards the top
 }
 void PadsView::mouseUp (const juce::MouseEvent&) { play (-1, 0); }
 void PadsView::padMenu()
@@ -139,7 +139,7 @@ void PadsView::kitMenu()
     {
         chooser = std::make_unique<juce::FileChooser> ("Choose a folder of drum samples"); chooser->launchAsync (juce::FileBrowserComponent::openMode | juce::FileBrowserComponent::canSelectDirectories, [this] (const juce::FileChooser& c)
         {
-            const auto f = c.getResult(); if (! f.isDirectory()) return; auto files = f.findChildFiles (juce::File::findFiles, false, "*.wav;*.aif;*.aiff;*.flac;*.ogg;*.mp3"); struct { static int compareElements (const juce::File& a, const juce::File& b) { return a.getFileName().compareNatural (b.getFileName()); } } order; files.sort (order);
+            const auto f = c.getResult(); if (! f.isDirectory()) return; auto files = f.findChildFiles (juce::File::findFiles, false, audioWildcard()); struct { static int compareElements (const juce::File& a, const juce::File& b) { return a.getFileName().compareNatural (b.getFileName()); } } order; files.sort (order);
             juce::StringArray names; for (auto& x : files) names.add (x.getFullPathName()); if (names.isEmpty()) tell ("No samples there", f.getFileName()); else fill (bank * 16, names);
         });
     });
@@ -180,7 +180,7 @@ void PadsView::fill (int from, const juce::StringArray& files)
 }
 void PadsView::loadPad()
 {
-    chooser = std::make_unique<juce::FileChooser> ("Load samples: the first goes on pad " + padName (sel), juce::File(), "*.wav;*.aif;*.aiff;*.flac;*.ogg;*.mp3");
+    chooser = std::make_unique<juce::FileChooser> ("Load samples: the first goes on pad " + padName (sel), juce::File(), audioWildcard());
     chooser->launchAsync (juce::FileBrowserComponent::openMode | juce::FileBrowserComponent::canSelectFiles | juce::FileBrowserComponent::canSelectMultipleItems, [this] (const juce::FileChooser& c) { juce::StringArray n; for (auto& f : c.getResults()) n.add (f.getFullPathName()); if (! n.isEmpty()) fill (sel, n); });
 }
 void PadsView::filesDropped (const juce::StringArray& f, int x, int y) { const int k = padAt ({ x, y }) >= 0 ? padAt ({ x, y }) : sel; sel = k; refresh(); const auto* r = rack(); if (! r) return; const auto& q = r->pads[(size_t) k];
@@ -188,7 +188,7 @@ void PadsView::filesDropped (const juce::StringArray& f, int x, int y) { const i
 void PadsView::addLayer (SamplePtr s) { if (s) change ([&] (Pad& x) { if (! x.sample) { x.sample = s; x.name = s->name; x.start = 0; x.end = 1; } else if (x.more.size() < 3) x.more.push_back ({ s, s->name }); if (x.plays == padSynth) x.plays = padBoth; }); refresh(); }
 void PadsView::layerMenu()
 {
-    const auto* r = rack(); if (! r) return; const auto& x = r->pads[(size_t) sel]; PopupMenu m; m.addItem ("Add a sample...", x.more.size() < 3, false, [this] { chooser = std::make_unique<juce::FileChooser> ("Add a sample to pad " + padName (sel), juce::File(), "*.wav;*.aif;*.aiff;*.flac;*.ogg;*.mp3"); chooser->launchAsync (juce::FileBrowserComponent::openMode | juce::FileBrowserComponent::canSelectFiles, [this] (const juce::FileChooser& c) { if (c.getResult().existsAsFile()) { if (auto s = loadAudioFile (c.getResult(), 60)) addLayer (s); else tell ("Could not load", c.getResult().getFileName()); } }); });
+    const auto* r = rack(); if (! r) return; const auto& x = r->pads[(size_t) sel]; PopupMenu m; m.addItem ("Add a sample...", x.more.size() < 3, false, [this] { chooser = std::make_unique<juce::FileChooser> ("Add a sample to pad " + padName (sel), juce::File(), audioWildcard()); chooser->launchAsync (juce::FileBrowserComponent::openMode | juce::FileBrowserComponent::canSelectFiles, [this] (const juce::FileChooser& c) { if (c.getResult().existsAsFile()) { if (auto s = loadAudioFile (c.getResult(), 60)) addLayer (s); else tell ("Could not load", c.getResult().getFileName()); } }); });
     if (! x.more.empty())
     {
         m.addSectionHeader ("When you hit the pad"); static const char* const how[] = { "All together", "By how hard: soft first, hard last", "Taking turns", "One at random", "By how hard, with small changes so repeats differ" }; for (int i = 0; i < 5; ++i) m.addItem (how[i], true, x.layering == i, [this, i] { change ([i] (Pad& y) { y.layering = i; }); }); m.addSectionHeader ("Layers"); m.addItem ("1  " + x.name, false, false, [] {});
@@ -226,15 +226,16 @@ void PadsView::editSynth()
     else if (x.lib) { auto q = std::make_unique<LibraryView> (p, [] (int) {}, sel); q->setSize (400, 420); q->refresh(); c = std::move (q); } else return;
     juce::CallOutBox::launchAsynchronously (std::move (c), ed->getLocalArea (this, editB.getBounds()), ed);
 }
-// The pad's sound as an instrument of its own, so that what you play with it is written as notes. It is made once and found again.
-void PadsView::playKeys()
+// The pad's sound as an instrument of its own, so that what you play with it is written as notes. It is made once and found again. The rack stays in view.
+bool PadsView::keysOn() const { return p.engine.keysInst >= 0 && p.engine.keysRack == p.ui.inst; }
+void PadsView::playKeys (bool quiet)
 {
-    const auto* r = rack(); if (! r) return; const auto x = r->pads[(size_t) sel]; if (! x.sounds()) return tell ("Nothing on this pad yet", "Give it a sample or a synth first."); const int home = p.ui.inst; const auto& is = p.song().instruments; if (x.via >= 0 && x.plays == padSynth) { p.selectInstrument (x.via); p.openKeys (home, x.via); return; }
-    if (x.plays == padSynth && x.useCode) return tell ("Keys for code pads", "Press Keys on a pad with a sample or a library synth. For your own code, use a clip in the Code view.");
-    auto i = std::make_shared<Instrument>(); const bool had = x.keys >= 0 && x.keys < (int) is.size() && is[(size_t) x.keys] && is[(size_t) x.keys]->fromRack == home; if (had) { p.selectInstrument (x.keys); return; }
+    const auto* r = rack(); if (! r) return; const auto x = r->pads[(size_t) sel]; if (! x.sounds()) { if (! quiet) tell ("Nothing on this pad yet", "Give it a sample or a synth first."); return; } const int home = p.ui.inst; const auto& is = p.song().instruments; if (x.via >= 0 && x.plays == padSynth) { p.openKeys (home, x.via); return refresh(); }
+    if (x.plays == padSynth && x.useCode) { if (! quiet) tell ("Keys for code pads", "Press Keys on a pad with a sample or a library synth. For your own code, use a clip in the Code view."); return; }
+    auto i = std::make_shared<Instrument>(); const bool had = x.keys >= 0 && x.keys < (int) is.size() && is[(size_t) x.keys] && is[(size_t) x.keys]->fromRack == home; if (had && (x.sampleOn() ? is[(size_t) x.keys]->sample == x.sample : x.lib && is[(size_t) x.keys]->lib && is[(size_t) x.keys]->lib->index == x.lib->index)) { p.openKeys (home, x.keys); return refresh(); }
     if (x.sampleOn()) { i = std::make_shared<Instrument> (*makeInstrument (x.sample)); i->start = x.start; i->end = x.end; i->reverse = x.reverse; i->attack = x.attack; i->release = std::max (0.02f, x.release); i->gain = x.level; i->loop = x.loop ? loopForward : loopOff; i->loopStart = x.start; i->loopEnd = x.end; i->oneShot = x.mode == padOneShot; i->root = juce::jlimit (0, 127, 60 - juce::roundToInt (x.pitch)); i->slices.clear(); }
     else { i = std::make_shared<Instrument> (*makeLibrary (x.lib->index)); i->lib = x.lib; i->gain = x.level; }
-    i->name = (x.name.isNotEmpty() ? x.name : padName (sel)) + " keys"; i->fromRack = home; const int k = p.addInstrument (i); if (k < 0) return; const auto pad = (size_t) sel; p.editInstrument (home, [&] (Instrument& q) { auto n = std::make_shared<Rack> (*q.rack); n->pads[pad].keys = k; q.rack = n; }, false); p.selectInstrument (k);
+    i->name = (x.name.isNotEmpty() ? x.name : padName (sel)) + " keys"; i->fromRack = home; int k = x.keys; if (had) p.editInstrument (k, [&] (Instrument& q) { q = *i; }, false); else k = p.addInstrument (i); if (k < 0) return; const auto pad = (size_t) sel; p.editInstrument (home, [&] (Instrument& q) { auto n = std::make_shared<Rack> (*q.rack); n->pads[pad].keys = k; q.rack = n; }, false); p.selectInstrument (home); p.openKeys (home, k); refresh();
 }
 
 // ---------------------------------------------------------------- a pad's own code

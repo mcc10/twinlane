@@ -181,6 +181,11 @@ std::shared_ptr<const PluginRef> PluginHost::make (const juce::PluginDescription
     for (auto* p : l->plug->getParameters()) { const auto n = p->getName (40); if (r->knobs.size() >= (d.pluginFormatName == PatchPlug::kFormat ? (size_t) kPlugKnobs : 8)) break; if (! p->isAutomatable() || n.isEmpty() || n.containsIgnoreCase ("MIDI CC") || n.containsIgnoreCase ("bypass")) continue; v[r->knobs.size()] = p->getValue(); r->knobs.push_back ({ Live::idOf (p), n }); }
     l->map (r); live[id] = l; problems.erase (id); return r;
 }
+PatchPlug* PluginHost::patch (int id) const { const auto i = live.find (id); return i == live.end() ? nullptr : dynamic_cast<PatchPlug*> (i->second->plug.get()); }
+std::shared_ptr<const PluginRef> PluginHost::relist (int id, const PluginRef& was, std::array<float, kPlugKnobs>& v)
+{
+    auto* p = patch (id); if (p == nullptr) return nullptr; auto r = std::make_shared<PluginRef> (was); r->knobs.clear(); for (int k = 0; k < p->knobCount() && r->knobs.size() < (size_t) kPlugKnobs; ++k) { v[r->knobs.size()] = p->knobValue (k); r->knobs.push_back ({ p->knob (k).id, p->knob (k).name }); } p->knobsChanged = p->another = false; live[id]->map (r); return r;
+}
 juce::StringArray PluginHost::params (int id) const { juce::StringArray o; if (const auto i = live.find (id); i != live.end()) for (auto* p : i->second->plug->getParameters()) o.add (p->isAutomatable() ? p->getName (60) : String()); return o; }
 int PluginHost::lastTouched (int id) const { const auto i = live.find (id); return i == live.end() ? -1 : i->second->touched.load(); }
 std::shared_ptr<const PluginRef> PluginHost::assign (int id, const PluginRef& was, int param, float& v) const
@@ -191,6 +196,6 @@ String PluginHost::text (int id, int knob, float v) const
 {
     if (const auto i = live.find (id); i != live.end() && knob < kPlugKnobs) if (auto* p = i->second->on[(size_t) knob].load()) { auto t = p->getText (v, 24).trim(); if (t.containsOnly ("-0123456789.") && t.fromFirstOccurrenceOf (".", false, false).length() > 2) t = String (t.getDoubleValue(), 2); const auto u = p->getLabel().trim(); if (t.isNotEmpty()) return u.isNotEmpty() && ! t.endsWithIgnoreCase (u) && t.length() < 10 ? t + " " + u : t; } return String (juce::roundToInt (v * 100)) + "%";
 }
-void PluginHost::open (int id, const String& title) { if (auto w = windows.find (id); w != windows.end()) { w->second->toFront (true); return; } if (const auto i = live.find (id); i != live.end()) windows[id] = std::make_unique<Window> (*this, id, title, i->second); }
+void PluginHost::open (int id, const String& title) { if (windowless) return; if (auto w = windows.find (id); w != windows.end()) { w->second->toFront (true); return; } if (const auto i = live.find (id); i != live.end()) windows[id] = std::make_unique<Window> (*this, id, title, i->second); }
 void PluginHost::closeAll() { windows.clear(); }
 } // namespace tl

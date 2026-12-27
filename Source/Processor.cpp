@@ -1,4 +1,6 @@
 #include "Processor.h"
+#include "Patch.h"
+#include "ScPatch.h"
 #include "SynthLibrary.h"
 #include "Editor.h"
 #include <juce_cryptography/juce_cryptography.h>
@@ -16,7 +18,7 @@ Processor::Processor()
 {
     ui.curve.fill (-1); ui.groupCurve.fill (-1); if (const auto f = settings().getValue ("sclang"); f.isNotEmpty()) CodeBridge::chosenLanguage() = juce::File (f);
     keys.reset (44100);
-    userSynthFolder() = settings().getValue ("synthFolder"); code.onDef = [this] (int id, bool ok, juce::String t) { mySynths.heard (id, ok, t); }; loadPadMap(); model = *starterSong (false);
+    userSynthFolder() = settings().getValue ("synthFolder"); code.onDef = [this] (int id, bool ok, juce::String t) { if (! ScForge::get().heard (id, ok, t)) mySynths.heard (id, ok, t); }; loadPadMap(); model = *starterSong (false);
     plugins.enabled = true; engine.setShelf (&plugins); offlineShelf() = [this] (const Song& s, double r) { return plugins.copies (s, r); };
     if (wrapperType == wrapperType_Standalone) { plugins.vst = true; plugins.scan (false); crashed = runningMark().existsAsFile() && recoveryFile().existsAsFile(); if (crashed) recoveryFile().moveFileTo (recoveryFile().getSiblingFile ("recovered.twinlane")); runningMark().replaceWithText ("1"); }
     publish();
@@ -45,6 +47,17 @@ void Processor::addPlugin (const juce::PluginDescription& d, int slot)
 {
     if (slot < 0) return; nextKeep = 0; keepRecovery(); const int id = model.nextFx; std::array<float, kPlugKnobs> v {}; juce::String e; const auto r = plugins.make (d, id, v, e); if (! r) { juce::AlertWindow::showMessageBoxAsync (juce::MessageBoxIconType::WarningIcon, d.name + " could not be opened", e); return; }
     auto i = std::make_shared<Instrument>(); i->name = d.name; i->plugin = r; i->plugId = id; i->plugV = v; i->oneShot = false; edit ([&] (Song& s) { s.newFx (fxPlugin); if (slot >= (int) s.instruments.size()) s.instruments.resize ((size_t) slot + 1); s.instruments[(size_t) slot] = i; }); selectInstrument (slot); plugins.open (id, d.name);
+}
+// A synth of the library, opened as the code it is made of. Its settings, its name and what the lanes do to it come along.
+bool Processor::libraryToCode (int slot)
+{
+    if (slot < 0 || slot >= (int) model.instruments.size() || ! model.instruments[(size_t) slot] || ! model.instruments[(size_t) slot]->lib) return false; const auto was = model.instruments[(size_t) slot]; const auto& s = synthLibrary()[(size_t) was->lib->index]; const auto& sc = *patchLanguage ("sc"); juce::PluginDescription d; juce::String text;
+    if (s.user) { const auto f = UserSynths::folder().getChildFile (s.source); for (auto& x : findDefs (f.loadFileAsString())) if (x.name == s.name) text = x.code; if (text.isEmpty()) return false; ScForge::get().learn (text + "\n", s.original); d = PatchPlug::describe (sc, s.label, {}, true); }
+    else { for (auto& e : sc.examples()) if (e.instrument && (e.name == s.label || e.name.upToLastOccurrenceOf (" ", false, false) == s.label) && e.about.contains ("from " + s.source)) d = PatchPlug::describe (sc, e.name, e.name, true); if (d.name.isEmpty()) return false; }
+    nextKeep = 0; keepRecovery(); const int id = model.nextFx; std::array<float, kPlugKnobs> v {}; juce::String e; auto r = plugins.make (d, id, v, e); if (! r) return false; auto* plug = plugins.patch (id); if (plug == nullptr) return false; if (s.user) { plug->load (text + "\n", s.label, {}, false); if (auto again = plugins.relist (id, *r, v)) r = again; }
+    for (size_t i = 0; i < s.params.size() && i < was->lib->v.size(); ++i) for (int k = 0; k < plug->knobCount(); ++k) if (plug->knob (k).id == s.params[i].name.replaceCharacter ('-', '_')) { const float x = plug->knob (k).knob (s.params[i].value (was->lib->v[i])); plug->setKnob (k, x); for (size_t n = 0; n < r->knobs.size(); ++n) if (r->knobs[n].id == plug->knob (k).id) v[n] = x; }
+    auto i = std::make_shared<Instrument> (*was); i->lib = nullptr; i->plugin = r; i->plugId = id; i->plugV = v; i->oneShot = false;
+    edit ([&] (Song& x) { x.newFx (fxPlugin); x.instruments[(size_t) slot] = i; }); selectInstrument (slot); plugins.open (id, i->name); return true;
 }
 void Processor::addPluginEffect (const juce::PluginDescription& d, int t, int c)
 {
@@ -103,13 +116,18 @@ void Processor::editInstrument (int i, const std::function<void (Instrument&)>& 
 void Processor::replaceSong (std::shared_ptr<Song> s)
 { ++songsOpened; if (plugins.enabled) { model = plugins.withStates (model); plugins.forget(); }
     engine.stop(); setHushed (false); codeTried = false; wanted.clear(); for (int c = 0; c < kCodeChannels; ++c) for (int r = 0; r < kCodeRows; ++r) if (code.cells[(size_t) c][(size_t) r] != CodeBridge::stopped) code.stop (c, r);
-    engine.seqPos = 0; engine.editPattern = 0; ui.line = 0;
+    engine.seqPos = 0; engine.editPattern = 0; ui.line = 0; openKeys (-1, -1);
     edit ([&] (Song& m) { m = *s; });
 }
 
 void Processor::selectTrack (int t) { if (! model.has (t)) return; ui.master = false; ui.groupOpen = false; ui.track = t; engine.midiTrack = ui.track; sendChangeMessage(); }
-void Processor::selectInstrument (int i) { ui.inst = juce::jlimit (0, kMaxInst - 1, i); engine.currentInst = ui.inst; const auto* x = ui.inst < (int) model.instruments.size() ? model.instruments[(size_t) ui.inst].get() : nullptr; if (engine.keysInst != ui.inst) openKeys (x ? x->fromRack : -1, x && x->fromRack >= 0 ? ui.inst : -1); sendChangeMessage(); }
-void Processor::openKeys (int rack, int inst) { engine.keysRack = inst >= 0 ? rack : -1; engine.keysInst = inst; routeKeyboards(); }
+void Processor::selectInstrument (int i)
+{
+    ui.inst = juce::jlimit (0, kMaxInst - 1, i); const auto* x = ui.inst < (int) model.instruments.size() ? model.instruments[(size_t) ui.inst].get() : nullptr; const int on = engine.keysInst;
+    if (x && x->fromRack >= 0) openKeys (x->fromRack, ui.inst); else if (on >= 0 && ui.inst != on && ui.inst != engine.keysRack) openKeys (-1, -1); else openKeys (engine.keysRack, on); sendChangeMessage();
+}
+// Keys: one pad's sound, played as notes by every controller, while its rack stays in view. On until it is switched off or something else is chosen.
+void Processor::openKeys (int rack, int inst) { engine.keysRack = inst >= 0 ? rack : -1; engine.keysInst = inst; engine.currentInst = inst >= 0 && ui.inst == rack ? inst : ui.inst; routeKeyboards(); }
 
 int Processor::addInstrument (InstPtr p)
 {
@@ -203,7 +221,8 @@ void Processor::findKeyboards()
 }
 void Processor::routeKeyboards()
 {
-    for (auto& b : boards) { int t = -1, k = -1; if (const auto* x = b.name.isNotEmpty() ? model.boardOf (b.name) : nullptr; x && model.has (x->track) && (x->inst < 0 || (x->inst < (int) model.instruments.size() && model.instruments[(size_t) x->inst]))) { t = x->track; k = x->inst; } b.pads = b.name.containsIgnoreCase ("MPD") || b.name.containsIgnoreCase ("LPD8") || (t >= 0 && k >= 0 && k == engine.keysRack); if (t >= 0 && k >= 0 && k == engine.keysRack && engine.keysInst >= 0) k = engine.keysInst; b.inst = k; b.track = t; }
+    for (auto& b : boards) { int t = -1, k = -1; if (const auto* x = b.name.isNotEmpty() ? model.boardOf (b.name) : nullptr; x && model.has (x->track) && (x->inst < 0 || (x->inst < (int) model.instruments.size() && model.instruments[(size_t) x->inst]))) { t = x->track; k = x->inst; } const bool isMpd = b.name.containsIgnoreCase ("MPD") || b.name.containsIgnoreCase ("LPD8"); b.pads = isMpd || (t >= 0 && k >= 0 && k == engine.keysRack);
+        if (engine.keysInst >= 0 && t >= 0 && k >= 0 && (k == engine.keysRack || isMpd)) k = engine.keysInst; /* Keys is on: it plays that, whatever it is kept on */ else if (t >= 0 && k >= 0 && k != ui.inst && ! byHand (b.name)) if (const auto& v = model.instruments; isMpd && ui.inst < (int) v.size() && v[(size_t) ui.inst] && v[(size_t) ui.inst]->rack) k = ui.inst; /* a rack took it by itself: so another one in view does too */ b.inst = k; b.track = t; }
 }
 // What the last note from outside was, and where it went.
 juce::String Processor::midiText()
@@ -214,14 +233,15 @@ juce::String Processor::midiText()
         return "from " + hostName() + "  " + juce::MidiMessage::getMidiNoteName (hostNote, true, true, 4) + " > " + (have ? model.instruments[(size_t) i]->name : juce::String ("empty slot")) + " on " + juce::String (model.posOf (ui.track) + 1);
     }
     if (! busyMidi.isEmpty()) return busyMidi.joinIntoString (", ") + " is in use by another program"; juce::uint32 last = 0; const Keyboard* b = nullptr; for (auto& x : boards) if (x.name.isNotEmpty() && x.at > last) { last = x.at; b = &x; } if (b == nullptr) return {};
-    const int t = b->track >= 0 ? b->track.load() : ui.track, i = b->track >= 0 && b->inst >= 0 ? b->inst.load() : ui.inst; const bool have = i < (int) model.instruments.size() && model.instruments[(size_t) i]; midiLit = juce::Time::getMillisecondCounter() - last < 200;
+    const int t = b->track >= 0 ? b->track.load() : ui.track, i = b->track >= 0 && b->inst >= 0 ? b->inst.load() : engine.currentInst.load(); const bool have = i < (int) model.instruments.size() && model.instruments[(size_t) i]; midiLit = juce::Time::getMillisecondCounter() - last < 200;
     return b->name + " " + juce::MidiMessage::getMidiNoteName (b->note, true, true, 4) + " > " + (have ? model.instruments[(size_t) i]->name : juce::String ("empty slot")) + " on " + juce::String (model.posOf (t) + 1) + (b->track >= 0 ? "  (kept there: Sound > Controllers)" : "");
 }
 juce::StringArray Processor::keyboards() const { juce::StringArray n; for (auto& b : boards) if (b.name.isNotEmpty()) n.addIfNotAlreadyThere (b.name); return n; }
-void Processor::claimKeyboard (const juce::String& name, int t, int inst) { edit ([&] (Song& s) { std::erase_if (s.boards, [&] (auto& b) { return b.name == name; }); if (t >= 0) s.boards.push_back ({ name, t, inst }); }); }
+bool Processor::byHand (const juce::String& name) const { const auto* b = model.boardOf (name); return b != nullptr && b->byHand; }
+void Processor::claimKeyboard (const juce::String& name, int t, int inst, bool hand) { edit ([&] (Song& s) { std::erase_if (s.boards, [&] (auto& b) { return b.name == name; }); if (t >= 0) s.boards.push_back ({ name, t, inst, hand }); }); }
 void Processor::claimPads (int inst)
 {
-    for (auto& n : keyboards()) if (n.containsIgnoreCase ("MPD") || n.containsIgnoreCase ("LPD8")) { if (model.boardOf (n) == nullptr) return claimKeyboard (n, ui.track, inst); }
+    for (auto& n : keyboards()) if (n.containsIgnoreCase ("MPD") || n.containsIgnoreCase ("LPD8")) { if (model.boardOf (n) == nullptr) return claimKeyboard (n, ui.track, inst, false); }
 }
 
 void Processor::configureStandalone()
@@ -684,7 +704,7 @@ void Processor::recordNote (const NoteEvent& n)
 {
     if (n.stepInput) return stepNote (n); chordKeys.clear();
     if (n.pattern >= (int) model.patterns.size()) return;
-    const int inst = n.inst >= 0 ? n.inst : ui.inst;
+    const int inst = n.inst >= 0 ? n.inst : engine.currentInst.load();
     const auto ip = inst < (int) model.instruments.size() ? model.instruments[(size_t) inst] : nullptr;
     if (! n.on && (! ui.recordOffs || ! ip || ! ip->stopsOnRelease())) return; // one-shots need no note-offs
     if (! n.on && ip->rack) if (const int k = ip->rack->padFor (n.note); k < 0 || ip->rack->pads[(size_t) k].mode != padGate) return;
@@ -739,13 +759,13 @@ void Processor::stepNote (const NoteEvent& n)
     const bool first = chordKeys.empty(); if (! ui.chord && n.track == ui.track) { chordKeys.clear(); return insertAtCursor (n.note, n.vel); }
     if (n.pattern >= (int) model.patterns.size()) return; if (first || ! ui.chord) pushUndo(); auto p = std::make_shared<Pattern> (*model.patterns[(size_t) n.pattern]); auto& pt = p->tracks[(size_t) n.track]; const int line = juce::jlimit (0, p->lines - 1, ui.line), cols = model.tracks[(size_t) n.track].cols;
     int c = first && n.track == ui.track ? std::min (ui.sub / 7, cols - 1) : pt.columnFor (line, n.note, 0, cols); if (c == cols) addColumn (n.track);
-    pt.cell (line, c) = { n.note, n.inst >= 0 ? n.inst : ui.inst, n.vel, 0 }; model.patterns[(size_t) n.pattern] = p; if (ui.chord) chordKeys.insert (n.note); else ui.line = (line + ui.step) % p->lines; publish();
+    pt.cell (line, c) = { n.note, n.inst >= 0 ? n.inst : engine.currentInst.load(), n.vel, 0 }; model.patterns[(size_t) n.pattern] = p; if (ui.chord) chordKeys.insert (n.note); else ui.line = (line + ui.step) % p->lines; publish();
 }
 
 void Processor::insertAtCursor (int note, int vel)
 {
     const int col = std::min (ui.sub / 7, model.tracks[(size_t) ui.track].cols - 1), line = juce::jlimit (0, pattern().lines - 1, ui.line);
-    editTrack (ui.track, [&] (PatternTrack& t, int) { t.cell (line, col) = note == kOff ? Cell { kOff, -1, -1, 0 } : Cell { note, ui.inst, vel, 0 }; });
+    editTrack (ui.track, [&] (PatternTrack& t, int) { t.cell (line, col) = note == kOff ? Cell { kOff, -1, -1, 0 } : Cell { note, engine.currentInst.load(), vel, 0 }; });
     ui.line = (line + ui.step) % pattern().lines;
 }
 
@@ -830,6 +850,7 @@ static void eachPadCode (const Song& s, const std::function<void (int, int, cons
 void Processor::allow (const juce::String& text) { if (allowed (text)) return; auto k = juce::StringArray::fromTokens (settings().getValue ("allowedCode"), " ", ""); k.add (fingerprint (text)); if (k.size() > 3000) k.removeRange (0, 500); settings().setValue ("allowedCode", k.joinIntoString (" ")); padsDirty = true; }
 void Processor::feedSynths()
 {
+    if (auto& f = ScForge::get(); f.wants()) { if (code.state == CodeBridge::off) startCode(); f.poll (code, juce::Time::getMillisecondCounter()); }
     const bool ready = code.state == CodeBridge::ready, start = ready && ! synthsStarted; synthsStarted = ready; if (mySynths.poll (code, start)) { takeSynths (std::exchange (mySynths.fresh, {})); padState = -1; sendChangeMessage(); } // pads may have been waiting for one of them
     if (mySynths.pending() && ! codeTried && code.state == CodeBridge::off) startCode(); // only SuperCollider can read them
 }

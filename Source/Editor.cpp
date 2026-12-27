@@ -1239,7 +1239,7 @@ void SamplerView::filesDropped (const juce::StringArray& fs, int x, int y)
 }
 void SamplerView::load()
 {
-    chooser = std::make_unique<juce::FileChooser> ("Load samples", juce::File(), "*.wav;*.aif;*.aiff;*.flac;*.ogg;*.mp3");
+    chooser = std::make_unique<juce::FileChooser> ("Load samples", juce::File(), audioWildcard());
     chooser->launchAsync (juce::FileBrowserComponent::openMode | juce::FileBrowserComponent::canSelectFiles | juce::FileBrowserComponent::canSelectMultipleItems, [this] (const juce::FileChooser& c)
     {
         bool first = true;

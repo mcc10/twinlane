@@ -46,7 +46,7 @@ bool describeDef (const juce::MemoryBlock& b, LibSynth& o)
         if (l == "freq") o.freq = at; else if (l == "note" || l == "midinote") o.note = at; else if (l == "amp") { o.amp = at; level = std::abs (v[(size_t) at]); } else if (l == "pan") o.pan = at; else if (l == "out" || l == "outbus" || l == "bus") o.out = at; else if (l == "gate") o.gate = at;
         else if (size == 1 && o.params.size() < 44) { LibParam q; q.name = name; q.label = nice (name); q.index = at; range (q, v[(size_t) at]); o.params.push_back (q); }
     }
-    o.gain = juce::jlimit (0.05f, 4.0f, (level > 0 ? level : 0.5f) / 0.63f); o.def = b; return true; // an ordinary hit plays it at the level you wrote
+    o.gain = juce::jlimit (0.01f, 24.0f, (level > 0 ? level : 0.5f) / 0.63f); o.def = b; return true; // an ordinary hit plays it at the level you wrote
 }
 int addUserSynth (const String& name, const juce::MemoryBlock& def, const String& source)
 {

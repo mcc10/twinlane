@@ -93,7 +93,7 @@ RackView::Card::Card (RackView& r, int slot) : rack (r), id (slot)
         n->name = name; n->colour = k == kMix ? col::play : colourOf (s->type); n->reset = makeFx (s->type, 0).v[(size_t) k]; n->text = [&p, key] (float v) { return p.keyText (key, v); };
         n->onTouch = [&p, key] (bool d) { p.touch (p.ui.track, key, d); }; n->onChange = [&p, key] (float v) { p.setParam (p.ui.track, key, v); }; n->onMenu = [this, key] { rack.automate (key); };
         n->centred = std::abs (n->reset - 0.5f) < 0.001f && n->text (0.5f).startsWithChar ('0');
-        if (k != kMix && s->type != fxPlugin && k < (int) fxSpec (s->type).knobs.size()) n->steps = fxSpec (s->type).knobs[(size_t) k].steps; n->getProperties().set ("k", k); addAndMakeVisible (*n); knobs.push_back (std::move (n));
+        if (k != kMix && s->type != fxPlugin && k < (int) fxSpec (s->type).knobs.size()) n->steps = fxSpec (s->type).knobs[(size_t) k].steps; if (k != kMix && s->type == fxPlugin && s->plugin) if (auto* q = r.p.plugins.patch (s->id)) { const int at = k < 7 ? k : k - 1; if (at < (int) s->plugin->knobs.size()) for (int z = 0; z < q->knobCount(); ++z) if (q->knob (z).id == s->plugin->knobs[(size_t) at].id && q->knob (z).choices.size() > 1) n->steps = q->knob (z).steps; } n->getProperties().set ("k", k); addAndMakeVisible (*n); knobs.push_back (std::move (n));
     };
     if (s->type == fxEq10)
     {

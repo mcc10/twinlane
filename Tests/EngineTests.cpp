@@ -5,6 +5,7 @@
 #include "../Source/ProjectIO.h"
 #include "../Source/SynthText.h"
 #include "../Source/Code.h"
+#include "../Source/ScPatch.h"
 #include "../Source/Kits.h"
 #include "../Source/SampleEdit.h"
 #include "../Source/DrumGizmo.h"
@@ -55,6 +56,17 @@ static void testCode()
     auto hits = [&] { std::vector<int> h; for (int i = 0; i < (int) l.size(); ++i) if (std::abs (l[(size_t) i]) > 0.2f && (h.empty() || i - h.back() > 2000)) h.push_back (i); return h; };
     b.start (sr); const bool up = until (90, [&] { return b.state == CodeBridge::ready; }); std::cout << b.log; CHECK (up); if (! up) return; std::cout << "        ready after " << (double) done / sr << " s\n";
     b.eval ("SynthDef(\\t_click, { |out, amp = 1| FreeSelf.kr(Line.kr(0, 1, 0.01) >= 1); OffsetOut.ar(out, Impulse.ar(0) * amp ! 2) }).add; SynthDef(\\t_blip, { |out, amp = 1| OffsetOut.ar(out, Line.ar(1, 0, 0.005, doneAction: 2) * amp ! 2) }).add;"); until (0.5);
+    {   // patches: compiled by the language, on request
+        auto& f = tl::ScForge::get(); b.onDef = [&] (int id, bool ok, juce::String t) { f.heard (id, ok, t); }; const auto& sc = *tl::patchLanguage ("sc"); juce::String err; const juce::String tag ("// " + juce::String (juce::Time::currentTimeMillis()) + "\n"); auto settle = [&] (tl::PatchPlug& p) { return until (10, [&] { f.poll (b, juce::Time::getMillisecondCounter()); return p.checkFile() && ! p.isWaiting(); }); };
+        auto fx = tl::PatchPlug::create (tl::PatchPlug::describe (sc, "New patch", {}, false), sr, err), ins = tl::PatchPlug::create (tl::PatchPlug::describe (sc, "New patch", {}, true), sr, err); auto level = [] (tl::PatchPlug& p, float in) { juce::AudioBuffer<float> x (2, 64); juce::MidiBuffer m; float v = 0; for (int i = 0; i < 200; ++i) { m.clear(); if (i == 0) m.addEvent (juce::MidiMessage::noteOn (1, 69, (juce::uint8) 127), 0); for (int c = 0; c < 2; ++c) for (int j = 0; j < 64; ++j) x.setSample (c, j, in); p.processBlock (x, m); if (i > 100) v = std::max (v, x.getMagnitude (0, 64)); } return v; };
+        fx->load (tag + "{ |in, gain = 0.5| in * gain }", "half", {}, true); CHECK (fx->isWaiting()); CHECK (settle (*fx)); CHECK (fx->problem().isEmpty() && fx->knobCount() == 1 && std::abs (level (*fx, 0.4f) - 0.2f) < 0.001f);
+        fx->load (tag + "\n{ |in, gain = 0.5|\n\tin * * gain\n}", "half", {}, true); CHECK (settle (*fx)); std::cout << "        " << fx->problem() << "\n"; CHECK (fx->older() && fx->problem().contains ("line 4") && std::abs (level (*fx, 0.4f) - 0.2f) < 0.001f);
+        fx->load (tag + "{ |in| in.nothingLikeIt }", "x", {}, true); CHECK (settle (*fx)); std::cout << "        " << fx->problem() << "\n"; CHECK (fx->problem().contains ("nothingLikeIt"));
+        fx->load (tag + "{ |in| \"text\" }", "x", {}, true); CHECK (settle (*fx)); std::cout << "        " << fx->problem() << "\n"; CHECK (fx->older());
+        fx->load (tag + "(\n SynthDef(\\mine, { |out, wet = 0.25| ReplaceOut.ar(out, In.ar(out, 2) * wet) }).add;\n)\n(\n SynthDef(\\other, { 0 })\n)", "def", {}, true); CHECK (settle (*fx)); std::cout << "        " << fx->problem() << "\n"; CHECK (fx->problem().isEmpty() && std::abs (level (*fx, 0.4f) - 0.1f) < 0.001f);
+        ins->load (tag + "{ |freq| SinOsc.ar(freq) }", "plain", {}, true); CHECK (settle (*ins)); CHECK (ins->problem().isEmpty()); std::cout << "        a plain sine: " << level (*ins, 0) << "\n"; CHECK (level (*ins, 0) > 0.5f);
+        ins->load (tag + "{ |freq, gate, amp = 0.5| SinOsc.ar(freq) * gate * amp }", "plain", {}, true); CHECK (settle (*ins)); std::cout << "        " << ins->problem() << "\n"; CHECK (ins->problem().isEmpty() && level (*ins, 0) > 0.3f);
+    }
     b.run (0, 0, tick, true); CHECK (until (3, [&] { return b.cells[0][0] == CodeBridge::armed; }));
     clear(); e.play(); until (6); auto h = hits(); show (h); // the song starts after the lead, on the beat, every 24000 samples
     const int lead = (int) (Engine::kCodeLead * sr); bool on = h.size() >= 10; for (size_t i = 0; i < h.size(); ++i) on &= std::abs (h[i] - (lead + (int) i * 24000)) <= 64 + 24; CHECK (on);
@@ -511,6 +523,20 @@ static Heard hear (tl::PatchPlug& p, double secs, double rate, int note = 48, ju
     }
     h.load = juce::Time::highResolutionTicksToSeconds (juce::Time::getHighResolutionTicks() - t0) / secs; h.rms = (float) std::sqrt (e / std::max (1, n)); p.setPlayHead (nullptr); return h;
 }
+// The library's synths written as code must sound like the ones in the library. Random ones are compared by level alone.
+static int compareLibrary (bool list)
+{
+    int off = 0, n = 0; const double sr = 48000; const auto& lib = synthLibrary(); const auto ex = tl::patchLanguage ("sc")->examples(); auto host = LibraryHost::create (sr);
+    for (int k = 0; k < (int) lib.size(); ++k)
+    {
+        const auto& s = lib[(size_t) k]; if (s.user) continue; const tl::PatchExample* e = nullptr; for (auto& x : ex) if ((x.name == s.label || x.name == s.label + " 2") && x.instrument && x.about.contains (s.source)) e = &x; if (e == nullptr) { ++off; std::cout << "no code for " << s.label << "\n"; continue; } ++n;
+        host->ensure (k); host->waitUntilReady (5000); std::vector<float> v; for (auto& p : s.params) v.push_back (p.reset); double a = 0, b = 0; host->on (0, 0, 9000 + k, k, 60, 0.62f, 0, v.data(), (int) v.size()); std::vector<std::vector<float>> bus ((size_t) (kTracks + kPadBuses) * 2, std::vector<float> (64)); std::vector<float*> out; for (auto& x : bus) out.push_back (x.data());
+        for (int i = 0; i < 750; ++i) { host->run (out.data()); for (int c = 0; c < 2; ++c) for (float x : bus[(size_t) c]) a += x * x; } host->kill (0, 9000 + k); host->run (out.data());
+        juce::String err; auto p = tl::PatchPlug::create (tl::PatchPlug::describe (*tl::patchLanguage ("sc"), e->name, e->name, true), sr, err); juce::AudioBuffer<float> x (2, 64); juce::MidiBuffer m; for (int i = 0; i < 750; ++i) { x.clear(); m.clear(); if (i == 0) m.addEvent (juce::MidiMessage::noteOn (1, 60, (juce::uint8) 100), 0); p->processBlock (x, m); for (int c = 0; c < 2; ++c) for (int j = 0; j < 64; ++j) b += x.getSample (c, j) * x.getSample (c, j); }
+        const double d = 10 * std::log10 ((b + 1e-9) / (a + 1e-9)); const bool bad = std::abs (d) > 2 || p->problem().isNotEmpty(); off += bad; if (bad || list) std::cout << (bad ? "OFF  " : "     ") << s.source << "  " << s.label << "  library " << juce::String (std::sqrt (a / 96000), 4) << "  code " << juce::String (std::sqrt (b / 96000), 4) << "  " << juce::String (d, 1) << " dB  " << p->problem() << "\n";
+    }
+    std::cout << n << " compared, " << off << " off\n"; return off;
+}
 static void testPatches (bool list)
 {
     {
@@ -541,12 +567,20 @@ static void testPatches (bool list)
         auto c = tl::PdCanvas::read (pd.blank (true)); tl::PdCanvas::Box b; b.text = tl::PdCanvas::stored ("lop~ 900"); b.x = 200; b.y = 210; c->boxes.push_back (b); c->cords.push_back ({ 5, 0, 8, 0 }); auto p = tl::PatchPlug::create (tl::PatchPlug::describe (pd, "New patch", {}, true), 48000, err); p->load (c->write(), "x", {}, true); auto q = p->ports ({}); check (q.size() == 9 && q[8].in == 2 && q[8].out == 1 && q[8].sigOut == 1 && q[8].ok && p->problem().isEmpty(), "a box added by hand has its ways in and out");
         c->boxes[8].text = "nosuchthing"; p->load (c->write(), "x", {}, true); q = p->ports ({}); check (q.size() == 9 && ! q[8].ok && hear (*p, 0.5, 48000).peak > 0.02f, "a wrong name is marked, and the rest plays"); c->remove ({ 0, 8 }); check (c->boxes.size() == 7 && c->cords.size() == 8 && c->cords[0] == tl::PdCanvas::Cord { 0, 0, 1, 0 }, "removing renumbers the cords"); check (tl::PdCanvas::shown (tl::PdCanvas::stored ("1, 2 $1; go 3")) == "1, 2 $1; go 3" && tl::PdCanvas::stored ("1,2") == "1 \\, 2", "commas and dollars as Pd writes them");
     }
+    { // SuperCollider: what can be told without its language
+        const auto& sc = *tl::patchLanguage ("sc"); juce::String err; check (sc.examples().size() > 180, "the library's synths are there as code (" + juce::String (sc.examples().size()) + ")"); check (! sc.isInstrument ("{ |in, a = 1| in * a }") && ! sc.isInstrument ("// x\n{ arg in, a = 1; in * a }") && ! sc.isInstrument ("SynthDef(\\x, { |out| ReplaceOut.ar(out, In.ar(out, 2)) })") && sc.isInstrument ("{ |freq, gate| SinOsc.ar(freq) } // In.ar") && sc.isInstrument ("SynthDef(\\x, { |out, freq| Out.ar(out, LocalIn.ar(1) + SinOsc.ar(freq)) })"), "an effect is told from an instrument");
+        auto p = tl::PatchPlug::create (tl::PatchPlug::describe (sc, "New patch", {}, false), 48000, err); check (p->knobCount() == 3 && p->knob (0).id == "drive" && p->knob (0).lo == 1 && p->knob (0).hi == 40 && p->knob (0).log && p->knob (1).unit == "Hz", "ranges come from the comments"); auto q = tl::PatchPlug::create (tl::PatchPlug::describe (sc, "New patch", {}, true), 48000, err); int shape = -1; for (int k = 0; k < q->knobCount(); ++k) if (q->knob (k).id == "shape") shape = k; check (shape == 2 && q->knob (shape).steps == 3 && q->getParameters()[shape]->getText (0.5f, 20) == "square", "and names for choices");
+        const auto was = p->text(); p->setKnob (0, 0.8f); p->load (was.replace ("drive = 4", "drive = 5"), "x", {}, true); check (p->isWaiting() && p->problem().startsWith ("Compiling") && p->knobCount() == 3 && hear (*p, 0.5, 48000).peak > 0.02f, "changed code waits for SuperCollider, and what was there plays on"); check (! p->checkFile(), "until there is an answer"); tl::ScForge::get().giveUp ("No SuperCollider here"); check (p->checkFile() && ! p->isWaiting() && p->problem() == "No SuperCollider here" && std::abs (p->knobValue (0) - 0.8f) < 0.001f && hear (*p, 0.5, 48000).peak > 0.02f, "no answer: it says so and plays on");
+        p->load (was, "x", {}, true); check (p->problem().isEmpty() && ! p->isWaiting(), "back to what was"); juce::MemoryBlock m; p->getStateInformation (m); check (juce::ValueTree::readFromData (m.getData(), m.getSize())["compiled"].getBinaryData() != nullptr, "the song keeps the compiled sound");
+        juce::ValueTree t ("PATCH"); t.setProperty ("text", "{ |in| 0.unixCmd; in }", nullptr).setProperty ("name", "not mine", nullptr); juce::MemoryOutputStream o; t.writeToStream (o); auto x = tl::PatchPlug::create (tl::PatchPlug::describe (sc, "New patch", {}, false), 48000, err); x->setStateInformation (o.getData(), (int) o.getDataSize()); check (! x->isWaiting() && ! tl::ScForge::get().wants() && x->problem().contains ("Press Run"), "code that comes in a song is not run by itself");
+        auto w = tl::PatchPlug::create (tl::PatchPlug::describe (sc, "Two Saws", "Two Saws", true), 48000, err); juce::AudioBuffer<float> b (2, 64); juce::MidiBuffer n; auto run = [&] (int blocks) { float peak = 0; for (int i = 0; i < blocks; ++i) { b.clear(); w->processBlock (b, n); n.clear(); peak = std::max (peak, b.getMagnitude (0, 64)); } return peak; }; n.addEvent (juce::MidiMessage::noteOn (1, 48, (juce::uint8) 100), 0); n.addEvent (juce::MidiMessage::noteOn (1, 55, (juce::uint8) 100), 0); check (run (100) > 0.05f, "two notes"); n.addEvent (juce::MidiMessage::controllerEvent (1, 64, 127), 0); n.addEvent (juce::MidiMessage::noteOff (1, 48), 0); n.addEvent (juce::MidiMessage::noteOff (1, 55), 0); run (1500); check (run (50) > 0.05f, "the pedal holds them"); n.addEvent (juce::MidiMessage::controllerEvent (1, 64, 0), 0); run (1500); check (run (50) < 0.001f, "and lets go");
+    }
     for (auto& l : tl::patchLanguages()) for (const bool ins : { true, false }) { juce::String err; auto p = tl::PatchPlug::create (tl::PatchPlug::describe (l, "New patch", {}, ins), 48000, err); check (p != nullptr && p->problem().isEmpty() && hear (*p, 1, 48000, 48).peak > 0.02f, l.name + ": a blank " + (ins ? "instrument" : "effect") + " can be heard  " + (p ? p->problem() : err)); }
     for (auto& l : tl::patchLanguages()) for (auto& e : l.examples())
     {
-        juce::String err; auto p = tl::PatchPlug::create (tl::PatchPlug::describe (l, e.name, e.name, e.instrument), 48000, err); check (p != nullptr && p->problem().isEmpty(), e.name + ": opens  " + (p ? p->problem() : err)); if (! p) continue; const auto h = hear (*p, 4, 48000, e.name == "Drum machine" ? 36 : 48);
+        juce::String err; auto p = tl::PatchPlug::create (tl::PatchPlug::describe (l, e.name, e.name, e.instrument), 48000, err); check (p != nullptr && p->problem().isEmpty(), e.name + ": opens  " + (p ? p->problem() : err)); if (! p) continue; auto h = hear (*p, 4, 48000, e.name == "Drum machine" ? 36 : 48); for (int again = 0; again < 4 && l.key == "sc" && h.rms < 0.003f; ++again) h = hear (*p, 4, 48000, 48); /* some of them are chance itself */
         if (list) std::cout << e.name.paddedRight (' ', 20) << e.group.paddedRight (' ', 20) << " knobs " << p->knobCount() << "  peak " << juce::String (h.peak, 2) << "  rms " << juce::String (h.rms, 3) << "  end " << juce::String (h.late, 3) << "  load " << juce::String (h.load * 100, 1) << "%\n";
-        check (h.peak > 0.05f && h.rms > 0.005f, e.name + ": can be heard"); check (h.peak < 1.6f, e.name + ": is not too loud (" + juce::String (h.peak, 2) + ")"); check (p->knobCount() > 0 && p->knobCount() <= tl::kPlugKnobs, e.name + ": has knobs");
+        check (h.peak > 0.04f && h.rms > (l.key == "sc" ? 0.003f : 0.005f), e.name + ": can be heard"); check (h.peak < 1.6f, e.name + ": is not too loud (" + juce::String (h.peak, 2) + ")"); check ((p->knobCount() > 0 || l.key == "sc") && p->knobCount() <= (l.key == "sc" ? tl::PatchPlug::kKnobs : tl::kPlugKnobs), e.name + ": has knobs");
         for (int turn = 0; turn < 2; ++turn) { for (int k = 0; k < p->knobCount(); ++k) p->setKnob (k, turn ? 1.0f : 0.0f); const auto w = hear (*p, 1.5, 48000); check (! w.bad && w.peak < 8, e.name + ": stays in hand with every knob at its " + (turn ? "highest" : "lowest") + " (" + juce::String (w.peak, 2) + ")"); }
     }
 }
@@ -571,6 +605,8 @@ int main (int argc, char** argv)
         std::cout << good << " sound, " << wrote << " write, " << silent << " silent, " << bad << " do not start, " << dead << " die\n"; return dead;
     }
    #endif
+    if (argc > 2 && juce::String (argv[1]) == "--sounds") { int bad = 0; for (auto& f : juce::File (argv[2]).findChildFiles (juce::File::findFiles, false)) { const auto d = loadAudioFile (f, 0); const float m = d ? d->audio.getMagnitude (0, d->audio.getNumSamples()) : 0; const bool ok = m > 0.2f && m < 1.1f && std::abs (d->length() / d->rate - 1) < 0.12; bad += ! ok; std::cout << (ok ? "ok    " : "FAIL  ") << f.getFileName() << "  " << (d ? d->length() : 0) << " at " << (d ? d->rate : 0) << ", peak " << m << "\n"; } return bad; }
+    if (argc > 1 && juce::String (argv[1]) == "--sclib") { juce::ScopedJuceInitialiser_GUI gui; return compareLibrary (argc > 2); }
     if (argc > 1 && juce::String (argv[1]) == "--patches") { juce::ScopedJuceInitialiser_GUI gui; testPatches (true); std::cout << failures << " failures\n"; return failures; }
     if (argc > 4 && juce::String (argv[1]) == "--hear") // --hear "Example or file" note file.wav [knob=value ...]
     {

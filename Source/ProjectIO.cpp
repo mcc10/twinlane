@@ -1,3 +1,4 @@
+#include <sndfile.h>
 #include "ProjectIO.h"
 #include "UserSynths.h"
 #include "Engine.h"
@@ -56,7 +57,7 @@ void saveSong (const Song& s, juce::OutputStream& out)
     for (int g = 0; g < kGroups; ++g) if (const auto& x = s.groups[(size_t) g]; x.used) root.appendChild (ValueTree ("GROUP").setProperty ("i", g, nullptr).setProperty ("name", x.name, nullptr).setProperty ("colour", x.colour, nullptr)
         .setProperty ("level", x.level, nullptr).setProperty ("mute", x.mute, nullptr).setProperty ("solo", x.solo, nullptr).setProperty ("folded", x.folded, nullptr), nullptr);
 
-    for (auto& b : s.boards) root.appendChild (ValueTree ("BOARD").setProperty ("name", b.name, nullptr).setProperty ("t", b.track, nullptr).setProperty ("i", b.inst, nullptr), nullptr);
+    for (auto& b : s.boards) root.appendChild (ValueTree ("BOARD").setProperty ("name", b.name, nullptr).setProperty ("t", b.track, nullptr).setProperty ("i", b.inst, nullptr).setProperty ("hand", b.byHand, nullptr), nullptr);
     for (auto& l : s.lfos)
     {
         ValueTree v ("LFO"); v.setProperty ("name", l.name, nullptr).setProperty ("on", l.on, nullptr).setProperty ("shape", lfoShapeText (l.shape), nullptr).setProperty ("shapeName", l.shape.name, nullptr).setProperty ("len", l.length, nullptr).setProperty ("hz", l.hz, nullptr).setProperty ("speed", l.speed, nullptr).setProperty ("amount", l.amount, nullptr).setProperty ("free", l.free, nullptr)
@@ -242,7 +243,7 @@ std::shared_ptr<Song> loadSong (juce::InputStream& in)
         else if (v.hasType ("GROUP")) { auto& x = s->groups[(size_t) juce::jlimit (0, kGroups - 1, (int) v["i"])]; x.used = true; x.name = v["name"].toString(); x.colour = v["colour"]; x.level = v["level"]; x.mute = v["mute"]; x.solo = v["solo"]; x.folded = v["folded"]; }
         else if (v.hasType ("MASTER")) { auto& m = s->master; m.level = juce::jlimit (0.0f, 1.0f, (float) v["level"]); m.codeLevel = juce::jlimit (0.0f, 1.0f, (float) v["code"]); m.mute = v["mute"]; loadCode (v, m.code); m.notebook = v["notebook"].toString(); m.doc = v["doc"]; for (auto x : v) if (x.hasType ("DOC")) m.docs.push_back ({ x["name"].toString(), x["text"].toString(), x["file"].toString(), (juce::int64) x["saved"], x.hasProperty ("channel") ? juce::jlimit (-1, kTracks - 1, (int) x["channel"]) : -1 }); }
         else if (v.hasType ("RETURN") && ri < kReturns) { auto& b = s->returns[(size_t) ri++]; b.level = v["level"]; b.mute = v["mute"]; }
-        else if (v.hasType ("BOARD") && s->boards.size() < 32) { if (const auto n = deviceName (v["name"].toString()); n.isNotEmpty() && s->boardOf (n) == nullptr) s->boards.push_back ({ n, juce::jlimit (0, kTracks - 1, (int) v["t"]), juce::jlimit (-1, kMaxInst - 1, (int) v["i"]) }); }
+        else if (v.hasType ("BOARD") && s->boards.size() < 32) { if (const auto n = deviceName (v["name"].toString()); n.isNotEmpty() && s->boardOf (n) == nullptr) s->boards.push_back ({ n, juce::jlimit (0, kTracks - 1, (int) v["t"]), juce::jlimit (-1, kMaxInst - 1, (int) v["i"]), (bool) v["hand"] }); }
         else if (v.hasType ("LFO") && s->lfos.size() < (size_t) kLfos)
         {
             Lfo l; auto num = [&] (const char* n, double d, double lo, double hi) { const double x = v.getProperty (n, d); return std::isfinite (x) ? juce::jlimit (lo, hi, x) : d; };
@@ -385,13 +386,26 @@ std::shared_ptr<Song> loadSong (juce::InputStream& in)
     return s;
 }
 
-juce::String audioWildcard() { juce::AudioFormatManager fm; fm.registerBasicFormats(); return fm.getWildcardForAllFormats(); }
+static const char* const kMoreSounds = ".aifc;.w64;.rf64;.caf;.au;.snd;.voc;.iff;.8svx;.svx;.sf;.paf;.xi;.wve;.sds;.avr;.sd2"; // read by libsndfile
+juce::String audioWildcard() { juce::AudioFormatManager fm; fm.registerBasicFormats(); juce::StringArray all = juce::StringArray::fromTokens (fm.getWildcardForAllFormats(), ";", ""); for (auto& e : juce::StringArray::fromTokens (kMoreSounds, ";", "")) all.addIfNotAlreadyThere ("*" + e); return all.joinIntoString (";"); }
 
+static SamplePtr loadOther (const juce::File& f, double maxSeconds)
+{
+    juce::FileInputStream in (f); if (! in.openedOk()) return nullptr; SF_VIRTUAL_IO io {}; io.get_filelen = [] (void* u) { return (sf_count_t) static_cast<juce::FileInputStream*> (u)->getTotalLength(); }; io.tell = [] (void* u) { return (sf_count_t) static_cast<juce::FileInputStream*> (u)->getPosition(); }; io.write = [] (const void*, sf_count_t, void*) { return (sf_count_t) 0; };
+    io.seek = [] (sf_count_t to, int from, void* u) { auto* s = static_cast<juce::FileInputStream*> (u); s->setPosition (from == SEEK_CUR ? s->getPosition() + to : from == SEEK_END ? s->getTotalLength() + to : to); return (sf_count_t) s->getPosition(); }; io.read = [] (void* d, sf_count_t n, void* u) { return (sf_count_t) static_cast<juce::FileInputStream*> (u)->read (d, (int) n); };
+    SF_INFO info {}; auto* s = sf_open_virtual (&io, SFM_READ, &info, &in); if (s == nullptr) return nullptr; SamplePtr done; auto len = (juce::int64) info.frames; if (maxSeconds > 0) len = std::min (len, (juce::int64) (maxSeconds * info.samplerate));
+    if (len >= 2 && len <= (juce::int64) 1 << 28 && info.samplerate > 0 && info.channels > 0 && info.channels <= 64)
+    {
+        auto d = std::make_shared<SampleData>(); const int chans = std::min (2, info.channels); d->audio.setSize (chans, (int) len); d->audio.clear(); std::vector<float> part ((size_t) (4096 * info.channels)); for (int at = 0; at < len;) { const auto got = (int) sf_readf_float (s, part.data(), std::min<sf_count_t> (4096, len - at)); if (got <= 0) break; for (int c = 0; c < chans; ++c) for (int i = 0; i < got; ++i) d->audio.setSample (c, at + i, part[(size_t) (i * info.channels + c)]); at += got; }
+        d->rate = info.samplerate; d->name = f.getFileNameWithoutExtension(); d->buildPeaks(); done = d;
+    }
+    sf_close (s); return done;
+}
 SamplePtr loadAudioFile (const juce::File& f, double maxSeconds)
 {
     juce::AudioFormatManager fm; fm.registerBasicFormats();
     std::unique_ptr<juce::AudioFormatReader> r (fm.createReaderFor (f));
-    if (! r || r->lengthInSamples < 2 || r->sampleRate <= 0) return nullptr;
+    if (! r || r->lengthInSamples < 2 || r->sampleRate <= 0) return loadOther (f, maxSeconds);
     const auto len = maxSeconds > 0 ? std::min (r->lengthInSamples, (juce::int64) (maxSeconds * r->sampleRate)) : r->lengthInSamples;
     if (len > (juce::int64) 1 << 28) return nullptr;
     auto d = std::make_shared<SampleData>();

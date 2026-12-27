@@ -6,12 +6,36 @@ var channels = 33, master = 32, fxRow = 12, beatsPerBar = 4;
 var outs = channels * 2, ins = outs + 2;                 // the first pair of inputs is the audio input
 var chans, shared = Environment.new, pool = IdentityDictionary.new, defCount = 0;
 var epoch = -1, running = false, quantBars = 1, masterGroup, options, tell, evalCode, make, prepare, start, launch;
-var setClock, dest, route, stop, applyFx, busOf, dryOf, makeGroups, regionOf, receive, cue, hush, hushes, busy = false, terms = IdentityDictionary.new, termGroup, evalIn, termsOff = 0, sortFx;
+var setClock, portal, dest, route, stop, applyFx, busOf, dryOf, makeGroups, regionOf, receive, cue, hush, hushes, busy = false, terms = IdentityDictionary.new, termGroup, evalIn, termsOff = 0, sortFx;
 
 // Channel 32 is the master and sits on outputs 0 and 1, so a plain { }.play goes there.
 dest = { |c| chans[c][\to] ? c };                         // the channel a strip's clips play through
 busOf = { |c| if(c == master) { 0 } { c * 2 + 2 } };
 dryOf = { |c| outs + 2 + busOf.(c) };
+
+// A patch: { |in, cutoff = 800| ... } is an effect, { |freq, gate, amp| ... } an instrument, and a SynthDef is taken as it is.
+portal = { |f|
+	var names, fx, gate = { |names|                       // the function's own gate, if it has one: a second of the same name would never hear a note
+		var def = UGen.buildSynthDef, own = def.allControlNames.detect { |c| c.name == \gate }, from;
+		if(own.isNil) { \gate.kr(1) } { from = def.children.detect { |u| u.isKindOf(Control) and: { own.index >= u.specialIndex } and: { own.index < (u.specialIndex + u.channels.size) } }; from.channels[own.index - from.specialIndex] }
+	};
+	case { f.isKindOf(SynthDef) } { f } { f.isKindOf(Function).not } { Error("This has to be a function, { |in| ... } or { |freq, gate, amp| ... }, or a SynthDef").throw } {
+		names = (f.def.argNames ? []).asArray; fx = [\in, \input].includes(names[0]);
+		SynthDef(\tl_patch, {
+			var sig = SynthDef.wrap(f, nil, if(fx) { [In.ar(2, 2)] } { [] }), all, free;
+			if(sig.isKindOf(SimpleNumber) or: { sig.isNil }) { Error("The last line has to be the sound").throw };
+			all = sig.asArray.flat; if(all.any { |x| x.isUGen.not and: { x.isKindOf(SimpleNumber).not } }) { Error("The last line has to be the sound").throw };
+			free = all.any { |x| x.isUGen and: { x.canFreeSynth } };
+			all = all.collect { |x| case { x.isKindOf(SimpleNumber) } { DC.ar(x) } { x.rate == \audio } { x } { K2A.ar(x) } };
+			sig = if(all.size == 1) { all ++ all } { 2.collect { |i| all.select { |x, k| (k % 2) == i }.sum } };
+			if(fx.not) {
+				if(names.includes(\amp).not and: { names.includesAny([\vel, \velocity]).not }) { sig = sig * \tl_vel.kr(0.5) };
+				if(free.not) { sig = sig * Linen.kr(gate.(names), 0.005, 1, 0.1, 2) };
+			};
+			Out.ar(0, sig);
+		})
+	}
+};
 
 // Lines that start with @tl are for Twinlane, not for the reader.
 tell = { |what, c, row, text = ""| ("@tl % % % %".format(what, c, row, text.asString.split(Char.nl)[0])).postln };
@@ -369,6 +393,13 @@ make = {
 			try { def = func.value; if(def.isKindOf(SynthDef).not) { Error("This is not a SynthDef").throw }; def.add; File.use(m[2].asString, "wb", { |f| f.write(def.asBytes) }) } { |e| err = e.errorString.replace("ERROR: ", ""); e.reportError };
 		};
 		tell.(if(err.isNil) { "def" } { "deferror" }, id, 0, err ? "");
+	});
+	receive.('/tl/patch', { |m|                         // a function or a SynthDef from a patch window, compiled for Twinlane's own server
+		var err, def, func = File.readAllString(m[1].asString).compile;
+		if(func.isNil) { err = "Syntax error" } {
+			try { def = portal.(func.value); def.name = "tl_patch"; File.use(m[2].asString, "wb", { |f| f.write(def.asBytes) }) } { |e| err = e.errorString.replace("ERROR: ", ""); e.reportError };
+		};
+		tell.(if(err.isNil) { "def" } { "deferror" }, m[0], 0, err ? "");
 	});
 	receive.('/tl/sample', { |m|                        // name, path, frames, rate, channels, start, end, slices...
 		var name = m[0], old = pool[name], smp;

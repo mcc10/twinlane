@@ -6,7 +6,7 @@
 // automated, and they are saved with the song. PdPatch.cpp runs Pure Data. PatchView.cpp is their window.
 namespace tl
 {
-struct PatchKnob { juce::String id, name, unit; float lo = 0, hi = 1, start = 0; int steps = 0; bool log = false; float value (float knob) const, knob (float value) const; };
+struct PatchKnob { juce::String id, name, unit; float lo = 0, hi = 1, start = 0; int steps = 0; bool log = false; juce::StringArray choices; /* the names of the steps, if they have any */ float value (float knob) const, knob (float value) const; };
 struct PatchExample { juce::String name, group, about, text; bool instrument = false; }; // built in
 
 // One running copy of a patch in its language's engine. Made on the message thread, run on the audio thread.
@@ -16,7 +16,7 @@ struct PatchCore
     virtual void run (float* l, float* r, int n) = 0; virtual void midi (int status, int a, int b) = 0; virtual void set (int knob, float value) = 0; virtual void time (double bpm, double beat, bool playing) = 0; virtual juce::String printed() const { return {}; } // what it wrote, when its language writes
     // What an editor of boxes asks: the ways in and out of every box of a canvas (path: which subpatch, from the top), and playing one by hand.
     struct Ports { int in = 0, out = 0; juce::uint32 sigIn = 0, sigOut = 0; bool ok = true; }; virtual std::vector<Ports> ports (const std::vector<int>&) const { return {}; } virtual void poke (const std::vector<int>&, int /*box*/, bool /*bang*/, float) {}
-    bool broken = false; /* it cannot run at all */ juce::String problem; std::vector<PatchKnob> knobs; // problem: what is wrong with it; it may still run
+    bool broken = false, /* it cannot run at all */ waiting = false; /* yet: another program is working on it */ juce::String problem; std::vector<PatchKnob> knobs; // problem: what is wrong with it; it may still run
 };
 struct PatchLanguage
 {
@@ -24,6 +24,8 @@ struct PatchLanguage
     std::function<std::shared_ptr<PatchCore> (const juce::String& text, const juce::File& home, double rate)> make; // home: the folder the patch came from, for what lies beside it
     std::function<std::vector<PatchExample>()> examples; std::function<juce::String (const juce::String& text, const juce::File& folder)> gather; // gather: adds the other files the patch is made of, so that a song holds all of it
     std::function<bool (const juce::String& text)> isInstrument;
+    // For a language that compiles elsewhere, and later: ask for it, is the answer there, and what was compiled, to keep in songs.
+    std::function<void (const juce::String& text, bool again)> compile; std::function<bool (const juce::String& text)> known; std::function<juce::MemoryBlock (const juce::String& text)> compiled; std::function<void (const juce::String& text, const juce::MemoryBlock&)> learn;
 };
 const std::vector<PatchLanguage>& patchLanguages(); const PatchLanguage* patchLanguage (const juce::String& key);
 juce::File patchFolder (const PatchLanguage&);              // the user's own
@@ -31,7 +33,7 @@ juce::File patchFolder (const PatchLanguage&);              // the user's own
 struct PatchFile { juce::String name, text; }; std::vector<PatchFile> patchFiles (const juce::String& bundle); juce::String bundle (const std::vector<PatchFile>&); // the first has no name
 std::vector<juce::File> ownPatches (const PatchLanguage&);
 juce::PopupMenu patchMenu (const PatchLanguage&, bool instruments, std::function<void (juce::PluginDescription)> chosen);
-PatchLanguage pdLanguage(), csLanguage(); juce::File pdLibrary(); // the folder with tl-knob, for Pd itself
+PatchLanguage pdLanguage(), csLanguage(), scLanguage(); juce::File pdLibrary(); // the folder with tl-knob, for Pd itself
 
 class PatchPlug : public juce::AudioPluginInstance
 {
@@ -42,10 +44,10 @@ public:
     ~PatchPlug() override;
 
     const PatchLanguage& language() const { return *lang; } juce::String text() const { return source; } juce::File file() const { return home; } bool older() const { return trouble.isNotEmpty(); } /* what is written has a mistake, and what worked before it still plays */ juce::String problem() const { return trouble.isNotEmpty() ? trouble : core ? core->problem : juce::String ("Nothing is loaded"); } int knobCount() const { return used; }
-    void load (const juce::String& newText, const juce::String& newName, const juce::File& from, bool keepKnobs); bool saveAs (const juce::File&); bool reload(); // reload: from its file
+    void load (const juce::String& newText, const juce::String& newName, const juce::File& from, bool keepKnobs, bool mayAsk = true); /* mayAsk: another program may be given the text to compile. Not when it came out of a song */ bool isWaiting() const { return waiting; } bool saveAs (const juce::File&); bool reload(); // reload: from its file
     juce::File workingCopy();                                             // for its own editor: the file it has, or a new one among the user's
     std::vector<PatchCore::Ports> ports (const std::vector<int>& path) const { return core ? core->ports (path) : std::vector<PatchCore::Ports>(); } void poke (const std::vector<int>& path, int box, bool bang, float v) { const juce::ScopedLock sl (getCallbackLock()); if (core) core->poke (path, box, bang, v); } void moved (const juce::String& t) { source = t; } // moved: the same patch, drawn differently
-    juce::String trouble; double madeAt = 0; bool checkFile();                                                     // true: the file was saved by its own editor and has been read again
+    bool waiting = false, keepLater = false; juce::String trouble; double madeAt = 0; bool checkFile();                                                     // true: the file was saved by its own editor and has been read again
     std::atomic<bool> knobsChanged { false }, another { false }; /* another: a different patch, so its knobs come in its own order */ int version = 0; juce::String title; // version counts loads, for the window
 
     void fillInPluginDescription (juce::PluginDescription& d) const override { d = desc; } const juce::String getName() const override { return title; }

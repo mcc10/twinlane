@@ -39,7 +39,7 @@ public:
     std::map<std::pair<int, int>, juce::String> readied;
     void stop (int channel, int row);
     void eval (const juce::String& code, int channel = kCodeChannels - 1); // channel: where its sound goes; the last one is the master
-    void compileDef (int id, const juce::String& code, const juce::File& out); std::function<void (int id, bool ok, juce::String text)> onDef;
+    void compileDef (int id, const juce::String& code, const juce::File& out), compilePatch (int id, const juce::String& code, const juce::File& out); juce::String place; /* of the last mistake in the grammar */ std::function<void (int id, bool ok, juce::String text)> onDef;
     void sendPad (int slot, int pad, const juce::String& code); // makes a pad's code ready to be hit
     std::map<std::pair<int, int>, juce::String> padCode, padErrors; // what each pad was last given; and what was wrong with it
     void sendSamples (const Song&);     // each sample instrument, by name, for \type, \sample

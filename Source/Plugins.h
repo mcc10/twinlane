@@ -9,11 +9,12 @@
 // Everything here belongs to the message thread, except what Live does in run(), midi() and set().
 namespace tl
 {
+class PatchPlug;
 class PluginHost : public PluginShelf
 {
 public:
     PluginHost(); ~PluginHost() override;
-    bool enabled = false, vst = false; double rate = 44100;                          // vst: only the program opens other plug-ins, not Twinlane as a plug-in. Patches run in both
+    bool enabled = false, vst = false, windowless = false /* for tests */; double rate = 44100;                          // vst: only the program opens other plug-ins, not Twinlane as a plug-in. Patches run in both
     std::shared_ptr<PluginBox> box (int id) override;
     void sync (Song&);                                                  // makes what the song needs, puts away what it does not
     void forget();                                                      // another song is coming: its numbers mean other plug-ins
@@ -23,6 +24,7 @@ public:
     std::set<int> relearn; juce::uint32 nextLook = 0; void learn (Song&, int id, bool& any); bool poll (Song&);                                                  // true: a plug-in's own window changed a knob, or its delay changed
 
     std::shared_ptr<const PluginRef> make (const juce::PluginDescription&, int id, std::array<float, kPlugKnobs>& knobs, juce::String& error);
+    PatchPlug* patch (int id) const; std::shared_ptr<const PluginRef> relist (int id, const PluginRef&, std::array<float, kPlugKnobs>& knobs); // its knobs again, after its text was changed
     juce::String problem (int id) const { const auto i = problems.find (id); return i == problems.end() ? juce::String() : i->second; } void retry (int id) { problems.erase (id); blocked.clear(); }
     void open (int id, const juce::String& title); void closeAll(); bool isOpen (int id) const { return windows.count (id) > 0; }
     juce::StringArray params (int id) const; int lastTouched (int id) const; // the parameters by name, and the one moved last

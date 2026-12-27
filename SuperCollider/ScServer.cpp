@@ -10,7 +10,9 @@
 #include "SC_World.h"
 #include "SC_WorldOptions.h"
 #include "sc_msg_iter.h"
+#include <atomic>
 #include <chrono>
+#include <thread>
 #include <cmath>
 #include <cstdarg>
 #include <cstdio>
@@ -53,6 +55,13 @@ class HostedDriver : public SC_AudioDriver
 {
 public:
     explicit HostedDriver (World* w) : SC_AudioDriver (w) { nobody.mReplyFunc = [] (ReplyAddress*, char*, int) {}; nobody.mReplyData = nullptr; nobody.mProtocol = kUDP; }
+    // The server's own shutdown wakes its helper thread once and then waits for it. If that thread was just about to sleep it misses
+    // the call and both wait forever. So it is woken here until it is gone, and an empty thread is left for the base class to join.
+    ~HostedDriver() override
+    {
+        mRunThreadFlag = false; std::atomic<bool> gone { false }; std::thread wake ([&] { while (! gone) { mAudioSync.Signal(); std::this_thread::sleep_for (std::chrono::milliseconds (1)); } });
+        if (mThread.joinable()) mThread.join(); gone = true; wake.join(); mThread = std::thread ([] {});
+    }
     // Messages for the next block, from the audio thread itself.
     struct Now { int offset, size; alignas (8) char data[2048]; }; std::unique_ptr<Now[]> now { new Now[128] }; int numNow = 0; ReplyAddress nobody;
     void perform (int offset, const char* d, int n) { if (numNow >= 128 || n > 2048) return; auto& m = now[(size_t) numNow++]; m.offset = offset; m.size = n; std::memcpy (m.data, d, (size_t) n); }
@@ -145,16 +154,16 @@ struct ScServer::Impl
 // program, or a host unloading the plugin, never leaves one behind.
 static std::mutex once; static int servers = 0; static bool helpersStopped = false;
 
-std::unique_ptr<ScServer> ScServer::create (double rate, int ins, int outs, Reply reply, std::function<void (const char*)> out)
+std::unique_ptr<ScServer> ScServer::create (double rate, int ins, int outs, Reply reply, std::function<void (const char*)> out, bool small)
 {
     std::lock_guard<std::mutex> l (once);
-    { std::lock_guard<std::mutex> p (printLock); printTo = std::move (out); }
+    if (out) { std::lock_guard<std::mutex> p (printLock); printTo = std::move (out); }
     SetPrintFunc (print);
     WorldOptions o;
     o.mBufLength = kBlock; o.mNumInputBusChannels = (uint32) ins; o.mNumOutputBusChannels = (uint32) outs;
     o.mNumAudioBusChannels = 1024; o.mNumControlBusChannels = 16384; o.mMaxNodes = 4096; o.mMaxGraphDefs = 4096; o.mMaxWireBufs = 512;
-    o.mRealTimeMemorySize = 131072; o.mPreferredSampleRate = (uint32) (rate + 0.5); o.mPreferredHardwareBufferFrameSize = kBlock;
-    o.mLoadGraphDefs = 0; o.mRendezvous = false; o.mVerbosity = -1; o.mMaxLogins = 8; o.mRealTime = true;
+    o.mRealTimeMemorySize = small ? 32768 : 131072; o.mPreferredSampleRate = (uint32) (rate + 0.5); o.mPreferredHardwareBufferFrameSize = kBlock;
+    if (small) { o.mNumAudioBusChannels = 256; o.mNumControlBusChannels = 1024; o.mMaxNodes = 512; o.mMaxGraphDefs = 64; } o.mLoadGraphDefs = 0; o.mRendezvous = false; o.mVerbosity = -1; o.mMaxLogins = 8; o.mRealTime = true;
     std::unique_ptr<ScServer> s (new ScServer); s->impl = std::make_unique<Impl>(); s->impl->reply = std::move (reply);
     s->impl->world = World_New (&o);
     if (s->impl->world == nullptr) return {};

@@ -84,11 +84,12 @@ public:
 
     // ---- MIDI keyboards (standalone only: in a host they arrive together) ----
     juce::String midiText(); bool midiLit = false; juce::StringArray busyMidi; juce::StringArray keyboards() const; bool keyboardThere (const juce::String& name) const { return keyboards().contains (name); }
-    void claimKeyboard (const juce::String& name, int track, int inst); // that device then always plays this track
+    void claimKeyboard (const juce::String& name, int track, int inst, bool byHand = true); // that device then always plays this track
     // The controller's pads: padCodes[pad] is channel * 128 + note, or -1. 2048 more means on any channel.
     std::array<int, tl::kPads> padCodes; juce::String padsFrom; void loadPadMap(); void setPadCode (int pad, int code); void clearPadMap(); void sharePadMap(); juce::String boardName (int i) const { return i >= 0 && i < (int) boards.size() ? boards[(size_t) i].name : juce::String(); }
+    friend struct AppTest;
     void openKeys (int rack, int inst); // a pad's sound across all the pads, until another instrument is chosen
-    void claimPads (int inst);                   // a new drum rack takes the pad controller, if there is one and it is free
+    bool byHand (const juce::String& board) const; void claimPads (int inst);                   // a new drum rack takes the pad controller, if there is one and it is free
 
     // ---- SuperCollider ----
     void launchCode (int channel, int row);      // runs what is in the cell; also gives a file's code permission
@@ -119,7 +120,7 @@ public:
     tl::UserSynths mySynths; bool synthsStarted = false; void feedSynths(); void takeSynths (const juce::StringArray& names);
     void useControllers (bool); bool controllersDirect() const { return ownMidi != nullptr; } bool inHost() const { return wrapperType != wrapperType_Standalone; } static juce::String hostName(); // in a DAW: opens the MIDI controllers itself, instead of waiting for the track to pass their notes on
     tl::PluginHost plugins; bool crashed = false;                 // crashed: the last session did not end properly, and its song was kept
-    void addPlugin (const juce::PluginDescription&, int slot); void addPluginEffect (const juce::PluginDescription&, int track, int chain); const tl::PluginRef* pluginOf (int key, int& id, int& knob) const; void changePlugin (int id, const std::function<void (tl::PluginRef&, std::array<float, tl::kPlugKnobs>&)>&); tl::Song songToSave() const { return plugins.enabled ? plugins.withStates (model) : model; } juce::File recovery() const { return recoveryFile(); }
+    void addPlugin (const juce::PluginDescription&, int slot); bool libraryToCode (int slot); void addPluginEffect (const juce::PluginDescription&, int track, int chain); const tl::PluginRef* pluginOf (int key, int& id, int& knob) const; void changePlugin (int id, const std::function<void (tl::PluginRef&, std::array<float, tl::kPlugKnobs>&)>&); tl::Song songToSave() const { return plugins.enabled ? plugins.withStates (model) : model; } juce::File recovery() const { return recoveryFile(); }
     juce::MidiMessageCollector keys;             // notes from the computer keyboard and pads
 
     // ---- AudioProcessor ----

@@ -13,7 +13,7 @@ public:
 
     // Null when it cannot start. `print` receives the server's messages.
     static void setSampleFolder (const char* path); // where the Synthesis ToolKit finds its little waveforms, with a slash at the end
-    static std::unique_ptr<ScServer> create (double sampleRate, int inputs, int outputs, Reply, std::function<void (const char*)> print);
+    static std::unique_ptr<ScServer> create (double sampleRate, int inputs, int outputs, Reply, std::function<void (const char*)> print, bool small = false); // small: for a single patch, with less memory
     ~ScServer();
 
     bool send (const char* data, int size);     // an OSC packet; any one thread, not the audio thread

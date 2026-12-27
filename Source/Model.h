@@ -483,7 +483,7 @@ inline juce::String deviceName (const juce::String& port)
     auto n = port.trim(); if (n.startsWithIgnoreCase ("MIDIIN") && n.endsWithChar (')')) if (const auto in = n.fromFirstOccurrenceOf ("(", false, false).dropLastCharacters (1).trim(); in.isNotEmpty()) n = in;
     if (const int k = n.lastIndexOfIgnoreCase (" Port "); k > 0 && n.length() - k <= 8) n = n.substring (0, k); return n.trim();
 }
-struct Board { juce::String name; int track = 0, inst = -1; }; // inst -1: whichever is chosen
+struct Board { juce::String name; int track = 0, inst = -1; bool byHand = false; /* you chose it. Otherwise a new rack took it by itself */ }; // inst -1: whichever is chosen
 struct Song
 {
     double bpm = 120;

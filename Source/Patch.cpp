@@ -8,7 +8,7 @@ float PatchKnob::value (float k) const
 }
 float PatchKnob::knob (float v) const { if (hi == lo) return 0; return juce::jlimit (0.0f, 1.0f, log && lo > 0 && hi > 0 && v > 0 ? std::log (v / lo) / std::log (hi / lo) : (v - lo) / (hi - lo)); }
 
-const std::vector<PatchLanguage>& patchLanguages() { static const std::vector<PatchLanguage> all { pdLanguage(), csLanguage() }; return all; }
+const std::vector<PatchLanguage>& patchLanguages() { static const std::vector<PatchLanguage> all { scLanguage(), pdLanguage(), csLanguage() }; return all; }
 const PatchLanguage* patchLanguage (const String& key) { for (auto& l : patchLanguages()) if (l.key == key) return &l; return nullptr; }
 static const char* const kMark = "\n#--- another file: ";
 std::vector<PatchFile> patchFiles (const String& b)
@@ -35,7 +35,7 @@ struct PatchPlug::Param : juce::AudioPluginInstance::HostedParameter
     String getParameterID() const override { return k.id.isEmpty() ? spare : k.id; } String getName (int n) const override { return k.name.substring (0, n); } String getLabel() const override { return k.unit; } bool isAutomatable() const override { return k.id.isNotEmpty(); }
     float getValue() const override { return v; } void setValue (float x) override { v = juce::jlimit (0.0f, 1.0f, x); fresh = true; } float getDefaultValue() const override { return k.knob (k.start); } int getNumSteps() const override { return k.steps > 1 ? k.steps : juce::AudioProcessor::getDefaultNumParameterSteps(); }
     float getValueForText (const String& t) const override { return k.knob (t.getFloatValue()); }
-    String getText (float x, int) const override { const float y = k.value (x), a = std::abs (y); return k.steps > 1 && k.hi - k.lo == (float) (k.steps - 1) ? String (juce::roundToInt (y)) : String (y, a >= 100 ? 0 : a >= 10 ? 1 : 2); }
+    String getText (float x, int) const override { const float y = k.value (x), a = std::abs (y); if (k.choices.size() > 1) return k.choices[juce::jlimit (0, k.choices.size() - 1, juce::roundToInt (y - k.lo))]; return k.steps > 1 && k.hi - k.lo == (float) (k.steps - 1) ? String (juce::roundToInt (y)) : String (y, a >= 100 ? 0 : a >= 10 ? 1 : 2); }
 };
 
 juce::PluginDescription PatchPlug::describe (const PatchLanguage& l, const String& name, const String& from, bool instrument)
@@ -56,9 +56,10 @@ PatchPlug::PatchPlug (const juce::PluginDescription& d, const PatchLanguage& l, 
 PatchPlug::~PatchPlug() = default;
 const PatchKnob& PatchPlug::knob (int i) const { return knobs[(size_t) i]->k; } float PatchPlug::knobValue (int i) const { return knobs[(size_t) i]->v; } void PatchPlug::setKnob (int i, float v) { knobs[(size_t) i]->setValueNotifyingHost (v); }
 
-void PatchPlug::load (const String& t, const String& name, const File& from, bool keep)
+void PatchPlug::load (const String& t, const String& name, const File& from, bool keep, bool mayAsk)
 {
-    auto made = lang->make (t, from.getParentDirectory(), rate); source = t; home = from; title = name; stamp = newest(); if (made->broken && keep && core && ! core->broken && madeAt == rate) { trouble = made->problem; ++version; return; } trouble = {}; madeAt = rate; std::map<String, float> was; if (keep) for (int i = 0; i < used; ++i) was[knobs[(size_t) i]->k.id] = knobs[(size_t) i]->v;
+    if (lang->compile && mayAsk) lang->compile (t, false); // the answer comes later, and checkFile looks for it
+    auto made = lang->make (t, from.getParentDirectory(), rate); source = t; home = from; title = name; stamp = newest(); if (made->waiting) { keepLater = waiting ? keepLater : keep; waiting = mayAsk; if (! mayAsk) made->problem = "This was saved without its sound. Press Run to compile it"; } else waiting = false; if (made->broken && (keep || made->waiting) && core && ! core->broken && madeAt == rate) { trouble = made->problem; ++version; return; } trouble = {}; madeAt = rate; std::map<String, float> was; if (keep) for (int i = 0; i < used; ++i) was[knobs[(size_t) i]->k.id] = knobs[(size_t) i]->v;
     juce::StringArray before, after; for (int i = 0; i < used; ++i) before.add (knobs[(size_t) i]->k.id); std::shared_ptr<PatchCore> old;
     {
         const juce::ScopedLock sl (getCallbackLock()); old = std::move (core); core = made; used = std::min (kKnobs, (int) made->knobs.size());
@@ -78,7 +79,7 @@ File PatchPlug::workingCopy()
     if (f.existsAsFile() && lang->gather (f.loadFileAsString(), f.getParentDirectory()) == source) { home = f; stamp = newest(); return f; } for (int n = 2; f.existsAsFile(); ++n) { const auto t = title + " " + String (n); f = (patchFiles (source).size() > 1 ? dir.getChildFile (t) : dir).getChildFile (t + end); } return saveAs (f) ? home : File();
 }
 bool PatchPlug::reload() { if (! home.existsAsFile()) return false; load (lang->gather (home.loadFileAsString(), home.getParentDirectory()), home.getFileNameWithoutExtension(), home, true); return true; }
-bool PatchPlug::checkFile() { if (home == File() || ! home.existsAsFile() || newest() == stamp || home.getSize() < 3) return false; return reload(); }
+bool PatchPlug::checkFile() { if (waiting && lang->known && lang->known (source)) { waiting = false; load (source, title, home, keepLater); return true; } if (home == File() || ! home.existsAsFile() || newest() == stamp || home.getSize() < 3) return false; return reload(); }
 
 void PatchPlug::prepareToPlay (double r, int) { if (std::abs (r - rate) > 0.5) { rate = r; load (source, title, home, true); } }
 void PatchPlug::processBlock (juce::AudioBuffer<float>& b, juce::MidiBuffer& midi)
@@ -91,12 +92,12 @@ void PatchPlug::processBlock (juce::AudioBuffer<float>& b, juce::MidiBuffer& mid
 }
 void PatchPlug::getStateInformation (juce::MemoryBlock& m)
 {
-    juce::ValueTree t ("PATCH"); t.setProperty ("text", source, nullptr).setProperty ("name", title, nullptr).setProperty ("file", home.getFullPathName(), nullptr); for (int i = 0; i < used; ++i) { juce::ValueTree k ("K"); k.setProperty ("id", knobs[(size_t) i]->k.id, nullptr).setProperty ("v", knobs[(size_t) i]->v.load(), nullptr); t.appendChild (k, nullptr); }
+    juce::ValueTree t ("PATCH"); t.setProperty ("text", source, nullptr).setProperty ("name", title, nullptr).setProperty ("file", home.getFullPathName(), nullptr); if (lang->compiled) if (const auto b = lang->compiled (source); b.getSize() > 0) t.setProperty ("compiled", b, nullptr); for (int i = 0; i < used; ++i) { juce::ValueTree k ("K"); k.setProperty ("id", knobs[(size_t) i]->k.id, nullptr).setProperty ("v", knobs[(size_t) i]->v.load(), nullptr); t.appendChild (k, nullptr); }
     juce::MemoryOutputStream o (m, false); t.writeToStream (o);
 }
 void PatchPlug::setStateInformation (const void* d, int n)
 {
-    const auto t = juce::ValueTree::readFromData (d, (size_t) n); if (! t.hasType ("PATCH")) return; const auto f = t["file"].toString(); load (t["text"].toString(), t["name"].toString(), File::isAbsolutePath (f) ? File (f) : File(), false);
+    const auto t = juce::ValueTree::readFromData (d, (size_t) n); if (! t.hasType ("PATCH")) return; const auto f = t["file"].toString(); if (lang->learn) if (const auto* b = t["compiled"].getBinaryData()) lang->learn (t["text"].toString(), *b); load (t["text"].toString(), t["name"].toString(), File::isAbsolutePath (f) ? File (f) : File(), false, false);
     for (const auto k : t) for (int i = 0; i < used; ++i) if (knobs[(size_t) i]->k.id == k["id"].toString()) knobs[(size_t) i]->setValue (k["v"]);
 }
 } // namespace tl
