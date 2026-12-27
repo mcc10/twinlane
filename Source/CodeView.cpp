@@ -46,7 +46,22 @@ struct CsWords : ScWords
         return String ("()[]{}").containsChar (c) ? bracket : op;
     }
 };
-juce::CodeTokeniser& CodeBox::words (int l) { static ScWords t; static CsWords c; return l == cs ? (juce::CodeTokeniser&) c : (juce::CodeTokeniser&) t; }
+struct CkWords : ScWords // ChucK's
+{
+    int readNextToken (juce::CodeDocument::Iterator& i) override
+    {
+        const bool after = i.peekPreviousChar() == '.'; i.skipWhitespace(); const auto c = i.nextChar(); if (c == 0) return plain; if (c == '/' && i.peekNextChar() == '/') { i.skipToEndOfLine(); return comment; } if (c == '/' && i.peekNextChar() == '*') { i.skip(); while (! i.isEOF()) if (i.nextChar() == '*' && i.peekNextChar() == '/') { i.skip(); break; } return comment; }
+        if (c == '"') { while (! i.isEOF()) { const auto d = i.nextChar(); if (d == '\\') i.skip(); else if (d == '"') break; } return text; } if (c == '=' && i.peekNextChar() == '>') { i.skip(); return environment; } // where things flow
+        if (juce::CharacterFunctions::isDigit (c) || (c == '.' && juce::CharacterFunctions::isDigit (i.peekNextChar()))) { while (letter (i.peekNextChar()) || i.peekNextChar() == '.') i.skip(); return number; }
+        if (letter (c))
+        {
+            String w = String::charToString (c); while (letter (i.peekNextChar())) w << i.nextChar(); static const juce::StringArray keys { "int", "float", "time", "dur", "void", "string", "auto", "complex", "polar", "vec3", "vec4", "if", "else", "while", "do", "until", "for", "repeat", "break", "continue", "return", "switch", "fun", "function", "new", "class", "extends", "public", "private", "static", "pure", "this", "super", "null", "NULL", "true", "false", "spork", "global", "external", "const" }, own { "now", "dac", "adc", "blackhole", "me", "samp", "ms", "second", "minute", "hour", "day", "week", "pi", "chout", "cherr", "maybe" };
+            if (keys.contains (w)) return keyword; if (own.contains (w) && ! after) return argument; if (juce::CharacterFunctions::isUpperCase (c)) return className; return after ? method : plain;
+        }
+        return String ("()[]{}").containsChar (c) ? bracket : op;
+    }
+};
+juce::CodeTokeniser& CodeBox::words (int l) { static ScWords t; static CsWords c; static CkWords k; if (l == ck) return k; return l == cs ? (juce::CodeTokeniser&) c : (juce::CodeTokeniser&) t; }
 CodeBox::CodeBox (int l) : juce::CodeEditorComponent (doc, &words (l)), lang (l)
 {
     setFont (juce::Font (juce::FontOptions (juce::Font::getDefaultMonospacedFontName(), 16.0f, juce::Font::plain))); setTabSize (4, false); setColour (backgroundColourId, Colour (0xff141414)); setColour (defaultTextColourId, col::text); setColour (lineNumberBackgroundId, col::panel); setColour (lineNumberTextId, col::dim); setColour (highlightColourId, col::cursor.withAlpha (0.45f)); setColour (juce::CaretComponent::caretColourId, col::cursor);

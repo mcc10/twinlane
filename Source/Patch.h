@@ -33,7 +33,7 @@ juce::File patchFolder (const PatchLanguage&);              // the user's own
 struct PatchFile { juce::String name, text; }; std::vector<PatchFile> patchFiles (const juce::String& bundle); juce::String bundle (const std::vector<PatchFile>&); // the first has no name
 std::vector<juce::File> ownPatches (const PatchLanguage&);
 juce::PopupMenu patchMenu (const PatchLanguage&, bool instruments, std::function<void (juce::PluginDescription)> chosen);
-PatchLanguage pdLanguage(), csLanguage(), scLanguage(); juce::File pdLibrary(); // the folder with tl-knob, for Pd itself
+PatchLanguage pdLanguage(), csLanguage(), scLanguage(), ckLanguage(); juce::File pdLibrary(); // the folder with tl-knob, for Pd itself
 
 class PatchPlug : public juce::AudioPluginInstance
 {

@@ -65,6 +65,8 @@ endfunction()
 # After a mistake in the code, parts of what was read have been freed already, and it freed them again. A few kilobytes are left until the patch closes.
 mend (Engine/new_orc_parser.c "        csoundDeleteTree(csound, cleanupTree)@\n        if (typeTable != NULL) {" "        if (typeTable != NULL) {")
 # An instrument that starts itself at once would never let go: at most 500 notes begin in one moment, and the rest are left out.
+# A patch comes along with a song and plays at once, so it must not be able to start programs on the computer.
+mend (Opcodes/system_call.c "      return call_system(csound, p)@" "      return *p->res = FL(-1.0), OK@" "      return (call_system(csound, p))@" "      return *p->res = FL(-1.0), OK@")
 mend (Engine/musmon.c "static int32_t process_rt_score_event(CSOUND *csound, EVTNODE *e)
 {
   EVTBLK *evt = &e->evt@
@@ -164,3 +166,5 @@ else()
   target_link_libraries (twinlane_csound PUBLIC m pthread ${CMAKE_DL_LIBS})
   set_source_files_properties (${csound_SOURCE_DIR}/OOps/audio_mul_add.c PROPERTIES COMPILE_OPTIONS "-fno-fast-math;-ffp-contract=off" COMPILE_DEFINITIONS CSOUND_FUSION_STRICT_FP=1)
 endif()
+# ChucK's engine has functions of the same names, and both end up in one program.
+target_compile_definitions (twinlane_csound PRIVATE ADSR_tick=cs_ADSR_tick BiQuad_tick=cs_BiQuad_tick Envelope_tick=cs_Envelope_tick FormSwep_tick=cs_FormSwep_tick OnePole_tick=cs_OnePole_tick OneZero_tick=cs_OneZero_tick TwoZero_tick=cs_TwoZero_tick)

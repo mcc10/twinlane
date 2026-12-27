@@ -51,7 +51,13 @@ bool scIsInstrument (const String& text)
 }
 std::vector<PatchKnob> scKnobs (const String& text, const juce::MemoryBlock& def)
 {
-    std::vector<PatchKnob> v; std::vector<String> told; LibSynth s; if (! describeDef (def, s)) return v; for (auto& p : s.params) { if (p.name.startsWith ("t_") || StringArray { "in", "inbus", "inBus", "bpm", "beat", "playing", "velocity", "vel", "tl_vel" }.contains (p.name) || p.name.contains ("_slide")) continue; PatchKnob k; k.id = p.name; k.name = p.label; k.unit = p.unit; k.lo = p.lo; k.hi = p.hi; k.start = p.reset; k.log = p.curve == LibParam::exp; if (p.curve == LibParam::steps) k.steps = juce::roundToInt (p.hi - p.lo) + 1; v.push_back (k); }
+    std::vector<PatchKnob> v; LibSynth s; if (! describeDef (def, s)) return v; for (auto& p : s.params) { if (p.name.startsWith ("t_") || StringArray { "in", "inbus", "inBus", "bpm", "beat", "playing", "velocity", "vel", "tl_vel" }.contains (p.name) || p.name.contains ("_slide")) continue; PatchKnob k; k.id = p.name; k.name = p.label; k.unit = p.unit; k.lo = p.lo; k.hi = p.hi; k.start = p.reset; k.log = p.curve == LibParam::exp; if (p.curve == LibParam::steps) k.steps = juce::roundToInt (p.hi - p.lo) + 1; v.push_back (k); }
+    knobRanges (text, v); return v;
+}
+PatchKnob guessKnob (const String& name, float start) { const auto p = guessParam (name, start); PatchKnob k; k.id = p.name; k.name = p.label; k.unit = p.unit; k.lo = p.lo; k.hi = p.hi; k.start = p.reset; k.log = p.curve == LibParam::exp; if (p.curve == LibParam::steps) k.steps = juce::roundToInt (p.hi - p.lo) + 1; return k; }
+void knobRanges (const String& text, std::vector<PatchKnob>& v)
+{
+    std::vector<String> told;
     for (auto line : StringArray::fromLines (text)) // cutoff 50 12000 exp Hz     or     shape: sine, saw, square
     {
         line = line.trim(); if (! line.startsWith ("//")) continue; line = line.trimCharactersAtStart ("/ \t"); const auto name = line.initialSectionNotContaining (" :\t"); const auto k = std::find_if (v.begin(), v.end(), [&] (auto& q) { return q.id == name; }); if (k == v.end()) continue; const auto was = *k; const auto rest = line.substring (name.length()).trimCharactersAtStart (": \t");
@@ -59,7 +65,7 @@ std::vector<PatchKnob> scKnobs (const String& text, const juce::MemoryBlock& def
         if (w.size() >= 2 && number (w[0]) && number (w[1])) { const float a = w[0].getFloatValue(), b = w[1].getFloatValue(); if (a == b) continue; k->lo = a; k->hi = b; k->log = false; k->steps = 0; k->unit = {}; for (int i = 2; i < w.size(); ++i) if (w[i] == "exp") k->log = a > 0 && b > 0; else if (w[i] == "steps") k->steps = juce::roundToInt (std::abs (b - a)) + 1; else if (w[i] != "lin" && k->unit.isEmpty() && w[i].length() < 9) k->unit = w[i]; }
         else if (rest.containsChar (',') && line.substring (name.length()).trimStart().startsWithChar (':')) { auto c = StringArray::fromTokens (rest, ",", ""); c.trim(); c.removeEmptyStrings(); if (c.size() < 2 || c.size() > 24) continue; k->lo = 0; k->hi = (float) (c.size() - 1); k->steps = c.size(); k->log = false; k->unit = {}; k->choices = c; } if (k->lo != was.lo || k->hi != was.hi || k->log != was.log || k->steps != was.steps || k->unit != was.unit || k->choices != was.choices || rest.isNotEmpty()) told.push_back (name);
     }
-    std::stable_sort (v.begin(), v.end(), [&] (auto& a, auto& b) { const auto at = [&] (const PatchKnob& q) { return std::find (told.begin(), told.end(), q.id) - told.begin(); }; return at (a) < at (b); }); return v; // those with a line of their own come first, in that order
+    std::stable_sort (v.begin(), v.end(), [&] (auto& a, auto& b) { const auto at = [&] (const PatchKnob& q) { return std::find (told.begin(), told.end(), q.id) - told.begin(); }; return at (a) < at (b); }); // those with a line of their own come first, in that order
 }
 
 // ---------------------------------------------------------------- playing it
@@ -86,7 +92,7 @@ struct ScCore : PatchCore
     void now (Packet& p) { p.done(); server->perform (0, p.d, p.n); } void group (int idx, float v) { Packet p ("/n_set"); p.i (500).i (idx).f (v); now (p); }
     void run (float* l, float* r, int n) override
     {
-        if (! ok) { if (ins) { std::fill_n (l, n, 0.0f); std::fill_n (r, n, 0.0f); } return; } constexpr int b = ScServer::kBlock; for (int i = 0; i + b <= n; i += b) { float a[2][b], o[2][b]; std::copy_n (l + i, b, a[0]); std::copy_n (r + i, b, a[1]); const float* in[2] = { a[0], a[1] }; float* out[2] = { o[0], o[1] }; step (in, out); auto hold = [] (float x) { const float a = std::abs (x); return ! (a < 1000) ? 0.0f : a <= 2 ? x : std::copysign (2 + 2 * std::tanh ((a - 2) / 2), x); }; for (int j = 0; j < b; ++j) { l[i + j] = hold (o[0][j]); r[i + j] = hold (o[1][j]); } } // 12 dB over full at most, whatever the code does
+        if (! ok) { if (ins) { std::fill_n (l, n, 0.0f); std::fill_n (r, n, 0.0f); } return; } constexpr int b = ScServer::kBlock; for (int i = 0; i + b <= n; i += b) { float a[2][b], o[2][b]; std::copy_n (l + i, b, a[0]); std::copy_n (r + i, b, a[1]); const float* in[2] = { a[0], a[1] }; float* out[2] = { o[0], o[1] }; step (in, out); std::copy_n (o[0], b, l + i); std::copy_n (o[1], b, r + i); }
     }
     float hz (int key) const { return 440 * std::pow (2.0f, ((float) key + wheel - 69) / 12); }
     void let (Voice& v) { v.down = v.held = false; if (def.gate >= 0) { Packet p ("/n_set"); p.i (v.id).i (def.gate).f (0); now (p); } }

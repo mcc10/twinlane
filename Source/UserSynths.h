@@ -8,6 +8,7 @@ namespace tl
 struct DefText { juce::String name, code; };
 std::vector<DefText> findDefs (const juce::String& scd);                 // each SynthDef(...) in the text, wherever it stands
 bool describeDef (const juce::MemoryBlock& scsyndef, LibSynth& out);      // its controls as sliders; false if it is not a SynthDef
+LibParam guessParam (const juce::String& name, float start);            // a range that suits the name
 int addUserSynth (const juce::String& name, const juce::MemoryBlock& def, const juce::String& source); // its place in the library: a new one, unless this very version is there
 
 class CodeBridge;
