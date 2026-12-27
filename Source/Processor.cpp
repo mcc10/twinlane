@@ -360,7 +360,7 @@ int Processor::addEffect (int t, int c, int type, int at, bool undoable)
     int id = 0;
     edit ([&] (Song& s)
     {
-        id = s.newFx (type); auto x = makeFx (type, id, c != 0 && c < kGroupChain); auto& ch = s.chain (t, c);
+        id = s.newFx (type); auto x = makeFx (type, id, c > 0 && c < kGroupChain); auto& ch = s.chain (t, c);
         x.target = type == fxSend ? (c >= kGroupChain ? kPaths : c < 2 ? c + 1 : std::min (kPaths + kReturns - 1, c + 1)) : 1;
         ch.insert (at < 0 || at > (int) ch.size() ? ch.end() : ch.begin() + at, x);
     }, undoable);

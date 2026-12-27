@@ -18,4 +18,8 @@ InstPtr makeInstrument (SamplePtr);
 std::shared_ptr<Song> starterSong (bool withDemoPattern);
 const juce::StringArray& demoNames(); std::shared_ptr<Song> demoSong (int); // see Demos.cpp
 std::vector<int> findTransients (const SampleData&, size_t most = 64);
+// Every place where a sound might begin, with how clearly it does (0 to 1): for slicing. pickHits takes the ones a sensitivity of 0 to 1 lets through.
+struct Hit { int at = 0; float how = 0, loud = 1; }; constexpr int kMaxSlices = 128 - kSliceBase; // one for every key from the first pad up
+std::vector<Hit> findHits (const SampleData&); std::vector<int> pickHits (const std::vector<Hit>&, float sensitivity);
+int layHits (PatternTrack&, int lines, int col, int inst, const Instrument&, double steps); // the slices as notes, so that the sample lasts this many steps, again and again to the end of the pattern. Returns how many notes
 } // namespace tl

@@ -1,8 +1,9 @@
 #include "Editor.h"
+#include "NoteFx.h"
 using namespace tl; using juce::String; using juce::PopupMenu;
 
 constexpr int graphH = 300, titleH = 28; // the 10-band EQ's curve and faders
-static juce::Colour colourOf (int type) { return type == fxSend || type == fxReturn ? col::inst : type == fxCab || type == fxAmp ? col::vol : type == fxDelay || type == fxReverb || (type >= fxAmp && fxSpec (type).send) ? col::audio : col::fx; }
+static juce::Colour colourOf (int type) { return isNoteFx (type) ? col::play : type == fxSend || type == fxReturn ? col::inst : type == fxCab || type == fxAmp ? col::vol : type == fxDelay || type == fxReverb || (type >= fxAmp && fxSpec (type).send) ? col::audio : col::fx; }
 
 RackView::RackView (Processor& pr, std::function<void (int)> a) : p (pr), automate (std::move (a))
 {
@@ -12,6 +13,8 @@ RackView::RackView (Processor& pr, std::function<void (int)> a) : p (pr), automa
         b->onClick = [this, c] { p.ui.master = false; sel = c; refresh(); resized(); p.sendChangeMessage(); };
         b->setTooltip (c == 0 ? "This track's own chain" : c < kPaths ? "A parallel chain inside this track. A Send feeds it; it joins back at a Return, or at the end" : "Shared by every track. Any Send can feed it");
     }
+    addAndMakeVisible (notesTab); notesTab.setTooltip ("What happens to this track's notes before its instrument plays them: transpose, scales, chords, arps, echoes. For the grid and for the keys"); notesTab.onClick = [this] { p.ui.master = false; sel = kNoteChain; refresh(); resized(); p.sendChangeMessage(); };
+    addChildComponent (write); write.setTooltip ("Puts what these effects play into this pattern as plain notes, and turns them off. Undo brings everything back"); write.onClick = [this] { writeNotes(); };
     auto* gb = tabs.add (new Btn ("Group", col::play)); addChildComponent (gb); gb->onClick = [this] { p.ui.master = false; showGroup(); refresh(); resized(); }; gb->setTooltip ("Effects on this track's whole group, after its tracks are mixed");
     auto* mb = tabs.add (new Btn ("Master", col::play)); addAndMakeVisible (mb); mb->onClick = [this] { p.selectMaster(); }; mb->setTooltip ("Effects on everything, after all tracks and returns");
     addAndMakeVisible (bypass); bypass.setTooltip ("Switches the whole chain off and on, to compare. Effects you had bypassed yourself stay that way");
@@ -33,14 +36,14 @@ void RackView::paint (juce::Graphics& g)
 {
     g.fillAll (col::panel); g.setColour (col::bg); g.fillRect (port.getBounds());
     { // whose effects these are
-        const auto& s = p.song(); const int t = p.ui.track, grp = s.tracks[(size_t) t].group; auto tint = grp >= 0 ? PatternView::groupColour (s.groups[(size_t) grp].colour) : col::play; String name = String (s.posOf (t) + 1) + "  " + s.tracks[(size_t) t].name, what = sel == 0 ? "main chain" : chainName (sel);
+        const auto& s = p.song(); const int t = p.ui.track, grp = s.tracks[(size_t) t].group; auto tint = grp >= 0 ? PatternView::groupColour (s.groups[(size_t) grp].colour) : col::play; String name = String (s.posOf (t) + 1) + "  " + s.tracks[(size_t) t].name, what = isNotes() ? String ("its notes") : sel == 0 ? "main chain" : chainName (sel);
         if (isPad()) { const int slot = (sel - kPadChain) / 64, k = (sel - kPadChain) % 64; const auto& is = s.instruments; const auto* i = slot < (int) is.size() ? is[(size_t) slot].get() : nullptr; name = chainName (sel) + (i && i->rack && i->rack->pads[(size_t) k].name.isNotEmpty() ? "  " + i->rack->pads[(size_t) k].name : String()); what = "this pad only"; tint = col::inst; } else if (sel == kMasterChain) { name = "Master"; what = "everything"; tint = col::play; } else if (sel >= kGroupChain) { name = grp >= 0 ? s.groups[(size_t) grp].name : String ("Group"); what = "the whole group"; } else if (sel >= kPaths) { name = chainName (sel); what = "shared by every track"; tint = col::inst; }
         const auto ch = chain(); int on = 0; for (auto& x : ch) on += x.on; what << (ch.empty() ? String (",  empty") : ",  " + String (on) + " of " + String (ch.size()) + " on"); g.setColour (tint.withAlpha (0.22f)); g.fillRect (who); g.setColour (tint); g.fillRect (who.withWidth (5)); auto r = who.withTrimmedLeft (14).withTrimmedRight (10); g.setFont (sans (13)); g.setColour (col::text.withAlpha (0.75f)); g.drawText (what, r, juce::Justification::centredRight); g.setFont (sans (17, true)); g.setColour (col::text); g.drawText (name, r.withTrimmedRight (juce::GlyphArrangement::getStringWidthInt (sans (13), what) + 10), juce::Justification::centredLeft);
     }
     if (chain().empty())
     {
         g.setColour (col::dim); g.setFont (sans (14));
-        g.drawFittedText (isPad() ? String ("Effects for this pad alone. After them its sound goes to its Out. Press Add effect.") : sel == kMasterChain ? String ("Effects here work on everything. Press Add effect.") : sel == 0 ? "No effects on this track yet. Press Add effect." : sel >= kGroupChain ? "Effects here work on the whole group. Press Add effect." : sel < kPaths ? "Add effects here, then put a Send to " + chainName (sel) + " in the Main chain." : "Add effects here, then put a Send to " + chainName (sel) + " on any track.", port.getBounds().reduced (20), juce::Justification::centred, 4);
+        g.drawFittedText (isPad() ? String ("Effects for this pad alone. After them its sound goes to its Out. Press Add effect.") : sel == kMasterChain ? String ("Effects here work on everything. Press Add effect.") : isNotes() ? "Nothing changes this track's notes yet. Add a chord, an arp, a scale, a transpose or an echo here: it works on the grid and on the keys you play, from top to bottom." : sel == 0 ? "No effects on this track yet. Press Add effect." : sel >= kGroupChain ? "Effects here work on the whole group. Press Add effect." : sel < kPaths ? "Add effects here, then put a Send to " + chainName (sel) + " in the Main chain." : "Add effects here, then put a Send to " + chainName (sel) + " on any track.", port.getBounds().reduced (20), juce::Justification::centred, 4);
     }
     if (dropAt >= 0)
     {
@@ -51,14 +54,15 @@ void RackView::paint (juce::Graphics& g)
 void RackView::resized()
 {
     auto r = getLocalBounds().reduced (8, 4); who = r.removeFromTop (30); r.removeFromTop (5); auto a = r.removeFromTop (24), b = r.removeFromTop (27).withTrimmedTop (3);
-    const int w = (a.getWidth() - 12) / 5; for (int c : { 0, 1, 2, (int) kGroupChain, (int) kGroupChain + 1 }) { tabs[c]->setBounds (a.removeFromLeft (w)); a.removeFromLeft (3); }
+    const int w = (a.getWidth() - 15) / 6; notesTab.setBounds (a.removeFromLeft (w)); a.removeFromLeft (3); for (int c : { 0, 1, 2, (int) kGroupChain, (int) kGroupChain + 1 }) { tabs[c]->setBounds (a.removeFromLeft (w)); a.removeFromLeft (3); }
     const int w2 = (b.getWidth() - 9) / 4; for (int c = kPaths; c < kGroupChain; ++c) { tabs[c]->setBounds (b.removeFromLeft (w2)); b.removeFromLeft (3); }
-    r.removeFromTop (6); auto top = r.removeFromTop (hasLevel() ? kRow : 26); add.setBounds (top.removeFromLeft (96).withHeight (26)); top.removeFromLeft (4); bypass.setBounds (top.removeFromLeft (84).withHeight (26)); if (hasLevel()) { top.removeFromLeft (8); mute.setBounds (top.removeFromRight (54).withHeight (26)); top.removeFromRight (8); level.setBounds (top); }
+    r.removeFromTop (6); auto top = r.removeFromTop (hasLevel() ? kRow : 26); add.setBounds (top.removeFromLeft (96).withHeight (26)); top.removeFromLeft (4); bypass.setBounds (top.removeFromLeft (84).withHeight (26)); write.setVisible (isNotes()); if (isNotes()) { top.removeFromLeft (4); write.setBounds (top.removeFromLeft (150).withHeight (26)); } if (hasLevel()) { top.removeFromLeft (8); mute.setBounds (top.removeFromRight (54).withHeight (26)); top.removeFromRight (8); level.setBounds (top); }
     r.removeFromTop (6); port.setBounds (r); if (finder != nullptr) { finder->setBounds (r.withTop (add.getY())); finder->toFront (false); }
     int y = 0; const int cw = r.getWidth() - 10; for (auto& c : cards) { const int h = c->height(); c->setBounds (0, y, cw, h); y += h + 6; }
     strip.setSize (cw, std::max (y, 1));
 }
-int RackView::Card::height() const { if (graph) return titleH + 6 + graphH + 30 + 3 * kRow + 8; return titleH + 6 + (int) knobs.size() * kRow + (target.isVisible() ? 26 : 0) + 4; }
+constexpr int stepsH = 74;
+int RackView::Card::height() const { if (steps) return titleH + 10 + stepsH + (int) knobs.size() * kRow + 6; if (graph) return titleH + 6 + graphH + 30 + 3 * kRow + 8; return titleH + 6 + (int) knobs.size() * kRow + (target.isVisible() ? 26 : 0) + 4; }
 void RackView::mouseDown (const juce::MouseEvent& e) // the name at the top: go to another track
 {
     if (! who.contains (e.getPosition())) return; juce::PopupMenu m; const auto& s = p.song(); for (int t : s.layout) { int n = 0; for (int c = 0; c < kPaths; ++c) n += (int) s.chain (t, c).size(); m.addItem (String (s.posOf (t) + 1) + "  " + s.tracks[(size_t) t].name + (n > 0 ? "   (" + String (n) + ")" : String()), true, sel < kPaths && t == p.ui.track, [this, t] { p.ui.master = false; p.ui.track = t; p.engine.midiTrack = t; sel = 0; p.sendChangeMessage(); refresh(); resized(); repaint(); }); }
@@ -71,6 +75,7 @@ void RackView::refresh()
     String now; now << p.ui.track << "/" << sel << ":"; for (auto& x : chain()) { now << x.id << "." << x.type << " "; if (x.plugin) for (auto& k : x.plugin->knobs) now << k.id << ","; }
     if (sel >= kPaths) now = now.fromFirstOccurrenceOf ("/", false, false); // returns are the same from every track
     for (int c = 0; c < tabs.size(); ++c) { if (c == kGroupChain && grp < 0) continue; const int real = c == kGroupChain ? kGroupChain + grp : c == kGroupChain + 1 ? (int) kMasterChain : c; tabs[c]->setToggleState (real == sel, juce::dontSendNotification); const auto n = p.song().chain (p.ui.track, real).size(); tabs[c]->setButtonText ((c == kGroupChain ? p.song().groups[(size_t) grp].name : chainName (real)) + (n > 0 ? " *" : "")); }
+    { const auto n = p.song().chain (p.ui.track, kNoteChain).size(); notesTab.setToggleState (isNotes(), juce::dontSendNotification); notesTab.setButtonText (n > 0 ? "Notes *" : "Notes"); write.setEnabled (isNotes() && notesChanged (p.song().tracks[(size_t) p.ui.track])); write.setVisible (isNotes()); }
     mute.setVisible (hasLevel()); level.setVisible (hasLevel());
     if (hasLevel()) { auto& s = const_cast<Song&> (p.song()); mute.setToggleState (busMute (s), juce::dontSendNotification); if (! level.held) { float x = busLevel (s); const bool moved = p.shown (busKey(), x); level.set (x, moved); } }
     if (now != built)
@@ -102,7 +107,7 @@ RackView::Card::Card (RackView& r, int slot) : rack (r), id (slot)
     }
     else if (s->plugin) for (size_t k = 0; k < s->plugin->knobs.size(); ++k) make (plugSlot ((int) k), s->plugin->knobs[k].name);
     else for (size_t k = 0; k < sp.knobs.size(); ++k) make ((int) k, sp.knobs[k].name);
-    make (kMix, sp.mixName);
+    make (kMix, sp.mixName); if (s->type == nfArp) { steps = std::make_unique<Steps> (*this); steps->setTooltip ("The rhythm. Drag a bar for how loud that step is, click its foot for a rest, right-click for ready-made ones"); addAndMakeVisible (*steps); }
     if (s->type == fxSend || s->type == fxReturn || s->type == fxCab || s->type == fxPlugin) { addAndMakeVisible (target); target.onClick = [this] { if (const auto* x = rack.p.song().slot (id); x && x->plugin) { if (rack.p.plugins.problem (id).isNotEmpty()) { rack.p.plugins.retry (id); rack.p.edit ([] (Song&) {}, false); } else rack.p.plugins.open (id, x->plugin->name); return; } if (rack.p.song().slot (id)->type == fxCab) rack.loadCab (id); else rack.targetMenu (id); }; }
 }
 void RackView::Card::update()
@@ -118,12 +123,14 @@ void RackView::Card::update()
                 if (const auto& c = pat.tracks[q].curves[key]; ! c.empty()) { on = true; if (p.engine.playing) v = evalCurve (c, p.engine.trackLine[q]); }
         if (p.lfoAt (-1, key, v)) on = true; k->set (v, on);
     }
+    if (steps) { std::array<float, 16> now {}; for (int k = 0; k < kArpSteps; ++k) { now[(size_t) k] = s->v[(size_t) (kArpStep0 + k)]; if (const auto& c = pat.tracks[t].curves[fxKey (id, kArpStep0 + k)]; ! c.empty() && p.engine.playing) now[(size_t) k] = evalCurve (c, p.engine.trackLine[t]); } const int count = stepOf (s->v[6], kArpSteps) + 1; if (steps->hold < 0 && (now != steps->v || count != steps->count)) { steps->v = now; steps->count = count; steps->repaint(); } }
     if (graph)
     {
         auto& gv = graph->v; const auto was = gv; gv = s->v; for (auto& k : knobs) gv[(size_t) (int) k->getProperties()["k"]] = k->value; if (gv != was) graph->repaint();
 shape.setButtonText ("Type: " + String (eqKindName (eqKind (graph->v.data(), band)))); shape.setTooltip ("The kind of filter on the selected band. Right-click a band and drag to change its width");
         repaint (0, 28 + graphH - 4, getWidth(), 34);
     }
+    else if (isNoteFx (s->type)) {}
     else if (s->plugin) { const auto bad = p.plugins.problem (id); target.setButtonText (bad.isEmpty() ? "Open its window" : bad + ". Try again"); target.setColour (Btn::textColourOffId, bad.isEmpty() ? col::text : col::rec); }
     else if (s->type == fxCab) target.setButtonText (s->ir ? s->ir->name : "Load file...");
     else if (s->type == fxSend) target.setButtonText ("to " + chainName (s->target));
@@ -162,7 +169,38 @@ void RackView::Card::resized()
         for (auto& k : knobs) { const int i = k->getProperties()["k"]; const bool mine = i == eqOut || i == kMix || i == eqWidth + band; k->setVisible (mine); if (mine) k->setBounds (r.removeFromTop (kRow).withTrimmedBottom (2)); }
         return;
     }
+    if (steps) { steps->setBounds (r.removeFromTop (stepsH)); r.removeFromTop (4); }
     for (auto& k : knobs) k->setBounds (r.removeFromTop (kRow).withTrimmedBottom (2));
+}
+void RackView::Card::Steps::paint (juce::Graphics& g)
+{
+    g.setColour (col::bg); g.fillAll(); const auto* s = card.rack.p.song().slot (card.id); const bool on = s && s->on; const float w = (float) getWidth() / (float) count, h = (float) getHeight() - 14;
+    for (int k = 0; k < count; ++k)
+    {
+        const float x = (float) k * w, y = h * v[(size_t) k]; g.setColour (juce::Colour (k % 4 == 0 ? 0xff363636 : 0xff2b2b2b)); g.fillRect (x + 1, 0.0f, w - 2, h); g.setColour (col::play.withAlpha (on ? 0.9f : 0.35f)); if (v[(size_t) k] > 0.02f) g.fillRect (x + 1, h - y, w - 2, y); else { g.setColour (col::dim); g.fillRect (x + w / 2 - 4, h - 6, 8.0f, 2.0f); }
+        g.setColour (col::text.withAlpha (0.8f)); g.setFont (sans (11)); g.drawText (String (k + 1), juce::Rectangle<float> (x, h, w, 14), juce::Justification::centred);
+    }
+}
+void RackView::Card::Steps::set (const juce::MouseEvent& e, bool first)
+{
+    const float h = (float) getHeight() - 14; const int k = at (e.x); float x = juce::jlimit (0.0f, 1.0f, 1 - (float) e.y / h); if (x < 0.1f) x = 0; if (x > 0.95f) x = 1; if (first) want = v[(size_t) k] <= 0.02f && x == 0 ? 1.0f : x; if (e.getDistanceFromDragStart() > 4) want = x;
+    if (v[(size_t) k] != want) { v[(size_t) k] = want; auto& p = card.rack.p; const int id = card.id; p.edit ([=, w = want] (Song& s) { if (auto* q = s.slot (id)) q->v[(size_t) (kArpStep0 + k)] = w; }, false); repaint(); }
+}
+void RackView::Card::Steps::mouseDown (const juce::MouseEvent& e)
+{
+    if (e.mods.isPopupMenu())
+    {
+        PopupMenu m; auto* p = &card.rack.p; const int id = card.id; auto item = [&] (const String& name, const char* text) { m.addItem (name, [p, id, t = String (text)] { p->edit ([&] (Song& s) { if (auto* q = s.slot (id)) { q->v[6] = ((float) t.length() - 0.5f) / kArpSteps; for (int k = 0; k < t.length(); ++k) q->v[(size_t) (kArpStep0 + k)] = t[k] == 'X' ? 1.0f : t[k] == 'x' ? 0.6f : 0.0f; } }); }); };
+        m.addSectionHeader ("Rhythms"); item ("Every step", "XXXXXXXXXXXXXXXX"); item ("Loud on the beat", "XxxxXxxxXxxxXxxx"); item ("Off the beat", "..X...X...X...X."); item ("Gallop", "X.xxX.xxX.xxX.xx"); item ("Three, three, two", "X..X..X."); item ("Three, three, three, three, four", "X..X..X..X..X..."); item ("Five in eight", "X.XX.XX."); item ("Five in sixteen", "X..X..X...X..X.."); item ("Seven in sixteen", "X.X.X.XX.X.X.XX."); item ("Sevens", "XxxXxXx"); item ("Fives", "XxXxx"); item ("Rolling", "XxxXxxXxxXxxXxXx"); m.showMenuAsync (PopupMenu::Options()); return;
+    }
+    hold = at (e.x); card.rack.p.edit ([] (Song&) {}); set (e, true); // one undo for the whole gesture
+}
+void RackView::Card::Steps::mouseUp (const juce::MouseEvent&) { hold = -1; }
+void RackView::writeNotes()
+{
+    const int t = p.ui.track; int lost = 0; const auto made = tl::writeNotes (p.song(), t, p.patternIndex(), lost); const int at = p.patternIndex();
+    p.edit ([&] (Song& s) { s.patterns[(size_t) at] = std::make_shared<Pattern> (made); for (auto& x : s.chain (t, kNoteChain)) x.on = false; auto& tr = s.tracks[(size_t) t]; tr.cols = std::max (tr.cols, columnsUsed (s.patterns, t)); });
+    if (lost > 0) tell ("Some notes did not fit", "A step holds at most " + String (kCols) + " notes on a track, so " + String (lost) + " were left out. Undo brings everything back.");
 }
 void RackView::Card::pickBand (int b) { if (b != band) { band = b; resized(); repaint(); } }
 
@@ -260,7 +298,7 @@ void RackView::Card::menu()
     m.addItem (s->on ? "Turn off" : "Turn on", [=] { p->edit ([=] (Song& g) { if (auto* x = g.slot (slot)) x->on = ! x->on; }); });
     m.addItem ("Duplicate", [=] { p->edit ([=] (Song& g) { auto& ch = g.chain (t, c); for (size_t i = 0; i < ch.size(); ++i) if (ch[i].id == slot) { auto x = ch[i]; x.id = g.newFx (x.type); ch.insert (ch.begin() + (long) i + 1, x); return; } }); });
     auto* r = &rack; m.addItem ("Move up", [=] { r->nudge (slot, -1); }); m.addItem ("Move down", [=] { r->nudge (slot, 1); });
-    m.addSubMenu ("Move to another chain", move, ! splitter);
+    if (! isNoteFx (s->type)) m.addSubMenu ("Move to another chain", move, ! splitter);
     if (s->type == fxCab) m.addItem ("Remove the loaded file", s->ir != nullptr, false, [=] { p->edit ([=] (Song& g) { if (auto* x = g.slot (slot)) { x->ir = nullptr; x->v[0] = fxSpec (fxCab).knobs[0].def; } }); });
     if (s->plugin) { m.addSeparator(); addPluginKnobItems (m, *p, slot, *s->plugin); m.addSeparator(); }
     m.addItem ("Remove", [=] { p->removeEffect (slot); });
@@ -283,6 +321,10 @@ struct RackView::Finder : juce::Component, juce::ListBoxModel, juce::KeyListener
         list.setModel (this); list.setRowHeight (38); list.setColour (juce::ListBox::backgroundColourId, col::bg); auto& p = r.p; const int t = p.ui.track, sel = r.sel; auto top = [this] { juce::Timer::callAfterDelay (150, [q = juce::Component::SafePointer<RackView> (&r)] { if (q && ! q->cards.empty()) q->port.setViewPosition (0, q->cards.back()->getY()); }); }; // the new one, once its card is there
         auto fx = [&] (int type, const char* group, const char* about) { all.push_back ({ fxSpec (type).name, group, about, [this, type, t, sel, top] { r.p.addEffect (t, sel, type); top(); }, colourOf (type) }); };
         auto more = [&] (const char* kind, const char* group) { for (int f = fxAmp; f < kFxTypes; ++f) if (juce::String (faustGroup (f)) == kind) fx (f, group, faustAbout (f)); };
+        if (sel == kNoteChain)
+        {
+            for (int k = kNoteFx; k < nfEnd; ++k) fx (k, "Note effects", noteAbout (k)); for (auto& q : noteStacks()) all.push_back ({ q.name, "Ready-made", q.about, [this, t, &q] { r.p.edit ([&] (Song& s) { q.make (s, t); }); }, col::inst }); find.setTextToShowWhenEmpty ("Find a note effect", col::dim.brighter (0.3f)); fill(); return;
+        }
         const char *dirt = "Amps, dirt and cabinets", *tone = "Tone", *level = "Level", *pitch = "Pitch", *move = "Movement", *space = "Space and stereo";
         more ("Distortion", dirt); fx (fxDrive, dirt, "tube, hard clip, fuzz, fold, distortion"); fx (fxCrush, dirt, "bits and sample rate"); fx (fxCab, dirt, "guitar and bass cabinets, or your own impulse file");
         fx (fxFilter, tone, "low, high and band pass, with an LFO in lines"); more ("Filter", tone); fx (fxEq10, tone, "equalizer, 10 bands on a graph"); fx (fxEq, tone, "equalizer, 4 bands");

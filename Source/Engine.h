@@ -1,5 +1,6 @@
 #pragma once
 #include "Synth.h"
+#include "NoteFx.h"
 #include <atomic>
 #include <bitset>
 
@@ -32,6 +33,7 @@ void settleTwins (Song&); // brings clips that stay the same whatever the tempo 
 float clipGain (const Clip&, double pos);
 struct Graph
 {
+    std::array<std::vector<NoteNode>, kTracks> notes; // effects on the notes, before the instrument
     SongPtr song;
     std::array<std::array<std::vector<Node>, kPaths>, kTracks> lanes;
     std::vector<std::shared_ptr<PluginBox>> plugs; bool anyPlug = false;                    // by instrument
@@ -111,6 +113,7 @@ public:
     std::array<std::atomic<juce::uint32>, kPads> padLit {}; std::atomic<int> heardNote { -1 }, heardCount { 0 }, litSlot { -1 }; // for the rack's lights and for learning pads
 
     // Commands (any thread)
+    std::array<std::atomic<juce::uint8>, kMaxInst * 128> sliceLit {}; // goes up each time a slice is played, by instrument and slice
     void play (double fromLine = 0) { startLine = fromLine; command = 1; }
     void stop() { command = 2; }
     void panic() { panicFlag = true; }
@@ -173,7 +176,7 @@ private:
         float gain = 1, env = 0, fade = 1; const ColMod* mod = nullptr; float was = 1; // was: the level its commands gave it a moment ago
         juce::int64 age = 0; Shape shape;
     };
-    struct Event { int offset, type, col, note, inst, vol, slice; float startOfs; bool reverse; Step step {}; }; // type 0 on, 1 off, 2 cut, 3 pad on, 4 pad let go, 5 pads cut (vol: choke number, note: pad), 6 glide to note (vol: how fast). slice: on a note see ColMod::begin, on a pad which column it came from
+    using Event = NoteMsg; // see NoteFx.h
     struct Split { juce::int64 time; double line; int pattern; };
     struct Tail { bool on = false, dying = false; Clip clip; double line = 0; float fade = 1; }; // a clip still sounding after its pattern ended
     static constexpr int kLibParams = 48; struct LibVoice { int id = 0, inst = -1, col = -1, note = 0, synth = 0; bool active = false, held = false; juce::int64 age = 0; double life = 0; std::array<float, kLibParams> v {}; int pad = -1, plugNote = 0, rack = -1; }; /* rack: which one the pad is in, when the pad plays another instrument */ int viaRack = -1, viaPad = -1;
@@ -188,7 +191,7 @@ private:
     struct TrackState
     {
         std::array<ColMod, kCols> mods;
-        std::array<Arp, kArps> arps;
+        std::array<Arp, kArps> arps; NoteChain notes; bool noteFx = false, noGlide = false;
         double local = 0, scan = 0, linc = 0; // the lane's own clock, in lines
         double twin = 0, twinc = 0;           // the twinlane's, which is the same unless it has its own
         juce::uint32 pass = 0;
@@ -208,7 +211,7 @@ private:
 
     void locate (double absLines, int blockSize);
     double laneInc (int t) const;
-    std::array<Event, 512> arpIn; void arpeggiate (int t, int n); void clearArps (bool alsoLive); void stopNow(); void followSpeed (int t); void runCode(); void startCode (bool now); void applyShape (Shape&, const float* l, const float* r, float* toL, float* toR, int n) const; static void setShape (Shape&, const Step&);
+    std::array<Event, 512> arpIn; void arpeggiate (int t, int n); void noteEffects (int t, int n); void clearArps (bool alsoLive); void stopNow(); void followSpeed (int t); void runCode(); void startCode (bool now); void applyShape (Shape&, const float* l, const float* r, float* toL, float* toR, int n) const; static void setShape (Shape&, const Step&);
     void segment (juce::AudioBuffer<float>& out, const juce::AudioBuffer<float>& in, const juce::MidiBuffer&, int pos, int n, double endsAt);
     void renderTrack (int t, juce::AudioBuffer<float>& out, const juce::AudioBuffer<float>& in, int pos, int n, double endsAt);
     void collect (int t, const PatternTrack&, int len, double scanEnd, double linc, int n);
@@ -227,7 +230,7 @@ private:
     void beginTake (int t, const Split&, double linc);
     void endTake (int t);
     void buildGraph (Graph&);
-    void values (const Node&, const PatternTrack*, double line, float* v) const;
+    void values (const Node& x, const PatternTrack* pt, double line, float* v) const { values (*x.slot, pt, line, v); } void values (const FxSlot&, const PatternTrack*, double line, float* v) const;
     void returnValues (const Node&, int offset, float* v) const;
     void runLane (int t, const PatternTrack&, float* l, float* r, int offset, int n, double line, double linc, float gainFrom, float gainTo);
     void runBus (const std::vector<Node>&, int chain, float* l, float* r, int offset, int i, int n, float sendGain);
@@ -243,7 +246,7 @@ private:
 
     double rate = 44100;
     SongPtr song, latest; GraphPtr graph, pending;
-    juce::CriticalSection buildLock; std::map<int, std::shared_ptr<Device>> devices;
+    juce::CriticalSection buildLock; std::map<int, std::shared_ptr<Device>> devices; std::map<int, std::shared_ptr<NoteStage>> noteStages;
 public:
     float turnedDown (int slot) { const juce::ScopedLock sl (buildLock); const auto it = devices.find (slot); return it != devices.end() && it->second ? it->second->cut.load() : 1.0f; } // 1 = not at all
 private:

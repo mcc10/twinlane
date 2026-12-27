@@ -1029,6 +1029,9 @@ SamplerView::SamplerView (Processor& pr, std::function<void (int)> automate) : p
     revB.onClick = [this] { p.editInstrument (p.ui.inst, [] (Instrument& i) { i.reverse = ! i.reverse; }); };
     oneB.onClick = [this] { p.editInstrument (p.ui.inst, [] (Instrument& i) { i.oneShot = ! i.oneShot; }); };
     oneB.setTooltip ("On: plays to the end after you let go of the key. A looped sample always stops when you let go"); sliceB.setTooltip ("Slice 1 is on C, the next one a semitone higher, and so on: on the keys, a MIDI keyboard in any octave, and the pads from pad 1 up");
+    addChildComponent (sense); sense.name = "Sensitivity"; sense.colour = col::fx; sense.reset = 0.5f; sense.set (0.5f); sense.text = [] (float v) { return String (juce::roundToInt (v * 100)) + "%"; }; sense.onTouch = [this] (bool down) { if (down) p.pushUndo(); }; sense.onChange = [this] (float v) { setSense (v); };
+    sense.setTooltip ("Finds the hits again as you drag: to the right it takes in ghost notes and soft hats, to the left only the loud ones. Slices you moved or added by hand are replaced");
+    addChildComponent (toGridB); toGridB.setTooltip ("Writes the slices into this track as notes, each one at its own moment, so the break plays as it was and you can move its hits around"); toGridB.onClick = [this] { slicesMenu(); };
     root.onChange = [this] (double v) { p.editInstrument (p.ui.inst, [v] (Instrument& i) { i.root = (int) v; }); };
     struct D { const char* n; float Instrument::* m; float lo, hi, reset; bool curve; const char* unit; };
     static const D d[] = { { "Gain", &Instrument::gain, 0, 2, 0.8f, false, "" }, { "Fine", &Instrument::fine, -100, 100, 0, false, " ct" }, { "Attack", &Instrument::attack, 0, 4, 0, true, " s" },
@@ -1076,7 +1079,21 @@ void SamplerView::tick()
     if (std::exchange (p.rec.silent, false)) tell ("That recording is silent", "Nothing came in. Check the input under Options > Audio/MIDI Settings, and try the Input button beside Record: 1+2, 1 or 2.");
     const auto st = p.rec.state; recB.setToggleState (st != Processor::recIdle, juce::dontSendNotification);
     recB.setButtonText (st == Processor::recIdle ? "Record" : st == Processor::recWaiting ? "Waiting" : "Stop " + String (p.recordedSeconds(), 1));
-    if (synth.isVisible()) synth.refresh(); if (pads.isVisible()) pads.tick(); if (library.isVisible()) library.refresh(); if (plugin.isVisible()) plugin.refresh(); if (recorder.isVisible()) { if (p.rec.state == Processor::recIdle && inst() && inst()->rack) { const int was = pads.sel; pads.tick(); if (pads.sel != was) recorder.refresh(); } recorder.tick(); } // hitting a pad picks it if (st != Processor::recIdle) repaint (area);
+    if (synth.isVisible()) synth.refresh(); if (pads.isVisible()) pads.tick(); if (library.isVisible()) library.refresh(); if (plugin.isVisible()) plugin.refresh(); if (recorder.isVisible()) { if (p.rec.state == Processor::recIdle && inst() && inst()->rack) { const int was = pads.sel; pads.tick(); if (pads.sel != was) recorder.refresh(); } recorder.tick(); } // hitting a pad picks it
+    if (st != Processor::recIdle) repaint (area);
+    if (const auto* i = inst(); i && ! i->slices.empty() && p.ui.inst < kMaxInst) // slices light up as they play
+    {
+        bool any = false; const bool same = litFor == p.ui.inst; litFor = p.ui.inst; for (size_t k = 0; k < 128; ++k) { const auto now = p.engine.sliceLit[(size_t) p.ui.inst * 128 + k].load (std::memory_order_relaxed); const float was = glow[k]; if (! same) glow[k] = 0; else if (now != litWas[k]) glow[k] = 1; else glow[k] = was > 0.05f ? was * 0.8f : 0; litWas[k] = now; any |= was != glow[k]; } if (any) repaint (wave);
+    }
+}
+const std::vector<Hit>& SamplerView::hitsOf (const SamplePtr& s) { if (s != hitsFor) { hitsFor = s; hits = findHits (*s); } return hits; }
+void SamplerView::setSense (float v) { const auto* i = inst(); if (! i || ! i->sample) return; const auto now = pickHits (hitsOf (i->sample), v); if (now != i->slices) p.editInstrument (p.ui.inst, [&] (Instrument& x) { x.slices = now; }, false); }
+void SamplerView::slicesMenu()
+{
+    const auto* i = inst(); if (! i || ! i->sample || i->slices.empty()) return; const int t = p.ui.track, k = p.ui.inst, lines = p.pattern().lines; const auto& s = p.song(); const double own = i->sample->length() / i->sample->rate * s.bpm / 60 * s.lpb * s.tracks[(size_t) t].ratio (s.bpm); PopupMenu m; m.addSectionHeader ("Onto " + s.tracks[(size_t) t].name + ", this pattern");
+    auto put = [this, t, k] (double steps) { return [this, t, k, steps] { const auto in = p.song().instruments[(size_t) k]; if (in) p.edit ([&] (Song& g) { auto q = std::make_shared<Pattern> (*g.patterns[(size_t) p.patternIndex()]); layHits (q->tracks[(size_t) t], q->lines, 0, k, *in, steps); g.patterns[(size_t) p.patternIndex()] = q; auto& tr = g.tracks[(size_t) t]; tr.triggers = true; tr.cols = std::max (tr.cols, columnsUsed (g.patterns, t)); }); }; };
+    int best = 16; for (int n : { 4, 8, 16, 32, 64, 128 }) if (std::abs (std::log (n / own)) < std::abs (std::log (best / own))) best = n;
+    m.addItem ("At its own speed (" + String (own, 1) + " steps)", put (own)); m.addSeparator(); for (int n : { 4, 8, 16, 32, 64, 128 }) if (n <= std::max (lines, best)) m.addItem ("Fitted to " + String (n) + " steps" + (n == best ? "  (nearest to its own speed)" : ""), put (n)); m.showMenuAsync (PopupMenu::Options().withTargetComponent (toGridB));
 }
 void SamplerView::loadInto (int slot, SamplePtr s)
 {
@@ -1090,7 +1107,7 @@ void SamplerView::refresh()
     if (p.ui.inst != shownSlot) { shownSlot = p.ui.inst; const int room = std::max (1, list.getHeight() / 20); if (shownSlot < top) showSlots (shownSlot); else if (shownSlot >= top + room) showSlots (shownSlot - room + 1); }
     { const bool was = keys.isVisible(); keys.hidden = recording; keys.refresh(); if (was != keys.isVisible()) resized(); } recorder.setVisible (recOpen); if (recOpen) recorder.refresh(); for (auto* b : { &fromB, &toB, &waitB, &inB }) b->setVisible (false);
     fromB.setButtonText (p.engine.captureSource == Engine::fromInput ? "From input" : "From Twinlane"); toB.setButtonText (p.rec.to == Processor::toLane ? "To twinlane" : "To slot"); waitB.setToggleState (p.rec.wait, juce::dontSendNotification); inB.setButtonText (p.inputMode == 0 ? "In 1+2" : "In " + String (p.inputMode.load()));
-    boardsB.setVisible (! (i != nullptr && i->fromRack >= 0)); { int n = 0; for (auto& b : p.song().boards) n += b.inst == p.ui.inst; boardsB.setToggleState (n > 0, juce::dontSendNotification); } synth.setVisible (isSynth && ! recording); pads.setVisible (isRack && ! recording); library.setVisible (isLib && ! recording); plugin.setVisible (isPlug && ! recording); if (isRack) pads.refresh(); files.setVisible (isRack && ! recording && pads.filesOpen); backB.setVisible (i != nullptr && i->fromRack >= 0 && i->fromRack < (int) p.song().instruments.size() && p.song().instruments[(size_t) i->fromRack] && p.song().instruments[(size_t) i->fromRack]->rack); for (auto* c : std::initializer_list<juce::Component*> { &sliceB, &loopB, &revB, &oneB, &root }) c->setVisible (! own && ! isPiano && ! recording); for (auto& k : knobs) k.setVisible (on && ! recording);
+    boardsB.setVisible (! (i != nullptr && i->fromRack >= 0)); { int n = 0; for (auto& b : p.song().boards) n += b.inst == p.ui.inst; boardsB.setToggleState (n > 0, juce::dontSendNotification); } synth.setVisible (isSynth && ! recording); pads.setVisible (isRack && ! recording); library.setVisible (isLib && ! recording); plugin.setVisible (isPlug && ! recording); if (isRack) pads.refresh(); { const bool sliced = on && ! isPiano && i->sample != nullptr && ! i->slices.empty() && ! recording; if (sliced != sense.isVisible()) { sense.setVisible (sliced); toGridB.setVisible (sliced); resized(); } if (sliced) { sense.name = String ((int) i->slices.size()) + " slices, sensitivity"; sense.repaint(); } } files.setVisible (isRack && ! recording && pads.filesOpen); backB.setVisible (i != nullptr && i->fromRack >= 0 && i->fromRack < (int) p.song().instruments.size() && p.song().instruments[(size_t) i->fromRack] && p.song().instruments[(size_t) i->fromRack]->rack); for (auto* c : std::initializer_list<juce::Component*> { &sliceB, &loopB, &revB, &oneB, &root }) c->setVisible (! own && ! isPiano && ! recording); for (auto& k : knobs) k.setVisible (on && ! recording);
     tick();
     for (auto* b : { &sliceB, &loopB, &revB, &oneB }) b->setEnabled (on); waveB.setVisible (on && ! isPiano && i->sample != nullptr && ! recording);
     if (on)
@@ -1108,6 +1125,7 @@ void SamplerView::resized()
     auto a = r.removeFromTop (25); loadB.setBounds (a.removeFromLeft (54)); a.removeFromLeft (3); newB.setBounds (a.removeFromLeft (60)); a.removeFromLeft (3); { auto q = a; q.removeFromRight (93); boardsB.setBounds (q.removeFromLeft (std::min (110, q.getWidth()))); backB.setBounds (boardsB.getBounds()); } r.removeFromTop (4);
     recB.setBounds (a.removeFromRight (90)); if (keys.isVisible()) { const int h = keys.wants(); keys.setBounds (r.removeFromTop (h)); } r.removeFromTop (6); area = r; recorder.setBounds (r); synth.setBounds (r); { auto q = r; if (pads.filesOpen) files.setBounds (q.removeFromBottom (juce::jlimit (170, 420, q.getHeight() - 372))); pads.setBounds (q); } library.setBounds (r); plugin.setBounds (library.getBounds()); wave = r.removeFromTop (juce::jlimit (90, 220, r.getHeight() / 3)); waveB.setBounds (wave.withTrimmedTop (wave.getHeight() - 24).removeFromRight (46).withTrimmedRight (4).withTrimmedBottom (3)); r.removeFromTop (6);
     auto c = r.removeFromTop (26); const int w5 = (c.getWidth() - 12) / 5; for (juce::Component* x : { (juce::Component*) &sliceB, (juce::Component*) &loopB, (juce::Component*) &revB, (juce::Component*) &oneB, (juce::Component*) &root }) { x->setBounds (c.removeFromLeft (w5)); c.removeFromLeft (3); }
+    if (sense.isVisible()) { r.removeFromTop (6); auto q = r.removeFromTop (kRow).withTrimmedBottom (2); toGridB.setBounds (q.removeFromRight (104)); q.removeFromRight (4); sense.setBounds (q); }
     r.removeFromTop (6); for (auto& k : knobs) k.setBounds (r.removeFromTop (kRow).withTrimmedBottom (2));
 }
 void SamplerView::paint (juce::Graphics& g)
@@ -1146,7 +1164,8 @@ void SamplerView::paint (juce::Graphics& g)
     for (int x = 0; x < wave.getWidth(); ++x) { const auto r = i->sample->range (x * n / wave.getWidth(), (x + 1) * n / wave.getWidth()); g.fillRect ((float) (wave.getX() + x), mid - r.second * h, 1.0f, std::max (1.0f, (r.second - r.first) * h)); }
     g.setFont (sans (11));
     if (! i->slices.empty())
-        for (size_t s = 0; s < i->slices.size(); ++s) { const int x = xOf (i->slices[s] / n); g.setColour (col::fx); g.fillRect (x, wave.getY(), 1, wave.getHeight()); if (i->slices.size() <= 32) g.drawText (String ((int) s), x + 3, wave.getY() + 2, 24, 12, juce::Justification::centredLeft); }
+        for (size_t s = 0; s < i->slices.size(); ++s) { const int x = xOf (i->slices[s] / n); const int to = s + 1 < i->slices.size() ? xOf (i->slices[s + 1] / n) : wave.getRight(); if (s < 128 && glow[s] > 0) { g.setColour (col::fx.withAlpha (0.45f * glow[s])); g.fillRect (x, wave.getY(), to - x, wave.getHeight()); }
+            g.setColour (col::fx); g.fillRect (x, wave.getY(), 1, wave.getHeight()); if (to - x >= 22) { g.setColour (col::text); g.drawText (juce::MidiMessage::getMidiNoteName (kSliceBase + (int) s, true, true, 4), x + 3, wave.getY() + 2, to - x - 3, 12, juce::Justification::centredLeft); } }
     else
     {
         g.setColour (Colour (0xaa000000)); g.fillRect (wave.getX(), wave.getY(), xOf (i->start) - wave.getX(), wave.getHeight()); g.fillRect (xOf (i->end), wave.getY(), wave.getRight() - xOf (i->end), wave.getHeight());
@@ -1235,7 +1254,7 @@ void SamplerView::sliceMenu()
 {
     if (! inst() || ! inst()->sample) return;
     PopupMenu m; m.addSectionHeader ("Slice");
-    m.addItem ("At the hits (transients)", [this] { p.editInstrument (p.ui.inst, [] (Instrument& i) { i.slices = findTransients (*i.sample); }); });
+    m.addItem ("At the hits (transients)", [this] { p.editInstrument (p.ui.inst, [this] (Instrument& i) { i.slices = pickHits (hitsOf (i.sample), sense.value); }); });
     for (int n : { 4, 8, 16, 32, 64 }) m.addItem (String (n) + " equal slices", [this, n] { p.editInstrument (p.ui.inst, [n] (Instrument& i) { i.slices.clear(); for (int s = 0; s < n; ++s) i.slices.push_back ((int) ((juce::int64) i.sample->length() * s / n)); }); });
     { PopupMenu to; const int from = p.ui.inst; to.addItem ("A new drum rack", [this, from]
         {
@@ -1251,7 +1270,7 @@ void SamplerView::waveMenu (double at)
 {
     PopupMenu m; const int k = p.ui.inst; m.addItem ("Open the sample editor", [this] { editSample (p); }); m.addSeparator();
     auto process = [this, k] (std::function<void (juce::AudioBuffer<float>&)> f) { return [this, k, f] { p.editInstrument (k, [&] (Instrument& i) { auto d = std::make_shared<SampleData> (*i.sample); f (d->audio); d->buildPeaks(); i.sample = d; }); }; };
-    m.addItem ("Add slice here", [this, k, at] { p.editInstrument (k, [at] (Instrument& i) { if (i.slices.empty()) i.slices.push_back (0); i.slices.push_back ((int) (at * i.sample->length())); std::sort (i.slices.begin(), i.slices.end()); }); });
+    m.addItem ("Add slice here", (int) inst()->slices.size() < kMaxSlices, false, [this, k, at] { p.editInstrument (k, [at] (Instrument& i) { if (i.slices.empty()) i.slices.push_back (0); i.slices.push_back ((int) (at * i.sample->length())); std::sort (i.slices.begin(), i.slices.end()); }); });
     m.addItem ("Remove nearest slice", inst()->slices.size() > 1, false, [this, k, at] { p.editInstrument (k, [at] (Instrument& i) { const double x = at * i.sample->length(); auto b = std::min_element (i.slices.begin() + 1, i.slices.end(), [x] (int a, int c) { return std::abs (a - x) < std::abs (c - x); }); i.slices.erase (b); }); });
     m.addSeparator();
     m.addItem ("Normalise", process ([] (juce::AudioBuffer<float>& b) { const float x = b.getMagnitude (0, b.getNumSamples()); if (x > 0) b.applyGain (1.0f / x); }));

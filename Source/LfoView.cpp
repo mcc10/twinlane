@@ -97,7 +97,7 @@ void LfoView::targetMenu()
     };
     auto track = [&] (PopupMenu& to, int t)
     {
-        for (int q : { (int) pVolume, (int) pPan, (int) pPitch, (int) pCutoff, (int) pReso, (int) pWidth }) item (to, t, q, p.keyInfo (t, q).name); bool any = false; for (int c = 0; c < kPaths; ++c) any |= ! s.chain (t, c).empty(); if (any) to.addSectionHeader ("Its effects"); for (int c = 0; c < kPaths; ++c) effects (to, t, s.chain (t, c), c == 0 ? String() : "  (" + chainName (c) + ")");
+        for (int q : { (int) pVolume, (int) pPan, (int) pPitch, (int) pCutoff, (int) pReso, (int) pWidth }) item (to, t, q, p.keyInfo (t, q).name); bool any = false; for (int c = kNoteChain; c < kPaths; ++c) any |= ! s.chain (t, c).empty(); if (any) to.addSectionHeader ("Its effects"); for (int c = kNoteChain; c < kPaths; ++c) effects (to, t, s.chain (t, c), c == 0 ? String() : "  (" + chainName (c) + ")");
     };
     const int now = p.ui.track; if (s.has (now)) { m.addSectionHeader (s.tracks[(size_t) now].name + ", the track you are on"); track (m, now); } m.addSectionHeader ("Everything else");
     PopupMenu others; for (int t : s.layout) if (t != now) { PopupMenu q; track (q, t); others.addSubMenu (String (s.posOf (t) + 1) + "  " + s.tracks[(size_t) t].name, q); } m.addSubMenu ("Other tracks", others, others.getNumItems() > 0);

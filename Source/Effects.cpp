@@ -1,4 +1,5 @@
 #include "Effects.h"
+#include "NoteFx.h"
 
 namespace tl
 {
@@ -36,6 +37,7 @@ static std::vector<KnobSpec> eq10Knobs()
 
 const FxSpec& fxSpec (int type)
 {
+    if (type >= kNoteFx) return noteSpec (type);
     static const std::array<FxSpec, fxAmp> specs {{
         { "Drive", { { "Amount", 0.35f, pct }, { "Type", 0, [] (float v) { return String (std::array { "Tube", "Hard", "Fuzz", "Fold" }[(size_t) stepOf (v, 4)]); }, 4 }, { "Tone", 1, pct }, { "Output", 0.5f, db18 } }, "Mix", 1 },
         { "Crush", { { "Bits", 0.5f, [] (float v) { return String (16 - 12.5f * v, 1) + " bits"; } }, { "Rate", 0.3f, [] (float v) { return "1/" + String (1 + 39 * v * v, 1) + " rate"; } } }, "Mix", 1 },
@@ -73,6 +75,7 @@ FxSlot makeFx (int type, int id, bool wetOnly)
     FxSlot s; s.type = type; s.id = id;
     const auto& sp = fxSpec (type);
     for (size_t k = 0; k < sp.knobs.size(); ++k) s.v[k] = sp.knobs[k].def;
+    if (type == nfArp) for (int k = 0; k < kArpSteps; ++k) s.v[(size_t) (kArpStep0 + k)] = 1;
     s.v[kMix] = wetOnly && type != fxCab ? 1.0f : sp.mixDef;
     if (wetOnly && type == fxDelay) s.v[4] = 0;
     if (wetOnly && type == fxReverb) s.v[3] = 0;

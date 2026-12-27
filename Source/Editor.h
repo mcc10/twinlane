@@ -285,7 +285,7 @@ public: std::function<void (int)>& onPadFx() { return pads.onFx; }
     void tick();
 private:
     const tl::Instrument* inst() const; void load(); void sliceMenu(); void waveMenu (double at); void audition (int note);
-    Processor& p; juce::Rectangle<int> list, wave; int top = 0, drag = -1, sounding = -1;
+    Processor& p; juce::Rectangle<int> list, wave; int top = 0, drag = -1, sounding = -1; Knob sense; Btn toGridB { "Into the grid", col::play }; void slicesMenu(); void setSense (float); const std::vector<tl::Hit>& hitsOf (const tl::SamplePtr&); std::vector<tl::Hit> hits; tl::SamplePtr hitsFor; std::array<float, 128> glow {}; std::array<juce::uint8, 128> litWas {}; int litFor = -1;
     void newMenu(); SynthView synth; LibraryView library; PluginView plugin; PadsView pads; KeysView keys; bool sizing = false; RecorderView recorder; bool recOpen = false; juce::ScrollBar slotBar { true }; int shownSlot = -1; void showSlots (int from); void scrollBarMoved (juce::ScrollBar*, double at) override { showSlots (juce::roundToInt (at)); } BrowserView files; Btn boardsB { "Controllers" }, backB { "< Drum rack" }, recB { "Record", col::rec }, newB { "New" }, fromB { "" }, toB { "" }, waitB { "Wait for sound" }, inB { "" }; juce::Rectangle<int> area;
     Btn waveB { "Edit" }, loadB { "Load" }, sliceB { "Slice" }, loopB { "Loop off" }, revB { "Reverse" }, oneB { "One-shot" };
     NumberBox root { "Root", 0, 127, 1, 0 };
@@ -297,7 +297,7 @@ class RackView : public juce::Component
 {
 public:
     RackView (Processor&, std::function<void (int key)> automate);
-    void showGroup() { sel = tl::kGroupChain; } void showTrack() { if (sel >= tl::kGroupChain) sel = 0; } void showChain (int c) { sel = c; } bool isPad() const { return sel >= tl::kPadChain; } bool hasLevel() const { return sel >= tl::kPaths && ! isPad(); } void addMenu();
+    void showGroup() { sel = tl::kGroupChain; } void showTrack() { if (sel >= tl::kGroupChain) sel = 0; } bool isNotes() const { return sel == tl::kNoteChain; } void showChain (int c) { sel = c; } bool isPad() const { return sel >= tl::kPadChain; } bool hasLevel() const { return sel >= tl::kPaths && ! isPad(); } void addMenu();
     void paint (juce::Graphics&) override; void resized() override; void refresh(); void mouseDown (const juce::MouseEvent&) override;
 private:
     juce::Rectangle<int> who;
@@ -313,10 +313,15 @@ private:
             juce::Rectangle<int> plot() const, fader (int band) const; juce::Point<float> handle (int band) const; void put (int knob, float); void bandMenu (bool all);
             void paint (juce::Graphics&) override; void mouseDown (const juce::MouseEvent&) override; void mouseDrag (const juce::MouseEvent&) override; void mouseUp (const juce::MouseEvent&) override; void mouseDoubleClick (const juce::MouseEvent&) override; void mouseWheelMove (const juce::MouseEvent&, const juce::MouseWheelDetails&) override;
         }; std::unique_ptr<Graph> graph;
+        struct Steps : juce::Component, juce::SettableTooltipClient // the arp's rhythm: a bar for every step, how loud it is
+        {
+            explicit Steps (Card& c) : card (c) {} Card& card; std::array<float, 16> v {}; int count = 16, hold = -1; float want = 0; void paint (juce::Graphics&) override; void set (const juce::MouseEvent&, bool first); int at (int x) const { return juce::jlimit (0, count - 1, x * count / std::max (1, getWidth())); }
+            void mouseDown (const juce::MouseEvent&) override; void mouseDrag (const juce::MouseEvent& e) override { if (hold >= 0) set (e, false); } void mouseUp (const juce::MouseEvent&) override;
+        }; std::unique_ptr<Steps> steps;
     };
     tl::FxChain chain() const { return p.song().chain (p.ui.track, sel); }
     void targetMenu (int id); void loadCab (int id); void stack (int which); int slotAt (int y) const; void nudge (int slot, int by);
-    Processor& p; std::function<void (int)> automate; int sel = 0, dropAt = -1; juce::String built, laid;
+    Processor& p; std::function<void (int)> automate; int sel = 0, dropAt = -1; Btn notesTab { "Notes", col::play }, write { "Write into the grid", col::play }; void writeNotes(); juce::String built, laid;
     std::map<int, std::set<int>> resting; Btn bypass { "Bypass all", col::rec }; juce::OwnedArray<Btn> tabs; Btn add { "+ Add effect" }, mute { "Mute", col::rec }; Knob level; int busKey() const { return sel == tl::kMasterChain ? (int) tl::kMasterVolKey : sel >= tl::kGroupChain ? tl::kGroupVolKey + sel - tl::kGroupChain : tl::kReturnVolKey + sel - tl::kPaths; } bool isBus() const { return sel >= tl::kPaths; } float& busLevel (tl::Song&) const; bool& busMute (tl::Song&) const; juce::Viewport port; juce::Component strip; std::vector<std::unique_ptr<Card>> cards;
     std::unique_ptr<juce::FileChooser> chooser; std::unique_ptr<juce::Component> finder; struct Finder; // the search over everything that can be added
 };

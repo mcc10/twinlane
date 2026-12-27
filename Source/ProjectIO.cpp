@@ -5,6 +5,7 @@
 #include "Kits.h"
 #include "SynthLibrary.h"
 #include <juce_data_structures/juce_data_structures.h>
+#include <juce_dsp/juce_dsp.h>
 #include <map>
 
 namespace tl
@@ -237,8 +238,8 @@ std::shared_ptr<Song> loadSong (juce::InputStream& in)
         }
         else if (v.hasType ("FX"))
         {
-            const int t = v["t"], raw = v["c"], c = raw >= kPadChain && raw < padChain (kMaxInst, 0) ? raw : juce::jlimit (0, (int) kMasterChain, raw);
-            FxSlot x; x.type = v["type"]; if (x.type < 0 || x.type >= kFxTypes || (c < kPaths && (t < 0 || t >= kTracks))) continue; // from a newer version: skip it
+            const int t = v["t"], raw = v["c"], c = raw >= kPadChain && raw < padChain (kMaxInst, 0) ? raw : juce::jlimit ((int) kNoteChain, (int) kMasterChain, raw);
+            FxSlot x; x.type = v["type"]; if (x.type < 0 || (c < 0 ? ! isNoteFx (x.type) : x.type >= kFxTypes) || (c < kPaths && (t < 0 || t >= kTracks))) continue; // from a newer version: skip it
             x.id = juce::jmax (1, (int) v["id"]); x.on = v["on"]; x.target = juce::jlimit (1, kPaths + kReturns - 1, (int) v["to"]);
             for (int k = 0; k < fxIds (x.type) * 8; ++k) x.v[(size_t) k] = juce::jlimit (0.0f, 1.0f, (float) v[Identifier ("v" + String (k))]);
             if (v.hasProperty ("ir")) x.ir = sampleAt (v["ir"]); x.plugin = loadPlug (v); if (x.type == fxPlugin && ! x.plugin) continue;
@@ -450,8 +451,8 @@ static juce::MidiMessageSequence trackMidi (const Song& s, int t, std::vector<Pl
         const double tick = ppq / s.lpb;
         struct On { int note = -1; double at = 0; int vel = 100; double until = 1.0e18; int inst = -1; }; std::array<int, kCols> insts; insts.fill (-1); int anyInst = -1; bool ccs = false;
         for (auto& p : s.patterns) for (auto& c : p->tracks[(size_t) t].cells) ccs |= c.step.cut < 1 || c.step.pan != 0;
-        std::array<On, kCols> held;
-        double base = 0;
+        std::array<On, 512> held; // by column; the ones past the grid's are for notes that effects make
+        double base = 0; const bool changed = notesChanged (tr); const auto chain = NoteChain::nodes (tr); const auto notes = std::make_unique<NoteChain>(); std::vector<NoteMsg> in; // what its note effects make of it is what gets written
         auto close = [&] (int c, double at)
         {
             auto& h = held[(size_t) c];
@@ -475,7 +476,7 @@ static juce::MidiMessageSequence trackMidi (const Song& s, int t, std::vector<Pl
                 const double rate = tr.ratio (s.bpm) * tempoScale (tempo.empty() ? tr.params[pTempo] : evalCurve (tempo, std::fmod (lane, (double) p.lines))) * (speedy ? pt.speedAt ((int) ((long) std::floor (lane + 1.0e-7) % p.lines)) : 1.0);
                 next = (std::floor (now * div + 1.0e-6) + 1) / div;
                 if (speedy) next = std::min (next, std::max (now + 1.0e-6, now + (std::floor (lane + 1.0e-7) + 1 - lane) / rate));
-                const double end = lane + rate * (next - now);
+                const double end = lane + rate * (next - now); constexpr int fine = 64; const double linc = (end - lane) / fine; in.clear();
                 for (long k = (long) std::floor (lane); (double) k < end; ++k)
                 {
                     const int l = (int) (k % p.lines);
@@ -490,6 +491,7 @@ static juce::MidiMessageSequence trackMidi (const Song& s, int t, std::vector<Pl
                         {
                             const double line = k + e.delay / 256.0 + (double) h / hits;
                             if (line < lane || line >= end || line >= k + 1) continue;
+                            if (changed) { if (re && e.note >= 0) e.vol = ret.volume (vol, h, again); NoteMsg m { juce::jlimit (0, fine - 1, (int) std::ceil ((line - lane) / linc - 1.0e-6)), e.note >= 0 ? 0 : 1, c, std::max (0, e.note), e.inst, e.vol, 0, 0, false, e.step }; in.push_back (m); if (e.note >= 0) last[(size_t) c] = e; continue; }
                             const double at = std::round (base + (now + (line - lane) / rate) * tick);
                             close (c, at); if (re && e.note >= 0) e.vol = ret.volume (vol, h, again);
                             if (e.inst >= 0) insts[(size_t) c] = anyInst = e.inst;
@@ -498,11 +500,16 @@ static juce::MidiMessageSequence trackMidi (const Song& s, int t, std::vector<Pl
                         }
                     }
                 }
+                if (changed)
+                {
+                    std::stable_sort (in.begin(), in.end(), [] (auto& x, auto& y) { return x.offset < y.offset; }); notes->run (chain, [&] (const FxSlot& x, float* v) { noteValues (x, pt, std::fmod (lane, (double) p.lines), v); }, in.data(), (int) in.size(), fine, { linc, lane, true, 1 });
+                    for (int i = 0; i < notes->numOut; ++i) { const auto& m = notes->out[(size_t) i]; if (m.type > 1 || m.col < 0) continue; const double at = std::round (base + (now + (double) m.offset / fine * (next - now)) * tick); close (m.col, at); if (m.inst >= 0) anyInst = m.inst; if (m.type == 0) held[(size_t) m.col] = { m.note, at, m.vol < 0 ? 100 : juce::jlimit (1, 127, m.vol), m.step.len > 0 ? at + m.step.len / rate * tick : 1.0e18, m.inst >= 0 ? m.inst : anyInst }; }
+                }
                 lane = end;
             }
             base += p.lines * tick;
         }
-        for (int c = 0; c < kCols; ++c) close (c, base);
+        for (int c = 0; c < (int) held.size(); ++c) close (c, base);
         seq.sort(); seq.updateMatchedPairs(); return seq;
 }
 std::vector<Played> playedNotes (const Song& s, int t) { std::vector<Played> v; trackMidi (s, t, &v); std::stable_sort (v.begin(), v.end(), [] (auto& a, auto& b) { return a.at != b.at ? a.at < b.at : a.note < b.note; }); return v; }
@@ -549,7 +556,7 @@ int exportFiles (const Song& whole, const juce::File& folder, double rate, const
         if (job.stems) for (int t : s.layout) if (want (t)) for (int half = job.split ? 0 : -1; half < (job.split ? 2 : 0); ++half)
         {
             auto c = std::make_shared<Song> (s); for (int k = 0; k < kTracks; ++k) { c->tracks[(size_t) k].solo = false; if (k != t) c->tracks[(size_t) k].mute = true; } for (auto& g : c->groups) g.solo = false; auto& tr = c->tracks[(size_t) t]; if (half == 0) tr.audio = false; if (half == 1) tr.triggers = false; if (! job.tracks.empty()) tr.mute = false; // you asked for it by name
-            if (job.dry) { for (auto& x : tr.fx) x.clear(); tr.group = -1; c->master.fx.clear(); } const auto name = safeName (s.posOf (t), s.tracks[(size_t) t].name) + (half == 0 ? " grid" : half == 1 ? " twinlane" : ""); say (name); auto b = render (c); if (b.getMagnitude (0, b.getNumSamples()) > 1.0e-5f && writeWav (folder.getChildFile (name + suffix + ".wav"), b, rate)) ++written;
+            if (job.dry) { for (int k = 0; k < kPaths; ++k) tr.fx[(size_t) k].clear(); tr.group = -1; c->master.fx.clear(); } const auto name = safeName (s.posOf (t), s.tracks[(size_t) t].name) + (half == 0 ? " grid" : half == 1 ? " twinlane" : ""); say (name); auto b = render (c); if (b.getMagnitude (0, b.getNumSamples()) > 1.0e-5f && writeWav (folder.getChildFile (name + suffix + ".wav"), b, rate)) ++written;
         }
         if (job.midi) { say ("MIDI"); if (suffix.isEmpty()) written += exportMidi (s, folder, midiPerTrack, job.tracks); else written += exportMidi (s, folder.getChildFile ("MIDI" + suffix), midiPerTrack, job.tracks); }
     }
@@ -577,6 +584,51 @@ std::vector<int> findTransients (const SampleData& s, size_t most)
         if (rise > 0.9f && e[(size_t) f] > -5.0f && f * hop - out.back() > s.rate * 0.045 && out.size() < most) out.push_back (std::max (0, (f * hop) - hop / 2));
     }
     return out;
+}
+
+// The spectrum in bands from low to high, on a scale of loudness, and how much of it rises from one moment to the next. A soft hat over a loud
+// kick shows up in the top bands even though the sound as a whole does not get louder.
+std::vector<Hit> findHits (const SampleData& s)
+{
+    constexpr int order = 9, size = 1 << order, bands = 24; const int n = s.length(), hop = std::max (32, (int) (s.rate * 0.003)); std::vector<Hit> out; if (n < size) return { { 0, 1 } };
+    const int frames = (n + size / 2) / hop; juce::dsp::FFT fft (order); std::vector<float> win (size), b (size * 2), mono ((size_t) n); juce::dsp::WindowingFunction<float>::fillWindowingTables (win.data(), size, juce::dsp::WindowingFunction<float>::hann, false);
+    for (int c = 0; c < s.audio.getNumChannels(); ++c) juce::FloatVectorOperations::addWithMultiply (mono.data(), s.audio.getReadPointer (c), 1.0f / (float) s.audio.getNumChannels(), n); const auto top = juce::FloatVectorOperations::findMinAndMax (mono.data(), n); const float peak = std::max (-top.getStart(), top.getEnd()); if (peak < 1.0e-5f) return { { 0, 1 } };
+    std::array<int, bands + 1> edge {}; for (int k = 0; k <= bands; ++k) edge[(size_t) k] = std::max (k + 1, (int) std::lround (std::pow (size / 2.0, (double) (k + 1) / (bands + 1)))); std::vector<std::array<float, bands>> e ((size_t) frames);
+    for (int f = 0; f < frames; ++f)
+    {
+        const int a = f * hop - size / 2; for (int i = 0; i < size; ++i) b[(size_t) i] = a + i >= 0 && a + i < n ? mono[(size_t) (a + i)] / peak * win[(size_t) i] : 0.0f; std::fill (b.begin() + size, b.end(), 0.0f); fft.performFrequencyOnlyForwardTransform (b.data());
+        for (int k = 0; k < bands; ++k) { float m = 0; const int lo = edge[(size_t) k], hi = std::min (size / 2, std::max (lo + 1, edge[(size_t) k + 1])); for (int i = lo; i < hi; ++i) m += b[(size_t) i] * b[(size_t) i]; e[(size_t) f][(size_t) k] = std::log1p (std::sqrt (m) * 4); }
+    }
+    std::vector<float> rise ((size_t) frames, 0.0f); for (int f = 0; f < frames; ++f) for (int k = 0; k < bands; ++k) rise[(size_t) f] += std::max (0.0f, e[(size_t) f][(size_t) k] - (f >= 3 ? std::max (e[(size_t) f - 3][(size_t) k], f >= 4 ? e[(size_t) f - 4][(size_t) k] : 0.0f) : 0.0f));
+    float most = 1.0e-6f; for (float x : rise) most = std::max (most, x); const int near = std::max (2, (int) (0.02 * s.rate / hop)), wide = std::max (4, (int) (0.1 * s.rate / hop));
+    for (int f = 0; f < frames; ++f)
+    {
+        bool top2 = rise[(size_t) f] > most * 0.01f; for (int k = std::max (0, f - near); k <= std::min (frames - 1, f + near) && top2; ++k) top2 = rise[(size_t) k] < rise[(size_t) f] || (rise[(size_t) k] == rise[(size_t) f] && k >= f); if (! top2) continue;
+        std::vector<float> around; for (int k = std::max (0, f - wide); k <= std::min (frames - 1, f + wide); ++k) around.push_back (rise[(size_t) k]); std::nth_element (around.begin(), around.begin() + (long) around.size() / 2, around.end()); const float how = (rise[(size_t) f] - around[around.size() / 2] * 1.5f) / most; if (how <= 0.01f) continue;
+        // the exact place: where the change from one sample to the next, which is what a hit adds, first grows clearly
+        const int from = std::max (1, f * hop - size / 2), to = std::min (n, f * hop + size / 4), step = 16; std::vector<float> m; for (int i = from; i + step <= to; i += step) { float x = 0; for (int k = i; k < i + step; ++k) x = std::max (x, std::abs (mono[(size_t) k] - mono[(size_t) k - 1])); m.push_back (x); }
+        int at = std::max (0, f * hop - size / 4); if (m.size() > 4) { float before = 0, high = 0; size_t hi = 0; for (size_t k = 0; k < m.size(); ++k) if (m[k] > high) { high = m[k]; hi = k; } before = high; for (size_t k = 0; k <= hi; ++k) before = std::min (before, m[k]); const float over = before + (high - before) * 0.25f; size_t k = hi; while (k > 0 && m[k - 1] > over) --k; at = from + (int) k * step; }
+        for (int k = 0; k < (int) (0.001 * s.rate) && at - k > 1; ++k) if ((mono[(size_t) (at - k)] >= 0) != (mono[(size_t) (at - k) - 1] >= 0) || std::abs (mono[(size_t) (at - k)]) < peak * 0.002f) { at -= k; break; } // begin where the wave crosses zero
+        float loud = 0; for (int k = at; k < std::min (n, at + (int) (0.03 * s.rate)); ++k) loud = std::max (loud, std::abs (mono[(size_t) k]) / peak);
+        if (! out.empty() && at - out.back().at < s.rate * 0.02) { if (how > out.back().how) out.back() = { at, how, loud }; continue; } // one hit
+        const bool ripple = ! out.empty() && at - out.back().at < s.rate * 0.05 && how < out.back().how * 0.7f; out.push_back ({ at, ripple ? how * 0.08f : how, loud }); // right behind a stronger one it is most likely the way that one rings
+    }
+    if (out.empty() || out.front().at > s.rate * 0.03) out.insert (out.begin(), Hit { 0, 1 }); else out.front() = { 0, 1 }; return out;
+}
+std::vector<int> pickHits (const std::vector<Hit>& all, float sens)
+{
+    const float less = 1 - juce::jlimit (0.0f, 1.0f, sens), over = 0.6f * std::pow (less, 5.5f) + 0.09f * less + 0.01f, byLevel = std::max (0.0f, 1 - 2 * sens); std::vector<Hit> v; for (auto& h : all) if (h.at == 0 || h.how * std::pow (h.loud, byLevel) >= over) v.push_back (h);
+    if ((int) v.size() > kMaxSlices) { std::stable_sort (v.begin() + 1, v.end(), [] (auto& a, auto& b) { return a.how > b.how; }); v.resize ((size_t) kMaxSlices); std::sort (v.begin(), v.end(), [] (auto& a, auto& b) { return a.at < b.at; }); } // no key left for the faintest
+    std::vector<int> out; for (auto& h : v) out.push_back (h.at); return out;
+}
+int layHits (PatternTrack& t, int lines, int col, int inst, const Instrument& in, double steps)
+{
+    if (! in.sample || in.slices.empty() || steps <= 0) return 0; for (int l = 0; l < lines; ++l) for (int c = col; c < std::min (kCols, col + 2); ++c) if (c == col || t.cell (l, c).inst == inst) t.cell (l, c) = {};
+    int n = 0; const double len = in.sample->length(); for (int turn = 0; turn * steps < lines; ++turn) for (size_t s = 0; s < in.slices.size() && (int) s < kMaxSlices; ++s)
+    {
+        const long at = std::lround ((turn * steps + in.slices[s] / len * steps) * 256), near = (at + 6) / 256 * 256, on = near > at ? near : at; const int line = (int) (on / 256); if (line >= lines) break; int c = col; while (c < kCols && ! t.cell (line, c).empty()) ++c; if (c >= kCols) continue; t.cell (line, c) = { kSliceBase + (int) s, inst, -1, (int) (on % 256) }; ++n; // two within a step: side by side
+    }
+    return n;
 }
 
 std::shared_ptr<Song> starterSong (bool demo)

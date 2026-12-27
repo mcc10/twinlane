@@ -371,8 +371,10 @@ using InstPtr = std::shared_ptr<const Instrument>;
 // ---- Effect chains: a lane has a main chain and two parallel paths; four returns are shared by all lanes.
 enum FxType { fxDrive, fxCrush, fxFilter, fxEq, fxComp, fxChop, fxChorus, fxPhaser, fxDelay, fxReverb, fxCab, fxSend, fxReturn, fxEq10, fxPlugin, fxStereo, fxTune, fxLimit, fxMax,
               fxAmp, fxFuzz, fxWah, fxOctaver, fxRotary, fxVibe, fxSpring, fxPlate, fxHall, fxShimmer, fxTape, fxGate, fxPunch, fxBands, fxFlanger, fxHarmony, fxAnalog, fxShift, /* from Faust/make.py, in its order */ kFxTypes }; // saved by number, so add new ones at the end
+// Effects on notes, in a chain of their own before the instrument (see NoteFx.h). Also saved by number.
+enum NoteFxType { kNoteFx = 200, nfTranspose = kNoteFx, nfScale, nfChord, nfOwnChord, nfArp, nfEcho, nfHuman, nfVelocity, nfLength, nfRange, nfLatch, nfEnd }; constexpr int kNoteFxTypes = nfEnd - kNoteFx, kNoteChain = -1; inline bool isNoteFx (int type) { return type >= kNoteFx && type < nfEnd; }
 // An effect has 8 settings, or up to 40; a big one takes several ids in a row so each setting keeps its own automation number.
-constexpr int kFxKnobs = 40, kEqBands = 10; inline int fxIds (int type) { return type == fxEq10 ? 5 : type == fxPlugin ? 2 : 1; }
+constexpr int kFxKnobs = 40, kEqBands = 10; inline int fxIds (int type) { return type == fxEq10 ? 5 : type == fxPlugin ? 2 : type == nfArp ? 3 : 1; }
 enum { eqOut = 0, eqLowType = 1, eqHighType = 2, eqGain = 8, eqFreq = 18, eqWidth = 28 }; // the 10-band EQ: each of the last three plus the band
 // The kind of filter on each band. The two end bands began with settings of their own (1 and 2), which still count until a kind is chosen;
 // two of the middle bands share a number.
@@ -405,7 +407,7 @@ using FxChain = std::vector<FxSlot>;
 struct ReturnBus { FxChain fx; float level = 0.8f; bool mute = false; };
 // Tracks in a group are mixed together, run through the group's own effects, then its fader.
 struct Group { bool used = false, mute = false, solo = false, folded = false; juce::String name; int colour = 0; float level = 0.8f; FxChain fx; };
-inline juce::String chainName (int c) { return c >= kPadChain ? "Pad " + juce::String::charToString ((juce::juce_wchar) ('A' + (c - kPadChain) % 64 / 16)) + juce::String ((c - kPadChain) % 16 + 1) : c == kMasterChain ? juce::String ("Master") : c >= kGroupChain ? juce::String ("Group") : c == 0 ? "Main" : c == 1 ? "Path B" : c == 2 ? "Path C" : "Return " + juce::String (c - 2); }
+inline juce::String chainName (int c) { return c == kNoteChain ? juce::String ("Notes") : c >= kPadChain ? "Pad " + juce::String::charToString ((juce::juce_wchar) ('A' + (c - kPadChain) % 64 / 16)) + juce::String ((c - kPadChain) % 16 + 1) : c == kMasterChain ? juce::String ("Master") : c >= kGroupChain ? juce::String ("Group") : c == 0 ? "Main" : c == 1 ? "Path B" : c == 2 ? "Path C" : "Return " + juce::String (c - 2); }
 
 // What an audio lane does with a clip that runs past the end of its pattern.
 enum Overflow { ovStay, ovWrap, ovSend }; // cut it off; bring it round to the start; send it on
@@ -448,7 +450,7 @@ struct Track
     bool recordOwnOutput = false;   // audio lane records: false = input, true = this track's triggers
     bool recordCode = false;        // or only its SuperCollider code
     struct Part { int as = 0, tuning = 0; juce::String strings; } part; // how it is written in sheet music (see Score.h); strings: a tuning of your own
-    std::array<FxChain, kPaths> fx;
+    std::array<FxChain, kPaths + 1> fx; // the last one is for its notes (kNoteChain)
     double ratio (double masterBpm) const { return ownBpm ? bpm / masterBpm : (double) num / den; }
 
     // The twinlane's own clock. It goes along with the notes, or at its own fraction of the song's tempo.
@@ -615,9 +617,9 @@ struct Song
     }
 
     std::map<int, FxChain> padFx; // by padChain, for the pads that have effects
-    FxChain& chain (int track, int c) { return c >= kPadChain ? padFx[c] : c < kPaths ? tracks[(size_t) track].fx[(size_t) c] : c == kMasterChain ? master.fx : c >= kGroupChain ? groups[(size_t) (c - kGroupChain)].fx : returns[(size_t) (c - kPaths)].fx; }
+    FxChain& chain (int track, int c) { return c >= kPadChain ? padFx[c] : c < 0 ? tracks[(size_t) track].fx[(size_t) kPaths] : c < kPaths ? tracks[(size_t) track].fx[(size_t) c] : c == kMasterChain ? master.fx : c >= kGroupChain ? groups[(size_t) (c - kGroupChain)].fx : returns[(size_t) (c - kPaths)].fx; }
     const FxChain& chain (int track, int c) const { if (c >= kPadChain) { static const FxChain none; const auto i = padFx.find (c); return i == padFx.end() ? none : i->second; } return const_cast<Song*> (this)->chain (track, c); }
-    template <typename F> void eachChain (F&& f) { for (int t = 0; t < kTracks; ++t) for (int c = 0; c < kPaths; ++c) f (t, c, chain (t, c)); for (int c = 0; c < kReturns; ++c) f (-1, c + kPaths, returns[(size_t) c].fx); for (int c = 0; c < kGroups; ++c) f (-1, c + kGroupChain, groups[(size_t) c].fx); f (-1, kMasterChain, master.fx);  for (auto& [c, x] : padFx) f (-1, c, x); }
+    template <typename F> void eachChain (F&& f) { for (int t = 0; t < kTracks; ++t) for (int c = kNoteChain; c < kPaths; ++c) f (t, c, chain (t, c)); for (int c = 0; c < kReturns; ++c) f (-1, c + kPaths, returns[(size_t) c].fx); for (int c = 0; c < kGroups; ++c) f (-1, c + kGroupChain, groups[(size_t) c].fx); f (-1, kMasterChain, master.fx);  for (auto& [c, x] : padFx) f (-1, c, x); }
     template <typename F> void eachChain (F&& f) const { const_cast<Song*> (this)->eachChain ([&] (int t, int c, FxChain& x) { f (t, c, std::as_const (x)); }); }
     FxSlot* slot (int id) { FxSlot* r = nullptr; eachChain ([&] (int, int, FxChain& x) { for (auto& s : x) if (id >= s.id && id < s.id + fxIds (s.type)) r = &s; }); return r; }
     const FxSlot* slot (int id) const { return const_cast<Song*> (this)->slot (id); }

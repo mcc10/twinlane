@@ -216,6 +216,23 @@ Every instrument has three ways to answer the keys, chosen above its settings:
 
 The speed follows the track, so an arp on a track at 3:2 runs at 3:2.
 
+## Note effects
+
+Each track has a chain for its notes, before its instrument: **Effects > Notes**, then **+ Add effect**. It works on the grid and on the keys you play, for every kind of instrument, from top to bottom. Every setting can be automated, moved by an LFO or a MIDI knob.
+
+- **Transpose:** semitones and octaves.
+- **Scale:** pulls notes into a key, or leaves out the ones outside it. **Move** shifts them along the scale, for harmonies that stay in key.
+- **Chord:** one note plays a chord, built from a scale or chosen by name, with inversions, spread and strum. **Own chord:** up to four intervals of your own.
+- **Arp:** eight orders, speeds from a quarter of a step to 32, one to four octaves, swing, and a rhythm you draw: a bar for each step, a click at its foot for a rest, right-click for ready-made ones.
+- **Note echo:** repeats that can climb, fall, speed up or slow down.
+- **Human**, **Loudness**, **Length**, **Range** and **Latch:** small differences and missing notes; velocity; a fixed length; a split of the keyboard; keys that stay down.
+
+**Chance** on each one is how often it acts. **Ready-made** at the end of the list has whole chains. **Write into the grid** puts what you hear into the pattern as plain notes and turns the effects off; Undo brings them back. Random choices come out differently when written.
+
+Sheet music and MIDI files contain the notes after these effects. Automation is included, LFOs are not. The Arp button beside an instrument is separate: it belongs to the instrument, on whichever track it plays.
+
+On a drum rack, transposing moves notes to other pads. With a chord, arp, echo, Human, Length or Latch on, the sample command G starts a new note instead of gliding.
+
 ## Drum rack
 
 **Sound > New > Drum rack.** 64 pads in four banks, laid out like an MPD226: pad 1 is at the bottom left.
@@ -463,6 +480,10 @@ The last column of a track holds commands: a letter and two digits, for one step
 **Slice** cuts a sample at its hits or into equal parts. Slice 1 is on C and each one after it a semitone higher, in every octave (with more than 12 slices, in every second one, and so on). On pads, slice 1 is pad 1.
 
 **Slice > Slices to drum rack** puts a copy of each slice on a pad of a new rack, so your pad matching applies and every slice has its own Out, level, pitch and choke. Each can be edited, or replaced with Load. The sliced sample stays in its own slot: move its slice points and send them to the same rack again, and only the sounds change.
+
+**Finding the hits.** Load a break, press **Slice > At the hits**, then drag **Sensitivity**: to the right it takes in ghost notes and soft hats, to the left only the loud hits. Each slice has a key of its own from C2 (pad 1) up, up to 92 of them, and lights up while it plays. Drag a line to move a slice, right-click the waveform to add or remove one.
+
+**Into the grid** writes the slices as notes on the selected track, each at its own moment, so the break plays as it was and you can move its hits around. Choose its own speed, or fit it to a number of steps; it repeats to the end of the pattern.
 
 ## Recording a sample
 Press **Record** on the Sound tab.
