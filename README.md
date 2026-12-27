@@ -70,7 +70,7 @@ Press **Code**, or **code** on any track. Each track is a stack of blocks that y
 - Your sample instruments are there by name: `Pbind(\type, \sample, \sample, \amen, \slice, Pseq((0..7), inf), \dur, 0.5)`, with `\loopBeats`, `\rate`, `\pitch`, `\offset`, `\cut`, `\amp` and `\pan`.
 - `SoundIn.ar([0, 1])` is your audio input.
 
-**Windows > SuperCollider terminal** is a full editor for anything else. Ordinary SuperCollider code runs there as it is, without `s.boot`: the server is already running. It plays into the master, and its text is saved with the song.
+**Windows > Code terminal** is a full editor for anything else. Ordinary SuperCollider code runs there as it is, without `s.boot`: the server is already running. It plays into the master, and its text is saved with the song.
 
 Its documents are tabs: + or Ctrl+N for a new one, Ctrl+O to open files, Ctrl+S to save, Ctrl+Shift+S to save under a new name, Ctrl+W to close, Ctrl+Tab to move between them. Double-click a tab to rename it, drag to reorder. All of them are kept in the song. One that belongs to a file shows a dot until it is saved, and is read again if another program, such as the SuperCollider IDE, changes the file.
 
@@ -343,7 +343,7 @@ A track with code clips has a third lane, to the right of its twinlane, that sta
 
 **Stopping:** the Master strip has three states, and the space bar and the Play button at the top left both follow the one that is lit.
 
-- **Grid:** starts and stops the song. The clips follow it; code run from the SuperCollider terminal goes on. When you start the song again while such code is playing patterns, it waits for their next bar (the button reads *Waits*), so the two stay together.
+- **Grid:** starts and stops the song. The clips follow it; code run from the terminal goes on. When you start the song again while such code is playing patterns, it waits for their next bar (the button reads *Waits*), so the two stay together.
 - **Code:** while the song plays, silences the code, from clips and terminal alike, and the grid goes on. The code keeps running unheard, so once more brings it back exactly in its place. The button reads *Code off* and *Code on*. To stop the song itself, switch to Grid or Both.
 - **Both:** stops the song and silences all code, the terminal's too. Once more brings all of it back, on the same bar.
 
