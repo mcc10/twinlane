@@ -42,6 +42,78 @@ set (sources
     Top/csound_perf.c Top/csound_rtio.c Top/csound_time.c Top/getstring.c Top/main.c Top/new_opts.c Top/one_file.c Top/opcode.c Top/server.c
     Top/threads.c Top/threadsafe.c Top/utility.c third_party/yyjson/yyjson.c)
 list (TRANSFORM sources PREPEND ${csound_SOURCE_DIR}/)
+# Faults of this version of Csound that would close Twinlane. mend (file  what stands there  what should  ...)
+function (mend file)
+  file (READ ${csound_SOURCE_DIR}/${file} text)
+  set (rest ${ARGN})
+  while (rest)
+    list (POP_FRONT rest from to)
+    string (REPLACE "@" ";" from "${from}")
+    string (REPLACE "@" ";" to "${to}")
+    string (FIND "${text}" "${from}" at)
+    if (at EQUAL -1)
+      message (FATAL_ERROR "${file} of Csound is not as expected: ${from}")
+    endif()
+    string (REPLACE "${from}" "${to}" text "${text}")
+  endwhile()
+  get_filename_component (name ${file} NAME_WE)
+  file (GENERATE OUTPUT ${CMAKE_CURRENT_BINARY_DIR}/${name}_mended.c CONTENT "$<1:>${text}")
+  list (REMOVE_ITEM sources ${csound_SOURCE_DIR}/${file})
+  list (APPEND sources ${CMAKE_CURRENT_BINARY_DIR}/${name}_mended.c)
+  set (sources ${sources} PARENT_SCOPE)
+endfunction()
+# After a mistake in the code, parts of what was read have been freed already, and it freed them again. A few kilobytes are left until the patch closes.
+mend (Engine/new_orc_parser.c "        csoundDeleteTree(csound, cleanupTree)@\n        if (typeTable != NULL) {" "        if (typeTable != NULL) {")
+# An instrument that starts itself at once would never let go: at most 500 notes begin in one moment, and the rest are left out.
+mend (Engine/musmon.c "static int32_t process_rt_score_event(CSOUND *csound, EVTNODE *e)
+{
+  EVTBLK *evt = &e->evt@
+  int32_t retval@
+" "#ifdef _MSC_VER
+#define TL_OWN __declspec(thread)
+#else
+#define TL_OWN __thread
+#endif
+static int32_t process_rt_score_event(CSOUND *csound, EVTNODE *e)
+{
+  EVTBLK *evt = &e->evt@
+  int32_t retval@
+  static TL_OWN CSOUND *who@
+  static TL_OWN int64_t when@
+  static TL_OWN int32_t many@
+  if (who != csound || when != (int64_t) engine_time_samples(csound)) {
+    who = csound@
+    when = (int64_t) engine_time_samples(csound)@
+    many = 0@
+  }
+  if (++many > 500) {
+    if (evt->strarg != NULL) {
+      csound->Free(csound, evt->strarg)@
+      evt->strarg = NULL@
+    }
+    recycle_rt_event(csound, e)@
+    return 0@
+  }
+")
+# xin and xout outside an opcode wrote to nowhere.
+mend (Engine/udo.c
+  "  OPCOD_IOBUFS *buf = (OPCOD_IOBUFS*) p->h.insdshead->opcod_iobufs@\n  buf->inargs =  p->args@" "  OPCOD_IOBUFS *buf = (OPCOD_IOBUFS*) p->h.insdshead->opcod_iobufs@\n  if (buf == NULL) return csound->InitError(csound, \"xin belongs inside an opcode\")@\n  buf->inargs =  p->args@"
+  "  buf = (OPCOD_IOBUFS*) p->h.insdshead->opcod_iobufs@\n  parent_sr = buf->parent_ip->esr@" "  buf = (OPCOD_IOBUFS*) p->h.insdshead->opcod_iobufs@\n  if (buf == NULL) return csound->InitError(csound, \"xout belongs inside an opcode\")@\n  parent_sr = buf->parent_ip->esr@")
+# A note whose instrument has been deleted has nothing left to count.
+mend (Engine/insert.c "      PERF_ATOMIC_ADD(csound->engineState.instrtxtp[current->insno]->active, -1)@
+      if (current->xtratim > 0)
+        PERF_ATOMIC_ADD(csound->engineState.instrtxtp[current->insno]->pending_release, -1)@
+      subtract_cpu_power(csound,
+        csound->engineState.instrtxtp[current->insno]->cpuload)@" "      if (csound->engineState.instrtxtp[current->insno] != NULL) {
+      PERF_ATOMIC_ADD(csound->engineState.instrtxtp[current->insno]->active, -1)@
+      if (current->xtratim > 0)
+        PERF_ATOMIC_ADD(csound->engineState.instrtxtp[current->insno]->pending_release, -1)@
+      subtract_cpu_power(csound,
+        csound->engineState.instrtxtp[current->insno]->cpuload)@
+      }"
+  # An instrument that starts itself would go on for ever: at most 500 at a time, unless maxalloc says otherwise.
+  "tp->maxalloc > 0 && PERF_ATOMIC_GET(tp->active) >= tp->maxalloc" "PERF_ATOMIC_GET(tp->active) >= (tp->maxalloc > 0 ? tp->maxalloc : 500)"
+  "    if (PERF_ATOMIC_GET(tp->active) >= tp->maxalloc) {" "    if (PERF_ATOMIC_GET(tp->active) >= (tp->maxalloc > 0 ? tp->maxalloc : 500)) {")
 add_library (twinlane_csound STATIC ${sources} generated/csound_orclex.c generated/csound_orcparse.c generated/csound_prelex.c generated/csound_prslex.c)
 target_include_directories (twinlane_csound PUBLIC generated ${csound_SOURCE_DIR}/include PRIVATE ${csound_SOURCE_DIR} ${csound_SOURCE_DIR}/H ${csound_SOURCE_DIR}/Engine ${csound_SOURCE_DIR}/util)
 set_source_files_properties (${csound_SOURCE_DIR}/OOps/pffft.c ${csound_SOURCE_DIR}/OOps/pffft_double.c PROPERTIES INCLUDE_DIRECTORIES ${csound_SOURCE_DIR}/third_party/pffft/include/pffft)
