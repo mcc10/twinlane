@@ -241,10 +241,6 @@ juce::String Processor::midiText()
 juce::StringArray Processor::keyboards() const { juce::StringArray n; for (auto& b : boards) if (b.name.isNotEmpty()) n.addIfNotAlreadyThere (b.name); return n; }
 bool Processor::byHand (const juce::String& name) const { const auto* b = model.boardOf (name); return b != nullptr && b->byHand; }
 void Processor::claimKeyboard (const juce::String& name, int t, int inst, bool hand) { edit ([&] (Song& s) { std::erase_if (s.boards, [&] (auto& b) { return b.name == name; }); if (t >= 0) s.boards.push_back ({ name, t, inst, hand }); }); }
-void Processor::claimPads (int inst)
-{
-    for (auto& n : keyboards()) if (n.containsIgnoreCase ("MPD") || n.containsIgnoreCase ("LPD8")) { if (model.boardOf (n) == nullptr) return claimKeyboard (n, ui.track, inst, false); }
-}
 
 void Processor::configureStandalone()
 {
@@ -262,31 +258,6 @@ void Processor::configureStandalone()
    #endif
 }
 
-// ---- DrumGizmo kits
-void KitShelf::run() { while (! threadShouldExit()) { std::function<void()> job; { const juce::ScopedLock sl (lock); if (! jobs.empty()) { job = std::move (jobs.front()); jobs.erase (jobs.begin()); } } if (job) job(); else wait (-1); } }
-void KitShelf::look()
-{
-    if (looking) return; looked = looking = true; std::vector<juce::File> at; using F = juce::File; const juce::File mine (settings().getValue ("dgFolder")); if (mine.isDirectory()) at.push_back (mine);
-    for (auto k : { F::userDocumentsDirectory, F::userMusicDirectory, F::userDesktopDirectory }) at.push_back (F::getSpecialLocation (k)); at.push_back (F::getSpecialLocation (F::userHomeDirectory).getChildFile ("Downloads"));
-    juce::Array<F> roots; F::findFileSystemRoots (roots); for (auto& r : roots) if (r.isDirectory()) for (const auto& e : juce::RangedDirectoryIterator (r, false, "*", F::findDirectories)) { const auto n = e.getFile().getFileName().toLowerCase(); for (auto* w : { "drum", "kit", "vst", "sample", "audio", "music" }) if (n.contains (w)) { at.push_back (e.getFile()); break; } }
-    if (found.empty()) for (auto& l : juce::StringArray::fromLines (settings().getValue ("dgKits"))) if (const F file (l.fromFirstOccurrenceOf ("|", false, false)); l.contains ("|") && file.existsAsFile()) found.push_back ({ l.upToFirstOccurrenceOf ("|", false, false), file }); // the ones from last time are there at once
-    auto job = [this, at, ok = alive]
-    {
-        auto one = [this, ok] (const FoundKit& k) { juce::MessageManager::callAsync ([this, ok, k] { if (*ok && std::none_of (found.begin(), found.end(), [&] (auto& x) { return x.file == k.file; })) found.push_back (k); }); };
-        auto r = findDrumGizmo (at, [this] { return threadShouldExit() || loadWaits; }, one); const bool cut = loadWaits; juce::MessageManager::callAsync ([this, ok, r, cut] { if (! *ok) return; looking = false; if (cut) { again = true; return; } found = r; juce::StringArray l; for (auto& k : r) l.add (k.name + "|" + k.file.getFullPathName()); settings().setValue ("dgKits", l.joinIntoString ("\n")); });
-    };
-    { const juce::ScopedLock sl (lock); jobs.push_back (job); } if (! isThreadRunning()) startThread(); notify();
-}
-void KitShelf::load (juce::File f, int layers, std::function<void (DrumGizmoLoad)> done)
-{
-    if (progress >= 0) return; progress = 0; stop = false; loadWaits = true; // a search that is going on makes way
-    auto job = [this, f, layers, done, ok = alive]
-    {
-        loadWaits = false; DrumGizmoKit k; DrumGizmoLoad r; if (readDrumGizmo (f, k, r.report)) r = loadDrumGizmo (k, layers, [this] (float x) { progress = x; return ! stop && ! threadShouldExit(); }); if (! r.inst && r.report.isEmpty()) r.report = "Stopped."; const bool stopped = stop;
-        juce::MessageManager::callAsync ([this, ok, r, done, stopped] { if (! *ok) return; progress = -1; if (! stopped) done (r); if (std::exchange (again, false)) look(); });
-    };
-    { const juce::ScopedLock sl (lock); jobs.insert (jobs.begin(), job); } if (! isThreadRunning()) startThread(); notify();
-}
 int Processor::newLfo()
 {
     if (model.lfos.size() >= (size_t) kLfos) return -1; Lfo l; l.name = "LFO " + juce::String (model.lfos.size() + 1); l.shape = lfoPresets()[0].second[3]; edit ([&] (Song& s) { s.lfos.push_back (l); }); return lfoSel = (int) model.lfos.size() - 1;

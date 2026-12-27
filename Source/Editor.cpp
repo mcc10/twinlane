@@ -374,9 +374,11 @@ void PatternView::master (juce::Graphics& g)
     for (int c = 0; c < 2; ++c) { const float v = p.engine.masterPeak[(size_t) c], db = juce::Decibels::gainToDecibels (v, -60.0f); const int x = b.getX() + 4 + c * (b.getWidth() / 2), w = b.getWidth() / 2 - 8, y = yFor (db); g.setColour (v >= 1 ? col::rec : db > -6 ? col::code : col::audio); g.fillRect (x, y, w, b.getBottom() - y); g.setColour (v >= 1 ? col::rec : col::text); g.drawText (v < 0.001f ? String ("-") : String (juce::Decibels::gainToDecibels (v), 1), x - 6, b.getBottom() + 2, w + 12, 14, juce::Justification::centred); }
     { float shownMaster = m.level; if (! faderDrag) p.shown (kMasterVolKey, shownMaster); const auto f = fader.reduced (0, 8); g.setColour (Colour (0xff0c0c0c)); g.fillRect (f.getCentreX() - 2, f.getY(), 4, f.getHeight()); const int zero = f.getBottom() - (int) (0.8f * (float) f.getHeight()), y = f.getBottom() - (int) (shownMaster * (float) f.getHeight()); g.setColour (col::dim); g.fillRect (f.getX(), zero, f.getWidth(), 1); g.setColour (col::inst); g.fillRect (f.getCentreX() - 2, y, 4, f.getBottom() - y); g.setColour (faderDrag ? juce::Colours::white : Colour (0xffd8d8d8)); g.fillRect (f.getX() + 1, y - 6, f.getWidth() - 2, 12); g.setColour (Colour (0xff202020)); g.fillRect (f.getX() + 3, y, f.getWidth() - 6, 1); }
 }
+static String clipLabel (const String& text, int k) { for (auto& l : juce::StringArray::fromLines (text)) if (const auto x = l.trim().trimCharactersAtStart ("/ "); x.isNotEmpty()) return "Clip " + String (k + 1) + ":  " + x.substring (0, 40); return "Clip " + String (k + 1) + ":  empty"; }
 String PatternView::getTooltip()
 {
     const auto at = getMouseXYRelative();
+    if (int t = 0; at.y >= headH && zoneAt (at, t) == codeLane) { const auto* c = p.pattern().tracks[(size_t) t].codeAt ((int) std::floor (lineAt (at.y))); if (c == nullptr) return "Click to start a clip here"; return (c->clip < 0 ? String ("Stops the clip") : clipLabel (p.song().codeOf (t).text[(size_t) c->clip], c->clip)) + ".  Click again for the next clip, right-click for the list"; }
     for (auto& h : hits) if (h.r.contains (at)) switch (h.action)
     {
         case aMore: return "Add a note column, for chords (" + String (p.song().tracks[(size_t) h.track].cols) + " now)"; case aLess: return "Remove an empty note column, or the last one. Columns close by themselves when their last note goes. The light over a column says that it has notes here; dotted: only in other patterns"; case aMenu: return "Add, duplicate, move, group or delete this track"; case aAdd: return "Add a track";
@@ -444,7 +446,6 @@ void PatternView::triggers (juce::Graphics& g, int t, Lay l)
     }
 }
 
-static String clipLabel (const String& text, int k) { for (auto& l : juce::StringArray::fromLines (text)) if (const auto x = l.trim().trimCharactersAtStart ("/ "); x.isNotEmpty()) return "Clip " + String (k + 1) + ":  " + x.substring (0, 40); return "Clip " + String (k + 1) + ":  empty"; }
 bool PatternView::codeCursor() const { return codeTrack >= 0 && codeTrack == p.ui.track && p.song().has (codeTrack) && codeAt >= 0 && codeAt < p.pattern().lines; } // it may be on an empty step
 bool PatternView::codePicked() const { return codeTrack >= 0 && codeTrack == p.ui.track && p.song().has (codeTrack) && codeAt < p.pattern().lines && p.pattern().tracks[(size_t) codeTrack].codeAt (codeAt) != nullptr; }
 // Moves the picked step. It never lands on another one, so nothing is lost by moving.
@@ -466,6 +467,14 @@ void PatternView::codeSteps (juce::Graphics& g, int t, Lay l)
         const bool lost = c->clip >= 0 && ! texts[(size_t) c->clip].containsNonWhitespaceChars(), bad = lost || (c->clip >= 0 && (p.code.cells[(size_t) t][(size_t) c->clip] == CodeBridge::broken || ! p.allowed (texts[(size_t) c->clip])));
         g.setColour (c->clip < 0 ? col::raised : bad ? col::rec : col::code); g.fillRect (cell.reduced (2, 1)); g.setColour (c->clip < 0 ? col::text : col::bg); g.setFont (sans (13, true)); g.drawText (c->clip < 0 ? String ("stop") : "clip " + String (c->clip + 1), cell, juce::Justification::centred); if (t == codeTrack && n == codeAt && codePicked()) { g.setColour (juce::Colours::white); g.drawRect (cell.reduced (1, 0), 2); }
     }
+}
+// The clips of a channel that have something in them, by number. A click on an empty step takes the last one used; each click after that goes on to the next.
+std::vector<int> PatternView::writtenClips (int t) const { std::vector<int> v; const auto& x = p.song().codeOf (t); for (int k : x.blocks()) if (! isFxRow (k) && x.text[(size_t) k].containsNonWhitespaceChars()) v.push_back (k); std::sort (v.begin(), v.end()); return v; }
+void PatternView::nextClip (int t, int line)
+{
+    const auto v = writtenClips (t); const auto* c = p.pattern().tracks[(size_t) t].codeAt (line); if (v.empty() || (c != nullptr && v.size() == 1 && c->clip == v[0])) return codeStepMenu (t, line);
+    int to = v[0]; if (c == nullptr) { if (std::find (v.begin(), v.end(), lastClip) != v.end()) to = lastClip; } else for (int k : v) if (k > c->clip) { to = k; break; }
+    lastClip = to; p.editTrack (t, [&] (PatternTrack& x, int) { x.setCode (line, to); }); codeTrack = t; codeAt = line; repaint();
 }
 void PatternView::codeStepMenu (int t, int line)
 {
@@ -630,7 +639,7 @@ void PatternView::mouseDown (const juce::MouseEvent& e)
     codeWas = z == codeLane && codePicked() && codeTrack == t && codeAt == line; codeTrack = codeAt = -1; codeMoved = false;
     if (z == codeLane)
     {
-        p.ui.line = line; const bool have = p.pattern().tracks[(size_t) t].codeAt (line) != nullptr; if (e.mods.isPopupMenu()) p.editTrack (t, [&] (PatternTrack& x, int) { x.clearCode (line); }); else if (e.mods.isShiftDown()) p.editTrack (t, [&] (PatternTrack& x, int) { x.setCode (line, lastClip); }); else if (! have) { codeTrack = t; codeAt = line; codeStepMenu (t, line); }
+        p.ui.line = line; const bool have = p.pattern().tracks[(size_t) t].codeAt (line) != nullptr; if (e.mods.isPopupMenu()) { codeTrack = t; codeAt = line; codeStepMenu (t, line); } else if (e.mods.isShiftDown()) p.editTrack (t, [&] (PatternTrack& x, int) { x.setCode (line, lastClip); }); else if (! have) nextClip (t, line);
         if (! e.mods.isPopupMenu() && (have || e.mods.isShiftDown())) { codeTrack = t; codeAt = line; dragZone = codeLane; } repaint(); return;
     }
     twinFocus = z == audioLane; if (! twinFocus) clipsOn.clear();
@@ -694,7 +703,7 @@ void PatternView::mouseDrag (const juce::MouseEvent& e)
 void PatternView::mouseUp (const juce::MouseEvent&)
 {
     if (std::exchange (faderDrag, false)) { p.touch (dragOn, kMasterVolKey, false); repaint(); return; }
-    if (dragZone == codeLane) { dragZone = none; if (codeWas && ! codeMoved && codePicked()) codeStepMenu (codeTrack, codeAt); return; }
+    if (dragZone == codeLane) { dragZone = none; if (codeWas && ! codeMoved && codePicked()) nextClip (codeTrack, codeAt); return; }
     if (slotDrag >= 0)
     {
         const int from = std::exchange (slotDrag, -1), to = std::exchange (slotTo, -1), g = dragGroup; const auto& fx = p.song().groups[(size_t) g].fx; if (from >= (int) fx.size()) return;
@@ -1052,11 +1061,11 @@ void SamplerView::newMenu()
 {
     const int slot = p.emptySlot (p.ui.inst); if (slot < 0) return tell ("No empty slot", "Remove an instrument first."); PopupMenu m;
     auto place = [this, slot] (InstPtr i) { p.edit ([&] (Song& s) { if (slot >= (int) s.instruments.size()) s.instruments.resize ((size_t) slot + 1); s.instruments[(size_t) slot] = i; }); p.selectInstrument (slot); };
-    auto drums = [this, slot, place] (bool kit) { auto i = std::make_shared<Instrument> (*makeRack (kit)); auto r = std::make_shared<Rack> (*i->rack); r->home = p.ui.track; i->rack = r; place (i); p.claimPads (slot); };
+    auto drums = [this, slot, place] (bool kit) { auto i = std::make_shared<Instrument> (*makeRack (kit)); auto r = std::make_shared<Rack> (*i->rack); r->home = p.ui.track; i->rack = r; place (i); };
     for (auto& l : patchLanguages()) m.addSubMenu (l.name + " instrument" + (l.key == "sc" ? ", as code" : ""), patchMenu (l, true, [this, slot] (juce::PluginDescription d) { p.addPlugin (d, slot); }));
     if (p.plugins.vst) m.addSubMenu ("VST instrument", p.plugins.menu (true, [this, slot] (juce::PluginDescription d) { p.addPlugin (d, slot); }));
     m.addSubMenu ("SuperCollider synth library", LibraryView::menu (p, [place] (int k) { place (makeLibrary (k)); }));
-    m.addItem ("Modular synth...", [this, slot] { synth.presetMenu (newB, slot); }); m.addItem ("Drum rack with the starter kit", [drums] { drums (true); }); m.addItem ("Drum rack with a DrumGizmo kit...", [this, drums] { drums (false); juce::Component::SafePointer<SamplerView> me (this); juce::Timer::callAfterDelay (250, [me] { if (me) me->pads.openKits(); }); }); m.addItem ("Drum rack, empty", [drums] { drums (false); }); m.addItem ("Piano", [place] { place (makePiano()); }); m.showMenuAsync (PopupMenu::Options().withTargetComponent (newB));
+    m.addItem ("Modular synth...", [this, slot] { synth.presetMenu (newB, slot); }); m.addItem ("Drum rack with the starter kit", [drums] { drums (true); }); m.addItem ("Drum rack, empty", [drums] { drums (false); }); m.addItem ("Piano", [place] { place (makePiano()); }); m.showMenuAsync (PopupMenu::Options().withTargetComponent (newB));
 }
 void SamplerView::loadBeside (SamplePtr s) { const auto* i = inst(); if (i && i->rack) return pads.put (pads.sel, s); const int k = i && (i->synth || i->zones || i->lib || i->plugin) ? p.emptySlot (-1) : p.ui.inst; if (k >= 0) loadInto (k, s); }
 void SamplerView::tick()
@@ -1228,7 +1237,7 @@ void SamplerView::sliceMenu()
     { PopupMenu to; const int from = p.ui.inst; to.addItem ("A new drum rack", [this, from]
         {
             const int slot = p.emptySlot (-1); if (slot < 0) return tell ("No empty slot", "Remove an instrument first."); auto i = std::make_shared<Instrument> (*makeRack (false)); auto r = std::make_shared<Rack> (*i->rack); r->home = p.ui.track; const auto& src = *p.song().instruments[(size_t) from]; wave::slicesToPads (src, *r); i->rack = r; i->name = src.name + " rack";
-            p.edit ([&] (Song& s) { if (slot >= (int) s.instruments.size()) s.instruments.resize ((size_t) slot + 1); s.instruments[(size_t) slot] = i; }); p.selectInstrument (slot); p.claimPads (slot);
+            p.edit ([&] (Song& s) { if (slot >= (int) s.instruments.size()) s.instruments.resize ((size_t) slot + 1); s.instruments[(size_t) slot] = i; }); p.selectInstrument (slot);
         });
       const auto& all = p.song().instruments; for (int k = 0; k < (int) all.size(); ++k) if (all[(size_t) k] && all[(size_t) k]->rack) to.addItem ("Replace the sounds on " + hex2 (k) + "  " + all[(size_t) k]->name, [this, from, k] { const auto src = p.song().instruments[(size_t) from]; p.editInstrument (k, [&] (Instrument& i) { auto r = std::make_shared<Rack> (*i.rack); wave::slicesToPads (*src, *r); i.rack = r; }); p.selectInstrument (k); });
       m.addSeparator(); m.addSubMenu ("Slices to drum rack", to, ! inst()->slices.empty()); m.addSeparator(); }

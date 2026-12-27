@@ -3,6 +3,7 @@
 #include "../Source/Editor.h"
 #include "../Source/Patch.h"
 #include "../Source/Kits.h"
+#include "../Source/ProjectIO.h"
 #include "../Source/Shared.h"
 #include <iostream>
 using namespace tl;
@@ -25,17 +26,17 @@ struct AppTest
     }
     float block() { juce::AudioBuffer<float> x (p.getTotalNumOutputChannels(), 256); x.clear(); juce::MidiBuffer m; p.processBlock (x, m); return x.getMagnitude (0, 256); }
     static SamplePtr tone (double hz) { auto d = std::make_shared<SampleData>(); d->rate = 48000; d->name = "tone " + juce::String (hz); d->audio.setSize (1, 24000); for (int i = 0; i < 24000; ++i) d->audio.setSample (0, i, 0.7f * (float) std::sin (i * hz * 0.1308996939 / 1000)); d->buildPeaks(); return d; }
-    int rackWith (std::vector<int> pads) { auto i = std::make_shared<Instrument> (*makeRack (false)); auto r = std::make_shared<Rack> (*i->rack); for (auto& x : r->pads) x.sample = nullptr; for (int k : pads) { r->pads[(size_t) k].sample = tone (300 + 40 * k); r->pads[(size_t) k].name = "tone"; } r->home = p.ui.track; i->rack = r; const int k = p.addInstrument (i); p.claimPads (k); return k; }
+    int rackWith (std::vector<int> pads) { auto i = std::make_shared<Instrument> (*makeRack (false)); auto r = std::make_shared<Rack> (*i->rack); for (auto& x : r->pads) x.sample = nullptr; for (int k : pads) { r->pads[(size_t) k].sample = tone (300 + 40 * k); r->pads[(size_t) k].name = "tone"; } r->home = p.ui.track; i->rack = r; return p.addInstrument (i); }
 
     void run()
     {
-        std::cout << "Keys on a drum rack, with an MPD and an MPK\n"; p.boardsOn = p.plugins.windowless = true; plug (kMpd, 0); plug (kMini, 1); const int rack = rackWith ({ 5 }); CHECK (p.song().boardOf (kMpd) != nullptr); // the rack takes the MPD
+        std::cout << "Keys on a drum rack, with an MPD and an MPK\n"; p.boardsOn = p.plugins.windowless = true; plug (kMpd, 0); plug (kMini, 1); const int rack = rackWith ({ 5 }); p.selectInstrument (rack); CHECK (p.song().boards.empty()); // nothing is taken by itself: both play the one that is clicked
         auto sounding = [&] (int board, int first) { int n = 0; for (int k = 0; k < 16; ++k) n += hit (board, 1, first + k, 0.06).peak > 0.02f; return n; };
         CHECK (sounding (0, 36) == 1); PadsView v (p); p.ui.inst = rack; v.sel = 5; v.playKeys(); CHECK (v.keysOn()); CHECK (p.ui.inst == rack); std::cout << "        pads that sound with Keys on: " << sounding (0, 36) << "\n"; CHECK (sounding (0, 36) == 16);
         const auto low = hit (0, 1, 36), high = hit (0, 1, 43); CHECK (low.note == p.engine.keysBase && high.note == low.note + 7); CHECK (sounding (1, 60) == 16); // the MPK plays the same sound
         CHECK (hit (1, 1, 65).note == 65); v.keysB.onClick(); CHECK (! v.keysOn()); CHECK (sounding (0, 36) == 1); // drums again
         std::cout << "A second rack\n"; const int two = rackWith ({ 0, 1, 2 }); p.selectInstrument (two); CHECK (sounding (0, 36) == 3); p.selectInstrument (rack); CHECK (sounding (0, 36) == 1); p.claimKeyboard (kMpd, p.ui.track, two); p.selectInstrument (rack); CHECK (sounding (0, 36) == 3); // kept on one by hand, it stays there
-        v.sel = 5; v.playKeys(); CHECK (sounding (0, 36) == 16); p.selectInstrument (two); CHECK (! v.keysOn() && p.engine.keysInst < 0);
+        v.sel = 5; v.playKeys(); CHECK (sounding (0, 36) == 16); p.selectInstrument (two); CHECK (! v.keysOn() && p.engine.keysInst < 0); p.replaceSong (starterSong (false)); CHECK (p.song().boards.empty()); // a new project forgets it
         std::cout << "Library synths opened as code\n"; const int lib = p.addInstrument (makeLibrary (librarySynth ("FMRhodes1"))); CHECK (lib >= 0); auto loudest = [&] { Result z; for (int i = 0; i < 3; ++i) { const auto x = hit (1, 1, 60, 0.4); if (x.peak > z.peak) z = x; } return z; }; const auto a = loudest(); CHECK (p.libraryToCode (lib)); CHECK (p.song().instruments[(size_t) lib]->plugin != nullptr && p.song().instruments[(size_t) lib]->lib == nullptr); const auto b = loudest(); std::cout << "        library " << a.peak << ", code " << b.peak << "\n"; CHECK (a.peak > 0.02f && b.peak > a.peak * 0.5f && b.peak < a.peak * 2.0f);
         oldPlug(); blocks();
     }

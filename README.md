@@ -242,14 +242,9 @@ Each pad can play its **sample**, a **synth**, or **both**. The synth is one fro
 
 The strip at the bottom of the window shows what your controller is playing.
 
-**DrumGizmo kits:** **Kit > DrumGizmo kit** lists the kits it finds in Documents, Downloads, Music, Desktop and folders with names like VSTs, Kits or Drums at the top of a drive. **Look in another folder** adds yours, or open the kit's .xml file yourself. **New > Drum rack with a DrumGizmo kit** does it in one go. You do not need DrumGizmo installed, only an unpacked kit. You can also drop the kit's folder on the rack. The first drum plays when it is ready.
+**Kits:** a new rack has the starter kit or is empty (**Sound > New**). **Kit** puts the starter kit in the bank you are on, clears it, or fills it from a folder of samples.
 
-If you would rather use the DrumGizmo plug-in itself, put its .dll in `C:\VSTs` or another plug-in folder, choose **Sound > New > VST instrument > Look for new plug-ins**, and load the kit and its midimap in its own window.
-
-- Each drum goes on a pad with up to 16 of its hits, spread from soft to hard; 8 unless you change it. Small changes between repeats keep rolls from sounding like a machine gun.
-- The kit's MIDI map sets each pad's number in the patterns, so notes written for the kit in another program land on the right drums. Kicks, snares and hi-hats come first on the pads. Hi-hats and other groups cut each other off.
-- The microphones are mixed to stereo when it loads: the drum's own microphones in full, overheads and room behind them at half, and leakage into other drums' microphones left out. There is no separate mixer for the microphones, and a hit is cut at ten seconds.
-- The sounds become part of the song, so a song with a full kit makes a large file.
+**DrumGizmo kits** play in the DrumGizmo plug-in. Put its .dll in `C:\VSTs` or another plug-in folder, choose **Sound > New > VST instrument > Look for new plug-ins**, and load the kit and its midimap in its own window. Songs saved with a DrumGizmo kit on the rack's pads still play, because its sounds are in the song.
 
 ## Piano
 
@@ -288,7 +283,7 @@ An MPD226 shows up in Windows as four MIDI ports: the pads and knobs, a second s
 
 **Keys**, above the pads, turns the controller's pads into a keyboard. The first pad is the lowest key, each one after it a semitone higher, and Octave at the top moves them all. The rack stays in view and each pad shows its note. They play the pad you click there; click another to change the sound. A piano keyboard plays it too. **Drums** makes them drums again, and so does choosing another instrument.
 
-A new drum rack takes a connected MPD by itself. With several racks, the MPD then plays the one in view, unless you set it to **Always** play one under Controllers. In a host this is up to the host, which sends all MIDI together.
+A new project starts with every controller on the one you click, and a new drum rack does not change that. In a host this is up to the host, which sends all MIDI together.
 
 ## Effects
 
@@ -394,9 +389,10 @@ The number after the name is what you get before anybody has set it. Try **Condu
 
 A track with code clips has a third lane, to the right of its twinlane, that starts and stops them as the song plays.
 
-- Click an empty step and choose a clip or **Stop the clip**. Shift-click repeats the last choice, right-click clears.
-- Or type: with the cursor in the lane, **1** to **4** start that clip, **0** stops, and the cursor moves on by the edit step.
-- Click a filled step to pick it. Then drag it up or down, or move it with the up and down keys; with Shift they go a beat at a time. Click it again or press Enter to change it, Delete to remove it, Esc to let go. It never lands on another step.
+- Click an empty step to put a clip there. Click it again for the channel's next clip: 1, 2, 3 and round again. So one channel can start a different clip on every step.
+- Right-click a step for the list of clips by name, **Stop the clip**, and clearing it. Shift-click repeats the last choice.
+- Or type: with the cursor in the lane, **1** to **9** start that clip, **0** stops, and the cursor moves on by the edit step.
+- Click a filled step to pick it. Then drag it up or down, or move it with the up and down keys; with Shift they go a beat at a time. Press Enter for the list, Delete to remove it, Esc to let go. It never lands on another step.
 - A line runs down from a clip for as long as it plays; red means the clip is empty, broken, or came with the file and has not been run here yet.
 - Clips start on the beat of their own track's clock, so they follow its tempo and ratio. A new clip takes over from the one before it.
 - Starting the song in the middle does not start a clip whose step is already past. The lane starts the instruments of its own track; the master's blocks and effect blocks have no steps.

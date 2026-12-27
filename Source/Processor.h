@@ -1,5 +1,4 @@
 #pragma once
-#include "DrumGizmo.h"
 #include <juce_audio_utils/juce_audio_utils.h>
 #include "Code.h"
 #include "Patch.h"
@@ -14,16 +13,6 @@
 // with the last Processor: closed any later, while Windows unloads the plugin, it would hang the host.
 struct Settings { juce::PropertiesFile file { [] { juce::PropertiesFile::Options o; o.applicationName = "Twinlane browser"; o.folderName = "Twinlane"; o.filenameSuffix = "settings"; o.osxLibrarySubFolder = "Application Support"; o.millisecondsBeforeSaving = 0; return o; }() }; };
 inline juce::PropertiesFile& settings() { return juce::SharedResourcePointer<Settings>()->file; } // only while a Processor exists
-
-// Finds and loads DrumGizmo kits without holding up the window. Everything but run() is for the message thread.
-struct KitShelf : private juce::Thread
-{
-    KitShelf() : juce::Thread ("kits") {} ~KitShelf() override { stop = true; *alive = false; stopThread (8000); }
-    void look(); void load (juce::File kit, int layers, std::function<void (tl::DrumGizmoLoad)> done);
-    std::vector<tl::FoundKit> found; bool looked = false, looking = false; std::atomic<float> progress { -1 }; std::atomic<bool> stop { false }, loadWaits { false }; bool again = false; // progress: -1 when nothing is loading
-private:
-    void run() override; std::vector<std::function<void()>> jobs; juce::CriticalSection lock; std::shared_ptr<bool> alive = std::make_shared<bool> (true);
-};
 
 class Processor : public juce::AudioProcessor, public juce::ChangeBroadcaster, private juce::Timer
 {
@@ -90,7 +79,7 @@ public:
     std::array<int, tl::kPads> padCodes; juce::String padsFrom; void loadPadMap(); void setPadCode (int pad, int code); void clearPadMap(); void sharePadMap(); juce::String boardName (int i) const { return i >= 0 && i < (int) boards.size() ? boards[(size_t) i].name : juce::String(); }
     friend struct AppTest;
     void openKeys (int rack, int inst); // a pad's sound across all the pads, until another instrument is chosen
-    bool byHand (const juce::String& board) const; void claimPads (int inst);                   // a new drum rack takes the pad controller, if there is one and it is free
+    bool byHand (const juce::String& board) const;
 
     // ---- SuperCollider ----
     void launchCode (int channel, int row);      // runs what is in the cell; also gives a file's code permission
@@ -113,7 +102,6 @@ public:
     struct { bool master = false, groupOpen = false; int track = 0, line = 0, sub = 0, octave = 4, step = 1, inst = 0, pad = 0, layer = 0; bool keepLayer = false; /* pad and its layer: what the sample editor shows */ bool follow = true, recordOffs = true, chord = true; std::vector<int> picked, tracks; int pickFrom = 0; std::array<int, tl::kTracks> curve; std::array<int, tl::kGroups> groupCurve; } ui;
     int songsOpened = 0; // counts up with each song, so windows know to look again
     std::shared_ptr<int> living = std::make_shared<int> (0); // gone once the program closes, for calls that come later
-    KitShelf kits;
     int lfoSel = 0, linkLfo = -1;                // the LFO shown, and the one waiting for a control to move
     int newLfo(); void addLfoTarget (int lfo, int track, int key); juce::String whereIs (int track, int key) const; // whereIs: the name of the lane or chain a control is on
     int learnTrack = -2, learnParam = 0;         // waiting for a MIDI controller
