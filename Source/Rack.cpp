@@ -93,7 +93,7 @@ RackView::Card::Card (RackView& r, int slot) : rack (r), id (slot)
         n->name = name; n->colour = k == kMix ? col::play : colourOf (s->type); n->reset = makeFx (s->type, 0).v[(size_t) k]; n->text = [&p, key] (float v) { return p.keyText (key, v); };
         n->onTouch = [&p, key] (bool d) { p.touch (p.ui.track, key, d); }; n->onChange = [&p, key] (float v) { p.setParam (p.ui.track, key, v); }; n->onMenu = [this, key] { rack.automate (key); };
         n->centred = std::abs (n->reset - 0.5f) < 0.001f && n->text (0.5f).startsWithChar ('0');
-        n->getProperties().set ("k", k); addAndMakeVisible (*n); knobs.push_back (std::move (n));
+        if (k != kMix && s->type != fxPlugin && k < (int) fxSpec (s->type).knobs.size()) n->steps = fxSpec (s->type).knobs[(size_t) k].steps; n->getProperties().set ("k", k); addAndMakeVisible (*n); knobs.push_back (std::move (n));
     };
     if (s->type == fxEq10)
     {
@@ -289,9 +289,9 @@ struct RackView::Finder : juce::Component, juce::ListBoxModel, juce::KeyListener
         auto put = [this, t, sel, top] (juce::PluginDescription d) { r.p.addPluginEffect (d, t, sel); top(); };
         for (auto& l : patchLanguages())
         {
-            const auto* q = &l; const auto portal = "Portal: " + l.name; for (auto& f : ownPatches (l)) if (! l.isInstrument (f.loadFileAsString())) all.push_back ({ f.getFileNameWithoutExtension(), portal + ", my patches", f.getFileName(), [put, q, f] { put (PatchPlug::describe (*q, f.getFileNameWithoutExtension(), f.getFullPathName(), false)); }, col::play });
+            const auto* q = &l; const auto portal = "Portal: " + l.name; all.push_back ({ "New " + l.name + " effect", portal, l.program.isEmpty() ? "blank: write your own code" : "a blank patch", [put, q] { put (PatchPlug::describe (*q, "New patch", {}, false)); }, col::play }); for (auto& f : ownPatches (l)) if (! l.isInstrument (f.loadFileAsString())) all.push_back ({ f.getFileNameWithoutExtension(), portal + ", my patches", f.getFileName(), [put, q, f] { put (PatchPlug::describe (*q, f.getFileNameWithoutExtension(), f.getFullPathName(), false)); }, col::play });
             for (auto& e : l.examples()) if (! e.instrument) all.push_back ({ e.name, portal + ", " + e.group.toLowerCase(), e.about, [put, q, n = e.name] { put (PatchPlug::describe (*q, n, n, false)); }, col::play });
-            all.push_back ({ "New or from a file...", portal, "an empty patch, or a file of yours", [this, put, q] { patchMenu (*q, false, put).showMenuAsync (PopupMenu::Options().withTargetComponent (r.add)); }, col::play });
+            all.push_back ({ "From a file...", portal, "a file of yours", [this, put, q] { patchMenu (*q, false, put).showMenuAsync (PopupMenu::Options().withTargetComponent (r.add)); }, col::play });
         }
         if (p.plugins.vst) { for (auto& d : p.plugins.found (false)) all.push_back ({ d.name, "VST3 plug-ins", d.manufacturerName, [put, d] { put (d); }, col::inst }); all.push_back ({ "More VST3 plug-ins...", "VST3 plug-ins", "look for new ones, or in another folder", [this, put] { r.p.plugins.menu (false, put).showMenuAsync (PopupMenu::Options().withTargetComponent (r.add)); }, col::inst }); }
         fill();

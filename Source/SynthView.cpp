@@ -112,7 +112,7 @@ SynthView::Card::Card (SynthView& s, int i, int t) : v (s), id (i), type (t)
     const auto& sp = modSpec (type); auto& p = v.p; const int inst = p.ui.inst;
     for (size_t k = 0; k < sp.knobs.size(); ++k)
     {
-        auto n = std::make_unique<Knob>(); const int key = synKey (inst, id, (int) k); n->name = sp.knobs[k].name; n->reset = sp.knobs[k].def; n->colour = colourOf (type); n->text = sp.knobs[k].text; n->dial = v.view == asCables;
+        auto n = std::make_unique<Knob>(); const int key = synKey (inst, id, (int) k); n->name = sp.knobs[k].name; n->reset = sp.knobs[k].def; n->colour = colourOf (type); n->text = sp.knobs[k].text; n->dial = v.view == asCables; n->steps = sp.knobs[k].steps;
         n->onTouch = [&p, key] (bool d) { p.touch (p.ui.track, key, d); }; n->onChange = [&p, key] (float x) { p.setParam (p.ui.track, key, x); }; n->onMenu = [this, key] { v.automate (key); };
         addAndMakeVisible (*n); knobs.push_back (std::move (n));
     }

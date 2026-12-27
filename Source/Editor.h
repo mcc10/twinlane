@@ -51,7 +51,7 @@ struct Knob : juce::Component, juce::SettableTooltipClient
 {
     juce::String name; std::function<juce::String (float)> text;
     std::function<void (float)> onChange; std::function<void (bool)> onTouch; std::function<void()> onMenu;
-    float value = 0, reset = 0, wheel = 0.01f; bool automated = false, dial = false, centred = false; juce::Colour colour { col::play }; int nameW = 74, valueW = 84;
+    float value = 0, reset = 0, wheel = 0.01f; bool automated = false, dial = false, centred = false; juce::Colour colour { col::play }; int nameW = 74, valueW = 84, steps = 0; /* so many choices, whose names stand along the bar */
     void set (float v, bool a = false) { if (std::abs (v - value) > 0.0005f || a != automated) { value = v; automated = a; repaint(); } }
     void paint (juce::Graphics&) override;
     void mouseDown (const juce::MouseEvent&) override; void mouseDrag (const juce::MouseEvent&) override; void mouseUp (const juce::MouseEvent&) override;

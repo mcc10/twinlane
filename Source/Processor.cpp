@@ -609,6 +609,7 @@ void Processor::writeAutomation()
 
 void Processor::timerCallback()
 {
+    tidyColumns();
     NoteEvent n;
     while (engine.popNote (n)) recordNote (n);
     if (! engine.recording) chordKeys.clear();
@@ -694,6 +695,23 @@ void Processor::recordNote (const NoteEvent& n)
     pt.cell (n.line, c) = n.on ? Cell { n.note, inst, n.vel, n.delay } : Cell { kOff, -1, -1, n.delay };
     model.patterns[(size_t) n.pattern] = p;
     publish();
+}
+
+void Processor::removeColumn (int t, int c, bool undoable)
+{
+    if (model.tracks[(size_t) t].cols < 2) return; edit ([&] (Song& s) { dropColumn (s.patterns, t, c); --s.tracks[(size_t) t].cols; }, undoable); const int cols = model.tracks[(size_t) t].cols;
+    if (t == ui.track && (ui.sub / 7 > c || ui.sub / 7 >= cols)) ui.sub = std::max (0, ui.sub - 7); hadNotes[(size_t) t] = notesIn (model.patterns, t); for (int k = c; k < kCols; ++k) emptied[(size_t) t][(size_t) k] = k + 1 < kCols && emptied[(size_t) t][(size_t) k + 1]; sendChangeMessage();
+}
+// A column that held notes and no longer does closes. One that was just added stays, for it is there to be written in. So does the one the cursor
+// is in after a single note was deleted, until the cursor leaves, because another note may be on its way.
+void Processor::tidyColumns()
+{
+    const bool fresh = tidiedSong != songsOpened; if (tidied != published.get() || fresh)
+    {
+        tidied = published.get(); tidiedSong = songsOpened; for (int t : model.layout) { const auto k = (size_t) t; if (model.tracks[k].cols < 2) { hadNotes[k] = {}; emptied[k] = {}; if (! fresh) { hadNotes[k] = notesIn (model.patterns, t); } continue; } const auto now = notesIn (model.patterns, t); for (size_t c = 0; c < (size_t) kCols; ++c) { if (now[c] > 0 || fresh) emptied[k][c] = false; else if (hadNotes[k][c] > 0) { emptied[k][c] = true; if (hadNotes[k][c] > 1 && t == ui.track && (int) c == ui.sub / 7) wiped = { t, (int) c }; } } hadNotes[k] = now; }
+    }
+    for (int t : model.layout) for (int c = model.tracks[(size_t) t].cols; --c >= 0;) if (emptied[(size_t) t][(size_t) c] && model.tracks[(size_t) t].cols > 1 && (t != ui.track || ui.sub / 7 != c || (wiped.first == t && wiped.second == c))) removeColumn (t, c, false);
+    wiped = { -1, -1 }; tidied = published.get();
 }
 
 // Notes at the same moment each need a column, so a track gets another when it runs out.

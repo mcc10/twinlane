@@ -33,7 +33,7 @@ public:
 
     // ---- song editing (message thread) ----
     const tl::Song& song() const { return model; }
-    void edit (const std::function<void (tl::Song&)>&, bool undoable = true);
+    void edit (const std::function<void (tl::Song&)>&, bool undoable = true); void removeColumn (int track, int column, bool undoable), tidyColumns(); std::array<tl::ColumnCount, tl::kTracks> hadNotes {}; std::array<std::array<bool, tl::kCols>, tl::kTracks> emptied {}; const void* tidied = nullptr; int tidiedSong = -1; std::pair<int, int> wiped { -1, -1 }; /* columns whose last note went close by themselves */
     void editPattern (const std::function<void (tl::Pattern&)>&, bool undoable = true);
     void editTrack (int track, const std::function<void (tl::PatternTrack&, int lines)>&, bool undoable = true);
     void editInstrument (int index, const std::function<void (tl::Instrument&)>&, bool undoable = true);

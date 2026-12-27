@@ -71,7 +71,7 @@ bool Knob::find (const std::function<String (float)>& text, const String& typed,
     return best < 1.0e29;
 }
 Rectangle<int> Knob::valueBox() const { auto r = getLocalBounds(); return getHeight() >= 36 ? r.removeFromTop (22).removeFromRight (std::max (valueW, 130)) : r.removeFromRight (valueW); }
-Rectangle<int> Knob::track() const { auto r = getLocalBounds(); if (getHeight() >= 36) return r.withTrimmedTop (24).withHeight (13); return r.withTrimmedLeft (nameW).withTrimmedRight (valueW + 4).withSizeKeepingCentre (r.getWidth() - nameW - valueW - 4, 13); }
+Rectangle<int> Knob::track() const { auto r = getLocalBounds(); if (getHeight() >= 36) return r.withTrimmedTop (24).withHeight (steps > 1 ? 16 : 13); return r.withTrimmedLeft (nameW).withTrimmedRight (valueW + 4).withSizeKeepingCentre (r.getWidth() - nameW - valueW - 4, 13); }
 void Knob::paint (juce::Graphics& g)
 {
     if (dial) // only in the cable view
@@ -85,6 +85,17 @@ void Knob::paint (juce::Graphics& g)
     g.setColour (col::bg); g.fillRect (v.reduced (0, 1)); g.setColour (automated ? col::curve : isEnabled() ? juce::Colours::white : col::dim); g.setFont (sans (tall ? 16 : 13.5f, true)); g.drawFittedText (clear (text ? text (value) : String (value, 2)), v.reduced (6, 0), juce::Justification::centredRight, 1, 0.7f);
     g.setColour (col::bg); g.fillRect (t); const float x = (float) t.getX(), w = (float) t.getWidth(), at = x + w * value, zero = x + w * reset; g.setColour (lit.withAlpha (0.55f)); if (centred) g.fillRect (std::min (at, zero), (float) t.getY(), std::abs (at - zero), (float) t.getHeight()); else g.fillRect (x, (float) t.getY(), at - x, (float) t.getHeight());
     g.setColour (juce::Colours::white.withAlpha (0.35f)); g.fillRect ((int) zero, t.getY(), 1, 3); g.setColour (isEnabled() ? juce::Colours::white : col::dim); g.fillRect (juce::jlimit (x, x + w - 3, at - 1.5f), (float) t.getY(), 3.0f, (float) t.getHeight());
+    if (steps > 1 && text) // the choices, each where you would drag to get it. When they do not all fit, those round the one you are on
+    {
+        const int n = steps, on = juce::jlimit (0, n - 1, (int) (value * (float) n)); const float cell = w / (float) n; const auto f = sans (11), fb = sans (11.5f, true); auto word = [&] (int i) { return clear (text (((float) i + 0.5f) / (float) n)); }; auto wide = [&] (int i) { return juce::GlyphArrangement::getStringWidth (i == on ? fb : f, word (i)) + 8; };
+        g.setColour (col::bg); g.fillRect (t); g.setColour (lit.withAlpha (0.8f)); const auto here = juce::Rectangle<float> (x + cell * (float) on, (float) t.getY(), cell, (float) t.getHeight()); g.fillRect (here);
+        g.setColour (juce::Colours::white.withAlpha (0.12f)); for (int i = 1; i < n; ++i) g.fillRect (x + cell * (float) i, (float) t.getY(), 1.0f, (float) t.getHeight());
+        auto put = [&] (int i, float l, float r) { g.setFont (i == on ? fb : f); g.setColour (juce::Colours::white.withAlpha (! isEnabled() ? 0.35f : i == on ? 1.0f : 0.72f)); g.drawText (word (i), juce::Rectangle<float> (l, (float) t.getY(), r - l, (float) t.getHeight()), juce::Justification::centred, false); };
+        const float mid = x + cell * ((float) on + 0.5f), ww = wide (on); float left = juce::jlimit (x, x + w - ww, mid - ww / 2), right = left + ww; put (on, left, right); // the current one always has room
+        for (int i = on; --i >= 0;) { const float c = x + cell * ((float) i + 0.5f), q = wide (i); const float r = std::min (left, std::max (c + q / 2, x + q)); if (c + q / 2 > left + 3 && c - q / 2 < x) break; if (r - q < x - 0.5f || r > left) break; if (c + q / 2 <= left + 0.5f) { put (i, std::max (x, c - q / 2), std::max (x, c - q / 2) + q); left = std::max (x, c - q / 2); } else if (cell >= q * 0.6f) { put (i, left - q, left); left -= q; } }
+        for (int i = on; ++i < n;) { const float c = x + cell * ((float) i + 0.5f), q = wide (i); const float l = std::min (c - q / 2, x + w - q); if (l >= right - 0.5f) { put (i, l, l + q); right = l + q; } else if (cell >= q * 0.6f && right + q <= x + w) { put (i, right, right + q); right += q; } }
+        return;
+    }
     if (tall) { g.setFont (sans (11)); g.setColour (juce::Colours::white.withAlpha (isEnabled() ? 0.75f : 0.35f)); g.drawText (" " + clear (text (0)), t.withTrimmedLeft (3), juce::Justification::centredLeft); g.drawText (clear (text (1)) + " ", t.withTrimmedRight (3), juce::Justification::centredRight); }
 }
 void Knob::change (float v) { value = juce::jlimit (0.0f, 1.0f, v); repaint(); if (onChange) onChange (value); }
@@ -110,7 +121,7 @@ void Knob::mouseDoubleClick (const juce::MouseEvent& e) { if (e.mods.isPopupMenu
 void Knob::mouseWheelMove (const juce::MouseEvent& e, const juce::MouseWheelDetails& w)
 {
     if (held) return; if (! dial && ! track().expanded (2, 6).contains (e.getPosition()) && ! valueBox().contains (e.getPosition())) { Component::mouseWheelMove (e, w); return; } // scroll the panel, not the setting
-    if (onTouch) onTouch (true); change (value + (w.deltaY > 0 ? wheel : -wheel)); if (onTouch) onTouch (false);
+    if (onTouch) onTouch (true); change (value + (steps > 1 ? 1.0f / (float) steps : wheel) * (w.deltaY > 0 ? 1.0f : -1.0f)); if (onTouch) onTouch (false);
 }
 
 // ---------------------------------------------------------------- pattern grid
@@ -326,11 +337,10 @@ static void chipTo (juce::Graphics& g, Rectangle<int> b, const String& s, bool o
 }
 void PatternView::columns (int t, int by, bool allEmpty)
 {
-    const auto& s = p.song(); const int now = s.tracks[(size_t) t].cols, used = columnsUsed (s.patterns, t); int to = juce::jlimit (1, kCols, now + by); if (by < 0 && allEmpty) to = std::min (now, used); if (to == now) return;
-    auto set = [this, t] (int n, bool wipe) { p.edit ([&] (Song& g) { if (wipe) for (auto& ref : g.patterns) { auto q = std::make_shared<Pattern> (*ref); for (int l = 0; l < q->lines; ++l) for (int c = n; c < kCols; ++c) q->tracks[(size_t) t].cell (l, c) = {}; ref = q; } g.tracks[(size_t) t].cols = n; }); if (t == p.ui.track) p.ui.sub = 0; resized(); repaint(); };
-    if (to >= used || by > 0) return set (to, false);
-    int notes = 0; for (auto& q : s.patterns) for (int l = 0; l < q->lines; ++l) for (int c = to; c < now; ++c) notes += q->tracks[(size_t) t].cell (l, c).note != kEmpty; // it is in use: ask first
-    PopupMenu m; m.addSectionHeader ("Column " + String (now) + " is in use"); m.addItem ("Delete it with its " + String (notes) + (notes == 1 ? " note" : " notes"), [set, to] { set (to, true); }); m.addItem ("Keep it", [] {}); m.showMenuAsync (PopupMenu::Options());
+    const auto& s = p.song(); const int now = s.tracks[(size_t) t].cols; auto done = [this] { resized(); repaint(); }; if (by > 0) { if (now < kCols) { p.edit ([t] (Song& g) { ++g.tracks[(size_t) t].cols; }); done(); } return; } if (now < 2) return;
+    const auto notes = notesIn (s.patterns, t); bool first = true, any = false; for (int c = now; --c >= 0 && p.song().tracks[(size_t) t].cols > 1;) if (notes[(size_t) c] == 0) { p.removeColumn (t, c, std::exchange (first, false)); any = true; if (! allEmpty) break; } if (any || allEmpty) return done();
+    juce::StringArray where; for (size_t k = 0; k < s.patterns.size(); ++k) { ColumnCount n {}; countNotes (*s.patterns[k], t, n); if (n[(size_t) now - 1] > 0) where.add (String (k + 1)); } const int n = notes[(size_t) now - 1]; // every column holds notes: ask first
+    PopupMenu m; m.addSectionHeader ("Every column has notes. The last one is used in pattern " + where.joinIntoString (", ", 0, 12)); m.addItem ("Delete it with its " + String (n) + (n == 1 ? " note" : " notes"), [this, t, now, done] { p.removeColumn (t, now - 1, true); done(); }); m.addItem ("Keep it", [] {}); m.showMenuAsync (PopupMenu::Options());
 }
 void PatternView::header (juce::Graphics& g, int t, Lay l)
 {
@@ -369,7 +379,7 @@ String PatternView::getTooltip()
     const auto at = getMouseXYRelative();
     for (auto& h : hits) if (h.r.contains (at)) switch (h.action)
     {
-        case aMore: return "Add a note column, for chords (" + String (p.song().tracks[(size_t) h.track].cols) + " now)"; case aLess: return "Remove the last note column. Right-click removes every empty one"; case aMenu: return "Add, duplicate, move, group or delete this track"; case aAdd: return "Add a track";
+        case aMore: return "Add a note column, for chords (" + String (p.song().tracks[(size_t) h.track].cols) + " now)"; case aLess: return "Remove an empty note column, or the last one. Columns close by themselves when their last note goes. The light over a column says that it has notes here; dotted: only in other patterns"; case aMenu: return "Add, duplicate, move, group or delete this track"; case aAdd: return "Add a track";
         case gMenu: return "Group menu: tracks, effects, name and colour"; case gFold: return "Fold the group to one column, or open it"; case gLevel: return "Group level: drag left or right"; case mLevel: return "Master volume: drag up or down. Shift for fine steps, double-click for 0 dB"; case gMute: return "Mute the group"; case gSolo: return "Solo the group";
         case aSendTo: return "What this twinlane does with audio past the end of the pattern: stay, wrap round, or go on to another block";
         case mTerminal: return "Silences what the SuperCollider terminal plays, apart from the clips. It runs on unheard and comes back in its place"; case mSpaceGrid: return "Space and the Play button start and stop the grid, with the clips that follow it. Code from a terminal goes on"; case mSpaceCode: return "While the grid plays, Space and the Play button silence the code and the grid goes on. It keeps running unheard, so once more brings it back in its place"; case mSpaceBoth: return "Space and the Play button stop the grid and all code, the terminal's too. Once more brings all of it back, on the same bar";
@@ -419,6 +429,10 @@ void PatternView::triggers (juce::Graphics& g, int t, Lay l)
         }
         const auto& f = pt.fx[(size_t) n]; const int x = x0 + tr.cols * wideC * c1;
         if (f.cmd) text (g, String::charToString ((juce::juce_wchar) f.cmd) + hex2 (f.val), x, y, col::fx.withAlpha (a)); else dash (x, y, 3);
+    }
+    if (tr.cols > 1) // a light over each column: lit when it has notes here, dotted when only other patterns have some, dark when it is empty
+    {
+        ColumnCount here {}; countNotes (pat, t, here); const auto& all = p.hadNotes[(size_t) t]; for (int c = 0; c < tr.cols; ++c) { const Rectangle<int> b (x0 + c * tr.stride() * c1, headH, (tr.stride() - 1) * c1, 2); g.setColour (col::bg); g.fillRect (b.expanded (1, 0)); g.setColour (here[(size_t) c] > 0 ? col::code : all[(size_t) c] > 0 ? col::code.withAlpha (0.55f) : col::line); if (here[(size_t) c] == 0 && all[(size_t) c] > 0) for (int k = 0; k < b.getWidth(); k += 6) g.fillRect (b.withX (b.getX() + k).withWidth (3)); else g.fillRect (b); }
     }
     if (t == p.ui.track)
     {
@@ -814,7 +828,7 @@ void PatternView::triggerMenu (int t)
         p.editTrack (t, [&] (PatternTrack& x, int lines) { for (int l = 0; l < lines; ++l) x.cell (l, 0) = {}; for (int i = 0; i < n; ++i) { const double at = (double) i * lines / n; x.cell ((int) at, 0) = { kSliceBase + i, p.ui.inst, -1, (int) ((at - std::floor (at)) * 256) }; } });
     });
     for (int c = 1; c <= kCols; ++c) cols.addItem (String (c), true, p.song().tracks[(size_t) t].cols == c, [this, t, c] { p.edit ([&] (Song& s) { s.tracks[(size_t) t].cols = c; }); p.ui.sub = 0; resized(); });
-    cols.addSeparator(); cols.addItem ("Only as many as are used", [this, t] { p.edit ([&] (Song& s) { s.tracks[(size_t) t].cols = columnsUsed (s.patterns, t); }); p.ui.sub = 0; resized(); });
+    cols.addSeparator(); cols.addItem ("Only as many as are used", [this, t] { columns (t, -1, true); });
     cols.addItem ("Show every setting in each column", p.song().tracks[(size_t) t].cols > 1, p.song().tracks[(size_t) t].wide, [this, t] { p.edit ([&] (Song& s) { auto& w = s.tracks[(size_t) t].wide; w = ! w; }); p.ui.sub = 0; resized(); });
     m.addSubMenu ("Note columns", cols);
     m.addSeparator();

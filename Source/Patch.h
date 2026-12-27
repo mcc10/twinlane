@@ -18,7 +18,7 @@ struct PatchCore
 };
 struct PatchLanguage
 {
-    juce::String key, name, extension, program, site, empty; // program: what edits it; site: where to get that
+    juce::String key, name, extension, program, site, empty; juce::String blankEffect; /* what a new effect begins with; empty is for an instrument */ juce::String blank (bool instrument) const { return instrument || blankEffect.isEmpty() ? empty : blankEffect; } // program: what edits it; site: where to get that
     std::function<std::shared_ptr<PatchCore> (const juce::String& text, const juce::File& home, double rate)> make; // home: the folder the patch came from, for what lies beside it
     std::function<std::vector<PatchExample>()> examples; std::function<juce::String (const juce::String& text, const juce::File& folder)> gather; // gather: adds the other files the patch is made of, so that a song holds all of it
     std::function<bool (const juce::String& text)> isInstrument;

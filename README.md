@@ -438,10 +438,13 @@ Pure Data's engine is inside Twinlane, so patches play without installing anythi
 - **Notes** arrive at `notein`, sound leaves at `dac~`, and an effect gets its sound from `adc~`. The song's clock is at `r tl-bpm`, `r tl-beat` and `r tl-playing`; `tl-clock 4` counts sixteenths.
 - The song holds the whole patch, and any abstractions beside it. Objects from Pd's add-on libraries (externals) do not work; the window names the first one that is missing.
 
+## Note columns
+A chord needs a column for each note. Press **+** on a track for another; chords you play add them by themselves. A column closes when its last note is gone and the cursor has left it. The line above a column is green when it has notes in this pattern, dotted when only other patterns use it, and dark when it is empty.
+
 ## Csound
 Csound 7 is inside Twinlane too. Nothing to install, and its code is written and run in Twinlane itself.
 
-- **Instruments:** Sound > New > Csound instrument. **Effects:** **Add effect**, then type a name or `csound`. There are 39 to start from, and **My patches** beside them.
+- **Instruments:** Sound > New > Csound instrument; **Blank** starts your own. **Effects:** **Add effect**, then type a name or `csound`; **New Csound effect** starts your own. There are 39 to start from, and **My patches** beside them.
 - **Run** or Ctrl+Enter plays what is written now. If there is a mistake, the line above the code says what and where (click it to go there), and the last version that worked plays on.
 - **Suggestions** as you type, a hint of what goes inside the brackets, and **Ctrl+D** for the page of the word at the cursor. Sound is red, controls are green, and what is set once per note is blue.
 - **Knobs:** `chn_k "cutoff", 1, 3, 800, 50, 8000 ; Hz` at the top, then `chnget:k("cutoff")`. The numbers are 1, the kind (1 whole numbers, 2 even, 3 by octaves), start, lowest, highest. Sliders of Cabbage instruments become knobs as well.

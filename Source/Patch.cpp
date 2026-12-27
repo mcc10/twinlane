@@ -21,10 +21,10 @@ static std::unique_ptr<juce::FileChooser>& chooser() { static std::unique_ptr<ju
 juce::PopupMenu patchMenu (const PatchLanguage& l, bool ins, std::function<void (juce::PluginDescription)> chosen)
 {
     juce::PopupMenu m, group; String now; const auto* q = patchLanguage (l.key); auto flush = [&] { if (now.isNotEmpty()) m.addSubMenu (now, group); group = {}; };
+    m.addItem (l.program.isEmpty() ? "Blank: write your own code" : "Blank patch", [q, chosen, ins] { chosen (PatchPlug::describe (*q, "New patch", {}, ins)); }); m.addSeparator();
     for (auto& e : l.examples()) if (e.instrument == ins) { if (e.group != now) { flush(); now = e.group; } group.addItem (e.name, [q, chosen, n = e.name, ins] { chosen (PatchPlug::describe (*q, n, n, ins)); }); } flush(); m.addSeparator();
     juce::PopupMenu mine; const auto root = patchFolder (l); std::map<String, juce::PopupMenu> folders; for (auto& f : ownPatches (l)) { const bool i = l.isInstrument (f.loadFileAsString()); if (i != ins) continue; const auto dir = f.getParentDirectory(); auto go = [q, chosen, f, ins] { chosen (PatchPlug::describe (*q, f.getFileNameWithoutExtension(), f.getFullPathName(), ins)); }; if (dir == root || dir.getFileName() == f.getFileNameWithoutExtension()) mine.addItem (f.getFileNameWithoutExtension(), go); else folders[dir.getRelativePathFrom (root)].addItem (f.getFileNameWithoutExtension(), go); }
     for (auto& [n, sub] : folders) mine.addSubMenu (n, sub); m.addSubMenu ("My patches", mine, mine.getNumItems() > 0);
-    m.addItem ("Empty patch", [q, chosen, ins] { chosen (PatchPlug::describe (*q, "New patch", {}, ins)); });
     m.addItem ("Open a file...", [q, chosen, ins] { chooser() = std::make_unique<juce::FileChooser> ("A " + q->name + " patch", patchFolder (*q), "*." + q->extension.replace (";", ";*.")); chooser()->launchAsync (juce::FileBrowserComponent::openMode | juce::FileBrowserComponent::canSelectFiles, [q, chosen, ins] (const juce::FileChooser& c) { if (const auto f = c.getResult(); f.existsAsFile()) chosen (PatchPlug::describe (*q, f.getFileNameWithoutExtension(), f.getFullPathName(), ins)); }); }); return m;
 }
 File patchFolder (const PatchLanguage& l) { return File::getSpecialLocation (File::userDocumentsDirectory).getChildFile ("Twinlane").getChildFile (l.name + " patches"); }
@@ -45,8 +45,8 @@ juce::PluginDescription PatchPlug::describe (const PatchLanguage& l, const Strin
 std::unique_ptr<PatchPlug> PatchPlug::create (const juce::PluginDescription& d, double r, String& error)
 {
     const auto* l = patchLanguage (d.category); if (l == nullptr) { error = "This version of Twinlane has no " + d.manufacturerName; return nullptr; } auto p = std::unique_ptr<PatchPlug> (new PatchPlug (d, *l, r));
-    if (File::isAbsolutePath (d.fileOrIdentifier)) { const File f (d.fileOrIdentifier); if (f.existsAsFile()) p->load (l->gather (f.loadFileAsString(), f.getParentDirectory()), d.name, f, false); else p->load (l->empty, d.name, {}, false); return p; } // a missing file: what the song kept is put in next
-    for (auto& e : l->examples()) if (e.name == d.fileOrIdentifier) { p->load (e.text, e.name, {}, false); return p; } p->load (l->empty, d.name, {}, false); return p;
+    if (File::isAbsolutePath (d.fileOrIdentifier)) { const File f (d.fileOrIdentifier); if (f.existsAsFile()) p->load (l->gather (f.loadFileAsString(), f.getParentDirectory()), d.name, f, false); else p->load (l->blank (d.isInstrument), d.name, {}, false); return p; } // a missing file: what the song kept is put in next
+    for (auto& e : l->examples()) if (e.name == d.fileOrIdentifier) { p->load (e.text, e.name, {}, false); return p; } p->load (l->blank (d.isInstrument), d.name, {}, false); return p;
 }
 PatchPlug::PatchPlug (const juce::PluginDescription& d, const PatchLanguage& l, double r)
     : juce::AudioPluginInstance (BusesProperties().withInput ("In", juce::AudioChannelSet::stereo()).withOutput ("Out", juce::AudioChannelSet::stereo())), title (d.name), desc (d), lang (&l), rate (r)

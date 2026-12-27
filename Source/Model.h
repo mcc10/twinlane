@@ -427,6 +427,16 @@ inline int columnsUsed (const std::vector<PatternPtr>& patterns, int track)
     int n = 1; for (auto& q : patterns) for (int l = 0; l < q->lines; ++l) for (int c = n; c < kCols; ++c) if (! q->tracks[(size_t) track].cell (l, c).empty()) n = c + 1; return n;
 }
 
+// How many notes each column of a track holds, in one pattern or in all. An OFF, a volume or a delay left behind is not a note.
+using ColumnCount = std::array<int, kCols>;
+inline void countNotes (const Pattern& p, int track, ColumnCount& n) { const auto& t = p.tracks[(size_t) track]; for (int l = 0; l < p.lines; ++l) for (int c = 0; c < kCols; ++c) n[(size_t) c] += t.cell (l, c).note >= 0; }
+inline ColumnCount notesIn (const std::vector<PatternPtr>& patterns, int track) { ColumnCount n {}; for (auto& q : patterns) countNotes (*q, track, n); return n; }
+// Takes a column out of every pattern; those behind it move up.
+inline void dropColumn (std::vector<PatternPtr>& patterns, int track, int column)
+{
+    for (auto& ref : patterns) { bool any = false; for (int l = 0; l < ref->lines && ! any; ++l) for (int c = column; c < kCols; ++c) any |= ! ref->tracks[(size_t) track].cell (l, c).empty(); if (! any) continue; auto q = std::make_shared<Pattern> (*ref); auto& t = q->tracks[(size_t) track]; for (int l = 0; l < q->lines; ++l) { for (int c = column; c + 1 < kCols; ++c) t.cell (l, c) = t.cell (l, c + 1); t.cell (l, kCols - 1) = {}; } ref = q; }
+}
+
 // Two clips changed places: the steps in the code lanes that play them follow. The master has no code lane, so its steps stay where they are.
 inline void moveClipSteps (std::vector<PatternPtr>& patterns, int c, int r, int c2, int r2)
 {

@@ -95,6 +95,34 @@ static int32_t process_rt_score_event(CSOUND *csound, EVTNODE *e)
     return 0@
   }
 ")
+# A loop with no end would hold up all sound for ever. After four million turns in one moment its note stops, with a message.
+mend (OOps/goto_ops.c "int32_t igoto(CSOUND *csound, GOTO *p)
+{" "#ifdef _MSC_VER
+#define TL_OWN __declspec(thread)
+#else
+#define TL_OWN __thread
+#endif
+static int32_t tl_endless(CSOUND *csound, void *note)
+{
+  static TL_OWN CSOUND *who@
+  static TL_OWN void *which@
+  static TL_OWN uint64_t when@
+  static TL_OWN int32_t many@
+  if (who != csound || which != note || when != (uint64_t) csound->kcounter) {
+    who = csound@
+    which = note@
+    when = (uint64_t) csound->kcounter@
+    many = 0@
+  }
+  return ++many > 4000000@
+}
+int32_t igoto(CSOUND *csound, GOTO *p)
+{
+  if (tl_endless(csound, p->h.insdshead)) return csound->InitError(csound, \"a loop here never ends\")@"
+  "int32_t kgoto(CSOUND *csound, GOTO *p)
+{" "int32_t kgoto(CSOUND *csound, GOTO *p)
+{
+  if (tl_endless(csound, p->h.insdshead)) return csound->PerfError(csound, &(p->h), \"a loop here never ends\")@")
 # xin and xout outside an opcode wrote to nowhere.
 mend (Engine/udo.c
   "  OPCOD_IOBUFS *buf = (OPCOD_IOBUFS*) p->h.insdshead->opcod_iobufs@\n  buf->inargs =  p->args@" "  OPCOD_IOBUFS *buf = (OPCOD_IOBUFS*) p->h.insdshead->opcod_iobufs@\n  if (buf == NULL) return csound->InitError(csound, \"xin belongs inside an opcode\")@\n  buf->inargs =  p->args@"
