@@ -315,6 +315,8 @@ In the Code view, **+ Block** adds an instrument or an effect in **SuperCollider
 - **The song:** in ChucK `TL.sync(1)` waits for the next beat. In Csound the channels `beat`, `bpm` and `playing` say where it is. In Pd use `tl-clock`.
 - A mistake is named in the log under the code, and what played before plays on.
 
+**The code terminal** (Windows > Code terminal) has documents in all four languages: **+** beside the tabs, and pick one. A ChucK, Csound or Pure Data document plays into the master, or the channel under **To**, whether or not the song plays. Up to twelve play at once; a green line marks them. **Run again** replaces what a document plays, **Stop** ends it alone. The ones under **Effects, for your audio input** change what comes in from your sound card.
+
 **Blocks can talk to each other** through values with a name, up to 64 of them. Any block can set one and any block can read it, in any channel and language. Csound and Pd put @ in front of the name; patches in Sound and Effects can join in.
 
 | | set | read |
@@ -540,8 +542,8 @@ The Twinlane program can use VST3 plug-ins from other makers. (Twinlane as a plu
 
 ## Roadmap
 
-1. A language for each code block: SuperCollider, Csound or Pure Data, and a master terminal for each.
-2. ChucK, and Faust for effects.
+1. More effects written for Twinlane, for guitar and for everything else.
+2. ChucK in the help window.
 3. The sheet music shown inside Twinlane.
 4. Time-stretch for twinlanes, and pitch tracking so a guitar can play the synth.
 

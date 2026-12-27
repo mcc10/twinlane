@@ -118,7 +118,7 @@ void Processor::editInstrument (int i, const std::function<void (Instrument&)>& 
 void Processor::replaceSong (std::shared_ptr<Song> s)
 { ++songsOpened; if (plugins.enabled) { model = plugins.withStates (model); plugins.forget(); }
     engine.stop(); setHushed (false); codeTried = false; wanted.clear(); for (int c = 0; c < kCodeChannels; ++c) for (int r = 0; r < kCodeRows; ++r) if (code.cells[(size_t) c][(size_t) r] != CodeBridge::stopped) code.stop (c, r);
-    engine.seqPos = 0; engine.editPattern = 0; ui.line = 0; openKeys (-1, -1); engine.blocks->clear(); for (auto& m : made) m = {}; Shared::all().forget();
+    engine.seqPos = 0; engine.editPattern = 0; ui.line = 0; openKeys (-1, -1); engine.blocks->clear(); for (auto& m : made) m = {}; Shared::all().forget(); for (auto& t : termCores) t = nullptr;
     edit ([&] (Song& m) { m = *s; });
 }
 
@@ -970,17 +970,26 @@ std::shared_ptr<PatchCore> Processor::buildBlock (int c, int r, juce::String& er
 }
 void Processor::playBlock (int c, int r)
 {
-    auto& m = made[(size_t) BlockRack::at (c, r)]; const auto& x = model.codeOf (c); engine.useBlocks (true); orderBlocks (c); juce::String e; auto p = buildBlock (c, r, e); m.text = x.text[(size_t) r]; m.lang = x.lang[(size_t) r]; m.error = e; m.tried = false; if (p == nullptr) { code.note ("ERROR in " + x.name (r) + ": " + e); sendChangeMessage(); return; }
+    if (blockRate <= 0) blockRate = rate(); auto& m = made[(size_t) BlockRack::at (c, r)]; const auto& x = model.codeOf (c); engine.useBlocks (true); orderBlocks (c); juce::String e; auto p = buildBlock (c, r, e); m.text = x.text[(size_t) r]; m.lang = x.lang[(size_t) r]; m.error = e; m.tried = false; if (p == nullptr) { code.note ("ERROR in " + x.name (r) + ": " + e); sendChangeMessage(); return; }
     m.on = true; m.told = false; m.heard = 0; m.core = p; engine.blocks->wanted (c, r, x.runs (r)); engine.blocks->launch (c, r, p, code.quantBars); sendChangeMessage();
 }
 void Processor::orderBlocks (int c) // the native effects that stand above SuperCollider's come before them, unless a SuperCollider instrument is there for them to change
 {
     const auto& x = model.codeOf (c); std::vector<int> fx; int before = 0; bool sc = false; for (int r = 0; r < kClips; ++r) sc |= ! x.native (r) && x.text[(size_t) r].isNotEmpty(); for (int r : x.blocks()) if (isFxRow (r)) { if (x.native (r)) { fx.push_back (r); if (! sc) before = (int) fx.size(); } else if (x.text[(size_t) r].isNotEmpty()) sc = true; } engine.blocks->order (c, fx, before); engine.blocks->route (c, codeGoesTo (c));
 }
+// ---- the main terminal's documents in those languages
+juce::String Processor::playTerm (const juce::String& doc, const juce::String& lang, const juce::String& text, int channel)
+{
+    if (blockRate <= 0) blockRate = rate(); const auto* l = patchLanguage (lang); if (l == nullptr) return "This version of Twinlane does not have that language"; int i = termOf (doc); if (i < 0) for (int k = 0; k < BlockRack::kTerms && i < 0; ++k) if (! engine.blocks->termOn (k)) i = k; if (i < 0) return "Twelve documents play already. Stop one first";
+    auto p = l->makeBlock ? l->makeBlock (text, rate()) : l->make (text, juce::File(), rate()); if (p->broken) { code.note ("ERROR in " + doc + ": " + p->problem); return p->problem; } if (! l->makeBlock) for (size_t k = 0; k < p->knobs.size(); ++k) p->set ((int) k, p->knobs[k].start); if (l->holds && l->holds (text)) p->midi (0x90, 48, 100);
+    if (const auto said = p->printed(); said.isNotEmpty()) code.note (said); if (p->problem.isNotEmpty()) code.note (doc + ": " + p->problem); engine.useBlocks (true); termDocs[(size_t) i] = doc; termCores[(size_t) i] = p; termHeard[(size_t) i] = 0; engine.blocks->launchTerm (i, channel < 0 ? kMaster : channel, p); code.note (doc + " plays"); return {};
+}
+int Processor::termOf (const juce::String& doc) const { for (int k = 0; k < BlockRack::kTerms; ++k) if (termDocs[(size_t) k] == doc && engine.blocks->termOn (k)) return k; return -1; }
+void Processor::stopTerm (const juce::String& doc) { for (int k = 0; k < BlockRack::kTerms; ++k) if (engine.blocks->termOn (k) && (doc.isEmpty() || termDocs[(size_t) k] == doc)) { engine.blocks->stopTerm (k); termCores[(size_t) k] = nullptr; } }
 void Processor::blockTick()
 {
-    engine.blocks->tidy(); const bool any = anyNative(); bool used = false; for (auto& m : made) used |= m.on; if (! any && ! used) { engine.useBlocks (false); return; } engine.useBlocks (true); engine.blocks->hushed = hushed || rate() != blockRate;
-    if (blockRate != rate()) { engine.blocks->clear(); for (auto& m : made) { const bool was = m.on; m = {}; m.again = was; } blockRate = rate(); }
+    engine.blocks->tidy(); const bool any = anyNative(); bool used = false; for (auto& m : made) used |= m.on; for (int k = 0; k < BlockRack::kTerms; ++k) { used |= engine.blocks->termOn (k) || termCores[(size_t) k] != nullptr; if (auto& c = termCores[(size_t) k]) if (const auto t = c->printed(); t.length() > termHeard[(size_t) k]) { code.note (t.substring (termHeard[(size_t) k])); termHeard[(size_t) k] = t.length(); } } engine.blocks->termsHushed = terminalOff; if (! any && ! used) { engine.useBlocks (false); return; } engine.useBlocks (true); engine.blocks->hushed = hushed || rate() != blockRate;
+    if (blockRate <= 0) blockRate = rate(); if (blockRate != rate()) { engine.blocks->clear(); for (auto& t : termCores) t = nullptr; for (auto& m : made) { const bool was = m.on; m = {}; m.again = was; } blockRate = rate(); }
     bool changed = false, notice = false; for (int c = 0; c < kCodeChannels; ++c)
     {
         const bool here = c == kMaster || model.has (c); if (here) orderBlocks (c); const auto& x = model.codeOf (here ? c : kMaster); for (int r = 0; r < kCodeRows; ++r)

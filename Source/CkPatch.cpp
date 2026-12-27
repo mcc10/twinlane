@@ -5,6 +5,8 @@
 #include <mutex>
 #include "chuck.h"
 #include "chuck_globals.h"
+#undef min // from Windows' own headers
+#undef max
 
 // ChucK inside Twinlane. An effect takes the sound from adc and gives it to dac. An instrument has a function that plays one note:
 //     fun void note (int key, float velocity, Event off) { ... off => now; ... }

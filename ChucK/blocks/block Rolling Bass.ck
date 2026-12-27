@@ -1,6 +1,6 @@
 // rolling bass
 [0, 0, 12, 0, 3, 0, 10, 7] @=> int line[];
-SawOsc s => LPF f => ADSR e => dac;  0.4 => s.gain;  5 => f.Q;
+SawOsc s => LPF f => ADSR e => dac;  0.25 => s.gain;  5 => f.Q;
 e.set(2::ms, 90::ms, 0.3, 40::ms);
 while (true)
 {

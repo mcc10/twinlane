@@ -10,6 +10,8 @@ void BlockRack::launchAt (int c, int r, double beat) { send ({ Command::cue, c, 
 void BlockRack::keepSpare (int c, int r, std::shared_ptr<PatchCore> p) { auto u = std::make_shared<Unit>(); u->core = std::move (p); slots[(size_t) at (c, r)].spared = true; send ({ Command::spare, c, r, 0, 0, u }); }
 void BlockRack::stop (int c, int r, double beat) { send ({ Command::halt, c, r, 0, beat, nullptr }); }
 void BlockRack::stopClips (int c, int bars) { send ({ Command::haltClips, c, 0, bars, 0, nullptr }); }
+void BlockRack::launchTerm (int i, int c, std::shared_ptr<PatchCore> p) { auto u = std::make_shared<Unit>(); u->core = std::move (p); terms[(size_t) i].state = playing; send ({ Command::term, c, i, 0, 0, u }); }
+void BlockRack::stopTerm (int i) { terms[(size_t) i].state = stopped; send ({ Command::termHalt, 0, i, 0, 0, nullptr }); }
 void BlockRack::clear() { send ({ Command::wipe, 0, 0, 0, 0, nullptr }); }
 void BlockRack::order (int c, const std::vector<int>& fx, int before) { juce::uint32 v = 0xffffffffu; for (int i = (int) fx.size(); --i >= 0;) v = (v << 4) | (juce::uint32) (fx[(size_t) i] - kFxRow); orders[(size_t) c] = v; befores[(size_t) c] = before; }
 void BlockRack::tidy() { std::vector<std::shared_ptr<Unit>> v; v.reserve (1024); { const juce::SpinLock::ScopedLockType l (lock); v.swap (bin); } } // engines are taken apart here, not where the sound is made
@@ -20,6 +22,7 @@ void BlockRack::fade (std::shared_ptr<Unit>& u, float secs) { if (u) { u->to = 0
 double BlockRack::nextBar (const CodeClock& k, int c, int bars) const { const double b = k.beat[(size_t) c]; return bars <= 0 || ! k.running ? -1.0e18 : std::ceil ((b - 1.0e-6) / (bars * 4.0)) * bars * 4.0; }
 void BlockRack::obey (const Command& m, const CodeClock& k)
 {
+    if (m.kind == Command::term) { auto& x = terms[(size_t) m.r]; drop (x.old); x.old = std::move (x.live); fade (x.old, 0.03f); x.live = m.unit; x.state = playing; termTo[(size_t) m.r] = m.c; return; } if (m.kind == Command::termHalt) { fade (terms[(size_t) m.r].live, 0.03f); return; }
     auto& s = slots[(size_t) at (m.c, m.r)]; switch (m.kind)
     {
         case Command::put: drop (s.next); s.next = m.unit; s.next->beat = nextBar (k, m.c, isFxRow (m.r) ? 0 : m.bars); s.off = 1.0e18; if (s.live == nullptr || ! isFxRow (m.r)) s.state = queued; return;
@@ -27,7 +30,8 @@ void BlockRack::obey (const Command& m, const CodeClock& k)
         case Command::spare: drop (s.spare); s.spare = m.unit; s.spared = true; return;
         case Command::halt: if (m.beat < -1.0e17) { drop (s.next); fade (s.live, isFxRow (m.r) ? 0.05f : 0.012f); s.state = stopped; } else s.off = m.beat; return;
         case Command::haltClips: for (int r = 0; r < kClips; ++r) { auto& x = slots[(size_t) at (m.c, r)]; if (x.live || x.next) x.off = nextBar (k, m.c, m.bars); } return;
-        case Command::wipe: for (auto& x : slots) { drop (x.live); drop (x.next); drop (x.old); drop (x.spare); x.spared = false; x.state = stopped; x.off = 1.0e18; } return;
+        case Command::wipe: for (auto& x : slots) { drop (x.live); drop (x.next); drop (x.old); drop (x.spare); x.spared = false; x.state = stopped; x.off = 1.0e18; } for (auto& x : terms) { drop (x.live); drop (x.old); x.state = stopped; } return;
+        default: return;
     }
 }
 void BlockRack::play (Unit& u, const float* l, const float* r, float* a, float* b, const CodeClock& k, int c)
@@ -54,6 +58,7 @@ void BlockRack::begin (const CodeClock& k, const float** in, const float* const*
         for (int r = 0; r < kClips; ++r) { auto& s = slots[(size_t) at (c, r)]; if (started >= 0 && r != started && s.live) { fade (s.live, 0.012f); s.state = stopped; s.off = 1.0e18; } if (s.off < soon) { fade (s.live, 0.0026f); drop (s.next); s.state = s.wanted && ! k.running ? armed : stopped; s.off = 1.0e18; } } // one instrument at a time, as in SuperCollider
         for (int r = 0; r < kClips; ++r) { auto& s = slots[(size_t) at (c, r)]; for (auto* u : { &s.live, &s.old }) if (*u) { auto& v = **u; const int to = juce::jlimit (0, kCodeChannels - 1, routes[(size_t) c].load()); float x[kBlock], y[kBlock]; play (v, live[0], live[1], x, y, k, c); auto& d = sum[(size_t) to]; for (int n = 0; n < kBlock; ++n) { if (v.gain > v.to) v.gain = std::max (v.to, v.gain - v.by); const float g = v.gain * hush; d[0][(size_t) n] += x[n] * g; d[1][(size_t) n] += y[n] * g; } sounds[(size_t) to] = true; if (v.to <= 0 && v.gain <= 0) drop (*u); } }
     }
+    termHush += juce::jlimit (-0.1f, 0.1f, (termsHushed ? 0.0f : 1.0f) - termHush); for (size_t i = 0; i < terms.size(); ++i) for (auto* u : { &terms[i].live, &terms[i].old }) if (*u) { auto& v = **u; const int c = k.used[(size_t) termTo[i]] ? termTo[i] : kMaster; float x[kBlock], y[kBlock]; play (v, live[0], live[1], x, y, k, c); auto& d = sum[(size_t) c]; for (int n = 0; n < kBlock; ++n) { if (v.gain > v.to) v.gain = std::max (v.to, v.gain - v.by); const float g = v.gain * termHush; d[0][(size_t) n] += x[n] * g; d[1][(size_t) n] += y[n] * g; } sounds[(size_t) c] = true; if (v.to <= 0 && v.gain <= 0) drop (*u); }
     for (int c = 0; c < kCodeChannels; ++c)
     {
         bool fx = false; for (int r = kFxRow; r < kCodeRows; ++r) { auto& s = slots[(size_t) at (c, r)]; if (s.next) { drop (s.old); s.old = std::move (s.live); fade (s.old, 0.05f); s.live = std::move (s.next); s.live->gain = 0; s.live->to = 1; s.live->by = 1.0f / (0.05f * (float) rate); s.state = playing; } fx |= s.live || s.old; }
