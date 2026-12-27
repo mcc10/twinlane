@@ -1,4 +1,5 @@
 #include "../Source/Manual.h"
+#include "../Source/Engrave.h"
 #include "../Source/Help.h"
 #include "../Source/Score.h"
 #include "../Source/UserSynths.h"
@@ -424,6 +425,20 @@ static void testChuckHelp()
     { const auto h = m.hintCk (code + "env.set(5::ms, ", code); CHECK (h.name == "set" && h.args.size() == 4 && h.at == 1); const auto g = m.hintCk (code + "Math.random2f(0, 1, ", code); CHECK (g.name == "random2f" && g.at == -1); const auto k = m.hintCk (code + "LPF g(", code); CHECK (k.name == "LPF" && k.args.size() == 2 && k.at == 0); CHECK (m.hintCk (code + "while (true) { ", code).args.isEmpty()); }
     { auto core = patchLanguage ("ck")->make ("SinOsc s => dac; <<< \"hello\", 3 >>>; while (true) { 100::ms => now; <<< \"again\" >>>; }", {}, 48000); float a[64], c[64]; for (int i = 0; i < 48000; i += 64) core->run (a, c, 64); CHECK (core->problem.isEmpty() && core->printed().contains ("hello") && core->printed().contains ("again")); auto bad = patchLanguage ("ck")->make ("SinOsc @ s; 100::ms => now; 3 => s.freq; 1::second => now;", {}, 48000); for (int i = 0; i < 48000; i += 64) bad->run (a, c, 64); CHECK (bad->problem.isNotEmpty()); } // what a program prints isn't a mistake; a mistake still is
 }
+static void testEngrave (const juce::File& out)
+{
+    std::printf ("Sheet music on the screen\n"); juce::ScopedJuceInitialiser_GUI gui; const auto song = scoreSong(); const auto score = makeScore (*song); double end = 0; for (auto& b : score.bars) end = std::max (end, (b.at + b.len) / (double) Score::kQ);
+    for (int which = -1; which < (int) score.parts.size(); ++which) for (bool hand : { false, true })
+    {
+        EngraveStyle st; st.hand = hand; const auto t0 = juce::Time::getMillisecondCounterHiRes(); const auto e = engrave (toMusicXml (score, which), st); const double ms = juce::Time::getMillisecondCounterHiRes() - t0; CHECK (e->problem.isEmpty() && ! e->pages.empty() && e->pages[0].shapes.size() > 60 && ! e->pages[0].words.empty()); if (e->pages.empty()) { std::cout << e->problem << "\n"; continue; }
+        size_t shapes = 0; bool inside = true, order = true; for (auto& p : e->pages) { shapes += p.shapes.size(); for (auto& s : p.shapes) inside &= s.area.getX() > 0 && s.area.getY() > 0 && s.area.getRight() < e->w && s.area.getBottom() < e->h; for (auto& w : p.words) inside &= w.x > 0 && w.x < e->w && w.y > 0 && w.y < e->h && w.size > 8 && w.size < 200; } CHECK (inside);
+        int bars = 0; for (size_t i = 0; i < e->moments.size(); ++i) { const auto& m = e->moments[i]; bars += m.bar; if (i > 0) order &= m.at > e->moments[i - 1].at && (m.page > e->moments[i - 1].page || m.top > e->moments[i - 1].top + 1 || m.x > e->moments[i - 1].x); order &= m.bottom > m.top + 20; } CHECK (order && bars == (int) score.bars.size()); const auto a = e->placeOf (0), z = e->placeOf (end - 0.01); CHECK (a.page == 0 && a.x > 50 && z.page == (int) e->pages.size() - 1 && z.bottom > z.top); { const auto& m = e->moments[e->moments.size() / 2]; CHECK (std::abs (e->timeAt (m.page, m.x + 1, m.top + 5) - m.at) < 1e-6); }
+        if (which < 0) std::printf ("        %d pages, %d shapes, %d moments, %.0f ms\n", (int) e->pages.size(), (int) shapes, (int) e->moments.size(), ms);
+        const auto f = (out == juce::File() ? juce::File::getSpecialLocation (juce::File::tempDirectory) : out).getChildFile ("engraved " + juce::String (which) + (hand ? " hand" : "") + ".pdf"); CHECK (savePdf (*e, f, "A (test)") && f.getSize() > 4000); if (out == juce::File()) f.deleteFile();
+        if (out != juce::File()) { juce::Image im (juce::Image::RGB, juce::roundToInt (e->w * 0.5f), juce::roundToInt (e->h * 0.5f), true); { juce::Graphics g (im); g.fillAll (juce::Colours::white); g.setColour (juce::Colours::black); drawPage (g, *e, 0, 0.5f); } juce::FileOutputStream o (f.withFileExtension ("png")); juce::PNGImageFormat().writeImageToStream (im, o); }
+    }
+    CHECK (engrave ("this is no music", {})->problem.isNotEmpty()); CHECK (engrave (toMusicXml (score, -1), {})->problem.isEmpty()); // and it still works after that
+}
 static void testChords()
 {
     { auto d = std::make_shared<SampleData>(); d->rate = 44100; d->audio.setSize (2, 1000); for (int c = 0; c < 2; ++c) for (int i = 0; i < 1000; ++i) d->audio.setSample (c, i, (float) i / 1000); d->buildPeaks(); Instrument in; in.name = "loop"; in.sample = d; in.slices = { 0, 300, 700 }; Rack r; r.pads[1].out = 3; r.pads[1].choke = 2; r.pads[1].sample = d; r.pads[1].level = 0.3f; // slices onto pads: the sounds change, the pads' settings stay
@@ -718,6 +733,7 @@ int main (int argc, char** argv)
     if (argc > 1 && juce::String (argv[1]) == "--sclib") { juce::ScopedJuceInitialiser_GUI gui; return compareLibrary (argc > 2); }
     if (argc > 3 && juce::String (argv[1]) == "--block") { juce::ScopedJuceInitialiser_GUI gui; const auto& l = *tl::patchLanguage (argv[2]); const auto t = juce::File::getCurrentWorkingDirectory().getChildFile (argv[3]).loadFileAsString(); auto c = l.makeBlock ? l.makeBlock (t, 48000) : l.make (t, {}, 48000); std::cout << "problem: " << c->problem << "\n"; if (l.holds && l.holds (t)) c->midi (0x90, 48, 100); for (int s = 0; s < 6; ++s) { float top = 0; for (int i = 0; i < 375; ++i) { float a[64] {}, b[64] {}; c->time (120, (s * 375 + i) * 64 / 24000.0, true); c->run (a, b, 64); for (float x : a) top = std::max (top, std::abs (x)); } std::cout << top << " "; } std::cout << "\n" << c->printed() << "\n" << c->problem << "\n"; return 0; } // --block ck file: six half seconds of it
     if (argc > 1 && juce::String (argv[1]) == "--effects") { testFaust (true); std::cout << failures << " failures\n"; return failures; }
+    if (argc > 1 && juce::String (argv[1]) == "--engrave") { testEngrave (argc > 2 ? juce::File (argv[2]) : juce::File()); std::cout << failures << " failures\n"; return failures; }
     if (argc > 1 && juce::String (argv[1]) == "--ckhelp") { testChuckHelp(); std::cout << failures << " failures\n"; return failures; }
     if (argc > 1 && juce::String (argv[1]) == "--patches") { juce::ScopedJuceInitialiser_GUI gui; testPatches (true); std::cout << failures << " failures\n"; return failures; }
     if (argc > 4 && juce::String (argv[1]) == "--hear") // --hear "Example or file" note file.wav [knob=value ...]

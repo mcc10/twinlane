@@ -478,7 +478,11 @@ Each note has four fields: note, instrument, volume (00-7F), delay (00-FF of a l
 Right-click a trigger lane for "Type pattern as text" (`x..xX.or`), bounce to audio, slices and note columns. Right-click an audio clip to split it, change its level or send it to the sampler. Drag clips to move them; hold Alt to leave the grid. Drop audio files on a twinlane or on the sampler.
 
 ## Sheet music
-**File > Sheet music** writes what your note lanes play, for handing to other musicians.
+**File > Sheet music** shows what your note lanes play as sheet music, and makes files of it for other musicians.
+
+- **The pages** are on the right and change as you change the song. While it plays, a blue line goes along and **Follow** turns the pages. Click a note to go to its step in the grid.
+- At the top left of the pages, choose the whole score or one part. **-**, **+** and **Fit** zoom, and so does Ctrl with the mouse wheel. **Size and paper** has the size of the notes, Letter or A4, and sideways. **Handwritten** looks like a jazz book.
+- **Make a PDF** makes it as you see it. It needs no other program. With the whole score on view and **And separate parts** on, each part gets a PDF too. They go in Documents, under Twinlane, Sheet music. If you have LilyPond, it can engrave them instead.
 
 - **MusicXML** opens in MuseScore, Guitar Pro, Sibelius, Finale and Dorico. **LilyPond** opens in Frescobaldi, which makes the PDF.
 - Each track says how it is written: treble, bass, piano, viola, guitar with tab, bass guitar with tab, drums, or an instrument in Bb, Eb or F, which gets its part already transposed. Twinlane guesses; press the name to change it. All drum tracks share one staff.
@@ -568,8 +572,7 @@ The Twinlane program can use VST3 plug-ins from other makers. (Twinlane as a plu
 
 ## Roadmap
 
-1. The sheet music shown inside Twinlane.
-2. Time-stretch for twinlanes, and pitch tracking so a guitar can play the synth.
+1. Time-stretch for twinlanes, and pitch tracking so a guitar can play the synth.
 
 ## Code
 

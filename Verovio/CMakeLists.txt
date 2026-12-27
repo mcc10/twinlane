@@ -1,0 +1,18 @@
+# Verovio, which engraves the sheet music, as one static library: only what reads MusicXML and lays it out. Its fonts are in score-fonts.zip (make_fonts.py).
+include (FetchContent)
+FetchContent_Declare (verovio URL https://github.com/rism-digital/verovio/archive/refs/tags/version-6.4.1.tar.gz
+    URL_HASH SHA256=401e555ab19825d6843f662c8d4e40a310f0f63f349461d24b685d6e32209fbc SOURCE_SUBDIR do-not-build)
+FetchContent_MakeAvailable (verovio)
+set (V ${verovio_SOURCE_DIR})
+file (GLOB files ${V}/src/*.cpp ${V}/libmei/dist/*.cpp ${V}/libmei/addons/*.cpp ${V}/src/crc/*.cpp ${V}/src/midi/*.cpp ${V}/src/pugi/*.cpp ${V}/src/json/*.cc)
+add_library (twinlane_verovio STATIC ${files})
+target_include_directories (twinlane_verovio SYSTEM PUBLIC ${V}/include ${V}/include/crc ${V}/include/midi ${V}/include/pugi ${V}/include/hum ${V}/include/json ${V}/include/tuning-library ${V}/include/vrv ${V}/include/zip ${V}/libmei/dist ${V}/libmei/addons)
+target_compile_definitions (twinlane_verovio PUBLIC NO_HUMDRUM_SUPPORT NO_PAE_SUPPORT NO_ABC_SUPPORT NO_GABC_SUPPORT NO_MXL_SUPPORT NO_DARMS_SUPPORT NO_RUNTIME PRIVATE RESOURCE_DIR="none" PUGIXML_CHARCONV_FLOAT)
+set_target_properties (twinlane_verovio PROPERTIES POSITION_INDEPENDENT_CODE ON CXX_STANDARD 20 CXX_STANDARD_REQUIRED ON UNITY_BUILD OFF)
+if (MSVC)
+  target_include_directories (twinlane_verovio SYSTEM PUBLIC ${V}/include/win32)
+  target_compile_definitions (twinlane_verovio PUBLIC USE_PAE_OLD_PARSER _USE_MATH_DEFINES NOMINMAX PRIVATE _CRT_SECURE_NO_WARNINGS)
+  target_compile_options (twinlane_verovio PRIVATE /w /bigobj /O1)
+else()
+  target_compile_options (twinlane_verovio PRIVATE -w -O2 -fvisibility=hidden)
+endif()
