@@ -195,7 +195,7 @@ void CodeView::paint (juce::Graphics& g)
 }
 void CodeView::mouseDown (const juce::MouseEvent& e)
 {
-    for (auto& h : std::vector<Hit> (hits)) if (h.r.contains (e.getPosition())) { if (e.mods.isPopupMenu() && h.row >= 0 && (h.action == pick || h.action == launch || h.action == halt)) return blockMenu (h.channel, h.row, h.at); switch (h.action)
+    for (auto& h : std::vector<Hit> (hits)) if (h.r.contains (e.getPosition())) { if (e.mods.isPopupMenu() && h.row >= 0 && (h.action == pick || h.action == launch || h.action == halt)) return blockMenu (h.channel, h.row, h.at); if (e.mods.isPopupMenu() && h.row < 0 && h.action == pick) return channelMenu (h.channel); switch (h.action)
     {
         case addTo: return addMenu (h.channel, h.at); case remove: { store(); loaded = false; p.removeBlock (h.channel, h.row); open (h.channel, -1); return; }
         case pick: open (h.channel, h.row); dragCh = -1; if (h.row >= 0) { focus(); if (p.song().codeOf (h.channel).text[(size_t) h.row].containsNonWhitespaceChars()) { dragCh = h.channel; dragRow = h.row; } } return;
@@ -214,6 +214,15 @@ void CodeView::mouseDown (const juce::MouseEvent& e)
         case stopAll: for (int i = 0; i <= (int) p.song().layout.size(); ++i) for (int r = 0; r < kCodeRows; ++r) if (p.song().codeOf (channelAt (i)).runs (r)) p.stopCode (channelAt (i), r); p.code.eval ("CmdPeriod.run"); return;
         default: return;
     } }
+}
+// A channel is a track of the grid, so what is written there goes with it. Undo brings it all back.
+void CodeView::channelMenu (int c)
+{
+    if (c == kMaster) return; open (c, -1); const auto& s = p.song(); int notes = 0, clips = 0; for (int n : notesIn (s.patterns, c)) notes += n; for (auto& q : s.patterns) clips += (int) q->tracks[(size_t) c].clips.size();
+    juce::StringArray too; if (notes > 0) too.add (String (notes) + (notes == 1 ? " note" : " notes")); if (clips > 0) too.add (String (clips) + (clips == 1 ? " audio clip" : " audio clips")); PopupMenu m; m.addSectionHeader (s.tracks[(size_t) c].name);
+    m.addItem ("Rename...", [this, c] { ask ("Channel name", {}, p.song().tracks[(size_t) c].name, [this, c] (String n) { if (n.trim().isNotEmpty()) p.edit ([&] (Song& x) { x.tracks[(size_t) c].name = n.trim(); }); }); });
+    m.addItem ("Duplicate", s.layout.size() < (size_t) kTracks, false, [this, c] { store(); p.duplicateTrack (c); }); m.addSeparator();
+    m.addItem ("Delete channel" + (too.isEmpty() ? String() : ", with its " + too.joinIntoString (" and ") + " in the grid"), s.layout.size() > 1, false, [this, c] { store(); const int at = p.song().posOf (c); loaded = false; p.removeTrack (c); const auto& l = p.song().layout; open (l[(size_t) juce::jlimit (0, (int) l.size() - 1, at)], -1); }); m.showMenuAsync (PopupMenu::Options());
 }
 void CodeView::addMenu (int c, int at)
 {

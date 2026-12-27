@@ -100,6 +100,43 @@ static void testTwins()
     }
 }
 
+// The commands of the steps: what each does to a tone, as it comes out.
+static void testCommands()
+{
+    std::cout << "Commands on the steps\n"; const double sr = 48000; auto tone = std::make_shared<SampleData>(); tone->rate = sr; tone->audio.setSize (1, 480000); for (int i = 0; i < 480000; ++i) tone->audio.setSample (0, i, (float) (0.5 * std::sin (i * 480 / sr * 6.283185307179586))); tone->buildPeaks();
+    auto song = [&] (SamplePtr d) { auto s = std::make_shared<Song>(); s->bpm = 60; s->lpb = 4; s->layout = { 0 }; auto i = makeInstrument (d); s->instruments = { i }; return s; }; // a step is 12000 samples
+    auto play = [&] (std::shared_ptr<Song> s, std::function<void (PatternTrack&)> f, double lines = 6) { auto p = std::make_shared<Pattern> (16); p->tracks[0].cell (0, 0) = { 60, 0, 127, 0 }; f (p->tracks[0]); s->patterns = { p }; s->order = { 0 }; return renderOffline (s, sr, false, 0, (juce::int64) (lines * 12000)); };
+    auto hz = [&] (const juce::AudioBuffer<float>& b, double line, int n = 2400) { const int a = (int) (line * 12000); double first = -1, last = 0; int up = 0; for (int i = a + 1; i < a + n; ++i) { const float x = b.getSample (0, i - 1), y = b.getSample (0, i); if (x < 0 && y >= 0) { last = i - 1 + x / (x - y); if (first < 0) first = last; else ++up; } } return up / std::max (1.0, last - first) * sr; }; auto semis = [&] (double f) { return 12 * std::log2 (f / 480); };
+    auto level = [&] (const juce::AudioBuffer<float>& b, double line, int n = 1000) { return b.getMagnitude (0, (int) (line * 12000), n); }; auto s = song (tone); const float full = level (play (s, [] (auto&) {}), 2);
+    auto x = play (s, [] (PatternTrack& t) { t.fx[1] = { 'U', 0x20 }; }); CHECK_NEAR (semis (hz (x, 0.5)), 0, 0.02); CHECK_NEAR (semis (hz (x, 1.4)), 1, 0.08); CHECK_NEAR (semis (hz (x, 4)), 2, 0.03); x = play (s, [] (PatternTrack& t) { t.fx[1] = { 'D', 0x60 }; }); CHECK_NEAR (semis (hz (x, 3)), -6, 0.05);
+    x = play (s, [] (PatternTrack& t) { t.cell (2, 0) = { 67, 0, 127, 0 }; t.fx[2] = { 'G', 0x38 }; }); CHECK_NEAR (semis (hz (x, 2.9)), 3.5, 0.2); CHECK_NEAR (semis (hz (x, 5)), 7, 0.02); // 3.5 semitones a step, so it takes two
+    x = play (s, [] (PatternTrack& t) { t.cell (1, 0) = { 72, 0, 127, 0 }; t.fx[1] = { 'G', 0xff }; t.cell (3, 0) = { 60, 0, 127, 0 }; t.fx[3] = { 'G', 0xff }; }); CHECK_NEAR (semis (hz (x, 2.2)), 12, 0.02); CHECK_NEAR (semis (hz (x, 5)), 0, 0.02); // there and back
+    x = play (s, [] (PatternTrack& t) { t.fx[1] = { 'A', 0x47 }; }); CHECK_NEAR (semis (hz (x, 1.01, 1700)), 0, 0.2); CHECK_NEAR (semis (hz (x, 1.0 + 1 / 6.0 + 0.01, 1700)), 4, 0.2); CHECK_NEAR (semis (hz (x, 1.0 + 2 / 6.0 + 0.01, 1700)), 7, 0.2); CHECK_NEAR (semis (hz (x, 3)), 0, 0.02);
+    x = play (s, [] (PatternTrack& t) { for (int l = 1; l < 5; ++l) t.fx[(size_t) l] = { 'V', 0x48 }; }); { double lo = 99, hi = -99; for (double l = 1; l < 5; l += 0.05) { const double v = semis (hz (x, l, 700)); lo = std::min (lo, v); hi = std::max (hi, v); } std::cout << "        vibrato between " << lo << " and " << hi << " semitones\n"; CHECK (lo < -0.8 && lo > -1.15 && hi > 0.8 && hi < 1.15); }
+    x = play (s, [] (PatternTrack& t) { for (int l = 1; l < 5; ++l) t.fx[(size_t) l] = { 'T', 0x8f }; }); CHECK (level (x, 1.48, 300) < full * 0.05f && level (x, 1.97, 300) > full * 0.9f && level (x, 5.2) > full * 0.98f);
+    x = play (s, [] (PatternTrack& t) { t.fx[1] = { 'O', 0x80 }; t.fx[2] = { 'O', 0x80 }; t.cell (4, 0) = { 60, 0, 127, 0 }; }); CHECK_NEAR (level (x, 1.95, 200) / full, 0.52, 0.04); CHECK (level (x, 3.2) < 0.001f && level (x, 4.2) > full * 0.98f);
+    x = play (s, [] (PatternTrack& t) { t.fx[0] = { 'I', 0xff }; }); CHECK (level (x, 0, 200) < full * 0.05f && std::abs (level (x, 0.5, 200) / full - 0.5f) < 0.05f && level (x, 1.2) > full * 0.98f);
+    // hits that fade, alone and with a slide; a click makes them easy to count
+    auto click = song (impulse()); auto peaks = [&] (const juce::AudioBuffer<float>& b) { std::vector<float> v; for (int i = 0; i < b.getNumSamples(); ++i) if (const float a = std::abs (b.getSample (0, i)); a > 0.004f) v.push_back (a); std::cout << "        "; for (float a : v) std::cout << a << " "; std::cout << "\n"; return v; };
+    auto h = peaks (play (click, [] (PatternTrack& t) { t.fx[0] = { 'R', 0x64 }; })); CHECK (h.size() == 4 && std::abs (h[1] / h[0] - 0.5f) < 0.02f && h[3] < h[2]); h = peaks (play (click, [] (PatternTrack& t) { t.fx[0] = { 'R', 0xe4 }; })); CHECK (h.size() == 4 && h[3] > h[2] && std::abs (h[2] / h[3] - 0.5f) < 0.02f); h = peaks (play (click, [] (PatternTrack& t) { t.fx[0] = { 'R', 0x44 }; t.fx[1] = { 'R', 0x44 }; })); CHECK (h.size() == 8 && std::is_sorted (h.rbegin(), h.rend())); CHECK (peaks (play (click, [] (PatternTrack& t) { t.fx[0] = { 'R', 0x80 }; })).size() == 16);
+    x = play (s, [] (PatternTrack& t) { t.fx[1] = { 'R', 0x04, 'U', 0xc0 }; }); CHECK_NEAR (semis (hz (x, 1.8)), 12 * 0.9, 0.5); CHECK_NEAR (semis (hz (x, 3)), 12, 0.05); // two on one step: the pitch climbs through the hits
+    { // no clicks: the level never jumps, neither as a faded note is replaced nor in the tremolo
+        x = play (s, [] (PatternTrack& t) { t.fx[1] = { 'O', 0xff }; t.cell (2, 0) = { 60, 0, 127, 0 }; for (int l = 3; l < 6; ++l) t.fx[(size_t) l] = { 'T', 0xcf }; }); float most = 0; for (int i = 1; i < 70000; ++i) if (std::abs (i - 24000) > 200) most = std::max (most, std::abs (x.getSample (0, i) - x.getSample (0, i - 1))); CHECK (most < 0.5f * 0.0629f * 1.1f); CHECK (level (x, 1.985, 170) < full * 0.05f);
+    }
+    { // on drum pads: offset, backwards, cut, slide and fade
+        auto ramp = std::make_shared<SampleData>(); ramp->rate = sr; ramp->audio.setSize (1, 48000); for (int i = 0; i < 48000; ++i) ramp->audio.setSample (0, i, (float) i / 48000.0f * (float) std::sin (i * 0.0628318)); ramp->buildPeaks(); auto i = std::make_shared<Instrument> (*makeRack (false)); auto r = std::make_shared<Rack> (*i->rack); r->pads[0].sample = ramp; r->pads[0].level = 0.8f; i->rack = r; r->fillNotes(); const int note = r->notes[0]; auto q = song (tone); q->instruments = { i }; auto on = [note] (PatternTrack& t) { t.cell (0, 0) = { note, 0, 127, 0 }; };
+        const auto a = play (q, on), b = play (q, [&] (PatternTrack& t) { on (t); t.fx[0] = { 'S', 0x80 }; }), c = play (q, [&] (PatternTrack& t) { on (t); t.fx[0] = { 'B', 1 }; }), d = play (q, [&] (PatternTrack& t) { on (t); t.fx[1] = { 'C', 0x80 }; }), f = play (q, [&] (PatternTrack& t) { on (t); t.fx[1] = { 'U', 0xc0 }; }), g = play (q, [&] (PatternTrack& t) { on (t); t.fx[1] = { 'O', 0xff }; });
+        std::cout << "        a pad: " << level (a, 0.1) << ", from halfway " << level (b, 0.1) << ", backwards " << level (c, 0.1) << ", cut " << level (d, 1.7) << ", slid " << semis (hz (f, 2.2)) << ", faded " << level (g, 2.2) << "\n"; CHECK (level (a, 0.1) > 0.005f && level (b, 0.1) > level (a, 0.1) * 5 && level (c, 0.1) > level (b, 0.1) * 1.5f && level (a, 1.7) > 0.1f && level (d, 1.7) < 0.0001f && std::abs (semis (hz (f, 2.2)) - 12) < 0.2 && level (g, 2.2) < 0.001f);
+    }
+    { // and on the modular synth
+        auto q = song (tone); q->instruments = { makeSynth (3) }; auto z = play (q, [] (PatternTrack&) {}), y = play (q, [] (PatternTrack& t) { t.fx[1] = { 'O', 0xff }; }); std::cout << "        the synth: " << level (z, 2.2) << ", faded " << level (y, 2.2) << "\n"; CHECK (level (z, 1.0) > 0.01f && level (y, 2.2) < 0.0005f);
+    }
+    { // saved, and an older song's sixteen hits
+        auto q = song (tone); auto p = std::make_shared<Pattern> (16); p->tracks[0].fx[3] = { 'R', 0x34, 'U', 0x12 }; p->tracks[0].fx[4] = { 'R', 0x20 }; q->patterns = { p }; q->tracks[0].twoFx = true; juce::MemoryOutputStream o; saveSong (*q, o); juce::MemoryInputStream in (o.getData(), o.getDataSize(), false); auto l = loadSong (in); const auto& f = l->patterns[0]->tracks[0].fx[3]; CHECK (l->tracks[0].twoFx && f.cmd == 'R' && f.val == 0x34 && f.cmd2 == 'U' && f.val2 == 0x12 && l->patterns[0]->tracks[0].fx[4].val == 0x20);
+        for (auto& i : fxInfos()) { CHECK (juce::String (kFxLetters).containsChar ((juce::juce_wchar) i.cmd)); for (int v : i.tries) if (fxSays (i.cmd, v).isEmpty()) CHECK (false); } CHECK (fxInfos().size() == juce::String (kFxLetters).length());
+    }
+}
+
 // Every piece of SuperCollider in the guides and the Examples menu, through the real program.
 static void testGuides()
 {
@@ -803,10 +840,11 @@ int main (int argc, char** argv)
     if (argc > 2 && juce::String (argv[1]) == "--run") return runFile (juce::StringArray (argv + 2, argc - 2));
     std::cout << std::unitbuf; // so a crash does not swallow what came before it
     if (argc > 1 && juce::String (argv[1]) == "--twins") { testTwins(); std::cout << (failures ? "FAILURES" : "All passed") << "\n"; return failures; }
+    if (argc > 1 && juce::String (argv[1]) == "--commands") { testCommands(); std::cout << (failures ? "FAILURES" : "All passed") << "\n"; return failures; }
     if (argc > 1 && juce::String (argv[1]) == "--guides") { testGuides(); std::cout << (failures ? "FAILURES" : "All passed") << "\n"; return failures; }
     if (argc > 1 && juce::String (argv[1]) == "--code") { testCode(); std::cout << (failures ? "FAILURES" : "All passed") << "\n"; return failures; }
     const double sr = 48000; // 120 bpm, 4 lines per beat -> 6000 samples per line
-    testSampleEdit(); testChords(); testArp(); testLimits(); testTune(); testRun(); testCues(); testLfo(); testScore(); testPads(); testTwins(); testPlugins();
+    testSampleEdit(); testChords(); testArp(); testLimits(); testTune(); testRun(); testCues(); testLfo(); testScore(); testPads(); testTwins(); testCommands(); testPlugins();
     std::cout << "Names, hints and help for code\n";
     {
         auto n = Symbols::read ("C Object\t\nS new\tmaxSize = 0\nC UGen\tObject\nM lpf\tfreq = 440, rq = 1\nM range\tlo = 0, hi = 1\nC SinOsc\tUGen\nS ar\tfreq = 440, phase = 0, mul = 1, add = 0\nS kr\tfreq = 440, phase = 0, mul = 1, add = 0\nC Saw\tUGen\nS ar\tfreq = 440, mul = 1, add = 0\nC Synth\tObject\nS new\tdefName, args, target, addAction = 'addToHead'\n");

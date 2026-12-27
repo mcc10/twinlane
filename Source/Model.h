@@ -119,7 +119,23 @@ struct Cell
 inline double decaySeconds (float d) { return 0.02 * std::pow (200.0, d); }
 
 // S offset | R hits per line | Y probability | C cut at xx/256 | B backwards
-struct Fx { char cmd = 0; int val = 0; };
+// A step has room for two commands. The letters are Renoise's where it has the same one.
+struct Fx
+{
+    char cmd = 0; int val = 0; char cmd2 = 0; int val2 = 0;
+    int get (char c) const { return cmd == c ? val : cmd2 == c ? val2 : -1; } // its number, or -1 when it is not here
+    bool any() const { return cmd != 0 || cmd2 != 0; }
+};
+constexpr const char* kFxLetters = "RSBCYAUDGVTIO";
+// Rxy: y hits in the step (0 stands for 16), and x how their loudness goes: 1 to 7 fade out, 9 to F fade in, 0 and 8 leave it.
+struct Retrig
+{
+    int hits = 1; float step = 1; bool rising = false, on = false;
+    explicit Retrig (const Fx& f) { const int v = f.get ('R'); if (v <= 0) return; static const float by[] = { 1, 0.94f, 0.88f, 0.8f, 0.71f, 0.62f, 0.5f, 0.35f }; on = true; hits = (v & 15) == 0 ? 16 : v & 15; const int x = (v >> 4) & 15; rising = x > 8; step = by[x & 7]; }
+    int volume (int vol, int hit, bool goesOn) const { if (step == 1) return vol; return juce::jlimit (1, 127, juce::roundToInt ((float) (vol < 0 ? 127 : vol) * std::pow (step, (float) (rising ? hits - 1 - hit : hit + (goesOn ? 1 : 0))))); } // goesOn: it repeats the note of an earlier step, and fades on from there
+};
+struct FxInfo { char cmd; const char* name; const char* about; std::vector<int> tries; const char* first = nullptr; const char* second = nullptr; }; // first, second: what its two digits are, when they are two settings // for the guide; see CommandsView.cpp
+const std::vector<FxInfo>& fxInfos(); juce::String fxSays (char cmd, int val); // what one does, in words
 
 // A piece of audio on an audio lane. It is anchored to lines and remembers how many
 // samples it had per line, so it stays on the grid (tape style) if the tempo moves.
@@ -421,6 +437,7 @@ struct Track
     int num = 1, den = 1, cols = 1; bool wide = false, codeColumn = false; /* show the code column even without clips */ // wide: show every setting even with several note columns
     bool compact() const { return cols > 1 && ! wide; } int stride() const { return compact() ? 8 : 18; } // characters across a note column: note and velocity, or everything
     static int settle (int s) { return s < 3 ? 0 : s < 5 ? s : 4; } // the nearest setting that a compact column shows
+    bool twoFx = false; int fxSubs() const { return twoFx ? 6 : 3; } int fxWide() const { return twoFx ? 7 : 3; } // a second command column
     bool ownBpm = false, sync = true;
     double bpm = 120;
     std::array<float, kParams> params;

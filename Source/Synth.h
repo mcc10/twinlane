@@ -34,7 +34,7 @@ struct SynthVoice
 {
     bool active = false, gate = false, dying = false;
     int col = -1, note = 60, inst = -1; juce::int64 age = 0;
-    float velocity = 1;
+    float velocity = 1, heldBend = 1000, heldGain = 1, was = 1; // for the commands of the steps: see Engine::letGoOf. 1000: not let go
 
     void prepare (double rate);                              // claims memory
     void start (int inst, int col, int note, float velocity, float glideFrom, juce::int64 age, juce::uint32 seed);

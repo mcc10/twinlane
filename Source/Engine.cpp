@@ -586,13 +586,13 @@ void Engine::collect (int t, const PatternTrack& pt, int len, double scanEnd, do
     for (long k = (long) std::floor (ts.scan); (double) k < scanEnd; ++k)
     {
         const int line = (int) (k % len);
-        const auto fx = pt.fx[(size_t) line];
-        if (fx.cmd == 'Y')
+        const auto fx = pt.fx[(size_t) line]; const Retrig re (fx); const int start = fx.get ('S'), cut = fx.get ('C'), glide = fx.get ('G'), maybe = fx.get ('Y'); const bool back = fx.get ('B') >= 0, silent = fx.get ('I') >= 0;
+        if (maybe >= 0)
         {
             // Hash, not a running generator, so a line decides once however blocks fall.
             juce::uint32 h = seed * 2654435761u ^ (juce::uint32) k * 40503u ^ (juce::uint32) (t * 7919) ^ ts.pass * 97003u;
             h ^= h >> 13; h *= 1274126177u; h ^= h >> 16;
-            if ((int) (h & 255) >= fx.val) continue;
+            if ((int) (h & 255) >= maybe) continue;
         }
         auto offsetOf = [&] (double when) { return juce::jlimit (0, n - 1, (int) std::ceil ((when - ts.local) / linc - 1e-6)); };
         auto inside = [&] (double when) { return when >= ts.scan && when < scanEnd; };
@@ -607,7 +607,7 @@ void Engine::collect (int t, const PatternTrack& pt, int len, double scanEnd, do
                 juce::uint32 h = seed * 2246822519u ^ (juce::uint32) k * 668265263u ^ (juce::uint32) (t * 31 + c * 7919) ^ ts.pass * 374761393u; h ^= h >> 15; h *= 2654435761u; h ^= h >> 13; h *= 3266489917u; h ^= h >> 16;
                 if ((h & 0xffffff) / 16777216.0 >= cell.step.prob) continue;
             }
-            const bool retrig = fx.cmd == 'R' && fx.val > 0;
+            const bool retrig = re.on, again = cell.note < 0;
             if (cell.note < 0)
             {
                 if (! retrig || ts.last[(size_t) c].note < 0) continue;
@@ -615,20 +615,51 @@ void Engine::collect (int t, const PatternTrack& pt, int len, double scanEnd, do
             }
             else if (k == ts.skipLine && cell.note >= 0 && ts.skipNotes[(size_t) cell.note]) continue;       // just played live, quantised forward
 
-            const int hits = retrig ? std::min (fx.val, 64) : 1;
+            if (glide >= 0 && ! again && ! retrig && canGlide (t, c, cell)) { if (inside (when)) addEvent (t, { offsetOf (when), 6, c, cell.note, -1, glide, 0, 0, false }); continue; }
+            const int hits = re.hits;
             for (int h = 0; h < hits; ++h)
             {
                 const double w = when + (double) h / hits;
                 if (w < k + 1 && inside (w))
-                    addEvent (t, { offsetOf (w), 0, c, cell.note, cell.inst, cell.vol, 0, fx.cmd == 'S' ? fx.val / 256.0f : 0.0f, fx.cmd == 'B', cell.step });
+                    addEvent (t, { offsetOf (w), 0, c, cell.note, cell.inst, retrig ? re.volume (cell.vol, h, again) : cell.vol, h > 0 || again ? 2 : silent ? 1 : 0, start >= 0 ? start / 256.0f : 0.0f, back, cell.step });
             }
         }
-        if (fx.cmd == 'C' && inside (k + fx.val / 256.0)) addEvent (t, { offsetOf (k + fx.val / 256.0), 2, -1, 0, 0, 0, 0, 0, false });
+        if (cut >= 0 && inside (k + cut / 256.0)) addEvent (t, { offsetOf (k + cut / 256.0), 2, -1, 0, 0, 0, 0, 0, false });
+    }
+}
+
+// A note goes on by itself: whatever the commands did to it stays as it is while it fades, and the column is free for the next one.
+void Engine::letGoOf (TrackState& ts, const ColMod* m)
+{
+    const auto by = std::pow (2.0, m->semis() / 12); for (auto& x : tracks) for (auto& v : x.voices) if (v.active && v.mod == m) { v.inc *= by; v.gain *= m->gain(); v.mod = nullptr; v.was = 1; }
+    const int c = (int) (m - ts.mods.data()); for (auto& v : ts.synths) if (v.active && v.col == c && v.heldBend == 1000) { v.heldBend = (float) m->semis() / 12; v.heldGain = m->gain(); }
+}
+bool Engine::canGlide (int t, int c, const Cell& cell) const
+{
+    const auto& ts = tracks[(size_t) t]; const auto& l = ts.last[(size_t) c]; const int i = cell.inst >= 0 ? cell.inst : l.inst; if (l.note < 0 || i != l.inst || i < 0 || i >= (int) song->instruments.size()) return false;
+    const auto& in = song->instruments[(size_t) i]; if (! in || in->rack || in->lib || in->plugin || ! in->slices.empty()) return false;
+    for (auto& v : ts.voices) if (v.active && ! v.dying && v.col == c && v.stage < 3) return true; for (auto& v : ts.synths) if (v.active && ! v.dying && v.gate && v.col == c) return true; return false;
+}
+// Moves everything on by a small stretch of the lane: slides, glides, arps, vibrato, tremolo and fades.
+void Engine::moveMods (int t, const PatternTrack& pt, double line, double lines)
+{
+    auto& ts = tracks[(size_t) t]; const int cols = song->tracks[(size_t) t].cols; static const Fx none; const auto& fx = line >= 0 && ! pt.fx.empty() ? pt.fx[(size_t) std::min ((int) line, (int) pt.fx.size() - 1)] : none;
+    const int up = fx.get ('U'), down = fx.get ('D'), arp = fx.get ('A'), vib = fx.get ('V'), trem = fx.get ('T'), in = fx.get ('I'), out = fx.get ('O'); const double part = line - std::floor (line);
+    for (int c = 0; c < cols; ++c)
+    {
+        auto& m = ts.mods[(size_t) c]; if (! fx.any() && m.plain()) continue;
+        if (up >= 0) m.bend = std::min (48.0, m.bend + up / 16.0 * lines); if (down >= 0) m.bend = std::max (-48.0, m.bend - down / 16.0 * lines);
+        if (m.gliding) { const double by = m.rate * lines; if (std::abs (m.target - m.bend) <= by) { m.bend = m.target; m.gliding = false; } else m.bend += m.target > m.bend ? by : -by; }
+        const int third = (int) (part * 6) % 3; m.arp = arp < 0 || third == 0 ? 0.0f : (float) (third == 1 ? arp >> 4 : arp & 15);
+        if (vib >= 0 || trem >= 0) m.turn += (double) ((vib >= 0 ? vib : trem) >> 4) / 8 * lines; else m.turn = 0; const double sway = std::sin (m.turn * juce::MathConstants<double>::twoPi);
+        m.wave = vib < 0 ? 0.0f : (float) (sway * (vib & 15) / 8); m.dip = trem < 0 ? 1.0f : (float) (1 - (trem & 15) / 15.0 * (0.5 - 0.5 * std::cos (m.turn * juce::MathConstants<double>::twoPi)));
+        if (in >= 0) m.vol = std::min (1.0f, m.vol + (float) (in / 255.0 * lines)); if (out >= 0) m.vol = std::max (0.0f, m.vol - (float) (out / 255.0 * lines));
     }
 }
 
 void Engine::fire (TrackState& ts, const Event& e, float startParam)
 {
+    if (e.type == 6) { auto& m = ts.mods[(size_t) e.col]; m.target = e.note - m.base; m.rate = std::max (1, e.vol) / 16.0; m.gliding = true; ts.last[(size_t) e.col].note = e.note; return; }
     if (e.type == 2) { for (auto& v : ts.voices) if (v.active && v.col >= 0) v.dying = true; for (auto& v : ts.synths) if (v.active && v.col >= 0) v.dying = true; if (hosting) for (auto& v : ts.libs) if (v.active && v.held && v.col >= 0) { libOff (hostAt (e.offset), v); v.held = false; } return; }
     if (e.type == 1) // release: pattern OFF by column, live by note (one-shots ignore live releases, unless they are looping)
     {
@@ -645,10 +676,11 @@ void Engine::fire (TrackState& ts, const Event& e, float startParam)
         if (code && &ts == &tracks[(size_t) song->layout.front()]) for (int k = 0; k < kPads; ++k) if (mine (k)) if (const auto& ip = song->instruments[(size_t) e.inst]; ip && ip->rack && ip->rack->pads[(size_t) k].useCode) code->padOff (std::min (CodeSource::kBlock - 1, codePos + e.offset), e.inst, k, e.type == 5);
     }
     if (e.type == 4) { for (auto& v : ts.voices) if (v.active && v.pad == e.note && v.slot == e.inst) v.stage = 3; return; }
-    if (e.type == 5) { for (auto& v : ts.voices) if (v.active && v.pad >= 0 && v.slot == e.inst && (v.pad == e.note || (e.vol > 0 && v.inst->rack && v.inst->rack->pads[(size_t) v.pad].choke == e.vol))) v.dying = true; return; }
+    if (e.type == 5) { for (auto& v : ts.voices) if (v.active && v.pad >= 0 && v.slot == e.inst && (v.pad == e.note || (e.vol > 0 && v.inst->rack && v.inst->rack->pads[(size_t) v.pad].choke == e.vol))) { v.dying = true; if (v.mod) { v.inc *= std::pow (2.0, v.mod->semis() / 12); v.gain *= v.mod->gain(); v.mod = nullptr; v.was = 1; } } return; }
     if (e.type == 3)
     {
         const auto& ip = song->instruments[(size_t) e.inst]; if (! ip || ! ip->rack) return; const auto& p = ip->rack->pads[(size_t) e.note]; const int t = (int) (&ts - tracks.data());
+        ColMod* mod = nullptr; if (e.slice > 0) { const int k = (e.slice - 1) / 3; auto& from = tracks[(size_t) (k / kCols)]; mod = &from.mods[(size_t) (k % kCols)]; letGoOf (from, mod); mod->begin (e.note, (e.slice - 1) % 3); }
         const int own = padBusOf (e.inst, e.note); if (own >= 0) padOwner[(size_t) (e.inst * kPads + e.note)] = t + 1;
         if (p.synthOn())
         {
@@ -664,13 +696,14 @@ void Engine::fire (TrackState& ts, const Event& e, float startParam)
         *v = {}; v->pad = e.note; v->slot = e.inst; v->note = e.note; v->gain = p.level / 0.8f * (more ? more->level / 0.8f : 1.0f) * std::pow ((float) std::max (1, e.vol) / 127.0f, 1.5f); const double len = data->length();
         v->start = more ? 0 : p.start * len; v->end = std::max (v->start + 1, more ? len : p.end * len); v->attack = p.attack; v->release = p.release; v->loop = p.loop && p.mode != padOneShot ? loopForward : loopOff; v->oneShot = p.mode == padOneShot;
         v->ls = v->start; v->le = v->end; v->looping = v->loop != loopOff && v->le - v->ls > 8; v->inc = std::pow (2.0, (p.pitch + (more ? more->pitch : 0) + e.step.bend) / 12.0);
-        Step st = e.step; st.bend = 0; st.pan = juce::jlimit (-1.0f, 1.0f, st.pan + p.pan); setShape (v->shape, st); auto ev = e; ev.reverse = p.reverse; begin (*v, ip, *data, ev, startParam);
+        Step st = e.step; st.bend = 0; st.pan = juce::jlimit (-1.0f, 1.0f, st.pan + p.pan); setShape (v->shape, st); auto ev = e; ev.reverse = p.reverse != e.reverse; begin (*v, ip, *data, ev, startParam); v->mod = mod; v->was = mod ? mod->gain() : 1.0f;
         }
         return;
     }
     if (e.col >= 0)
     {
         if (e.col < kCols) { auto& l = ts.last[(size_t) e.col]; l.note = e.note; l.vol = e.vol; l.step = e.step; l.step.prob = 1; l.step.speed = 0; if (e.inst >= 0) l.inst = e.inst; }
+        if (e.col < kCols) { auto& m = ts.mods[(size_t) e.col]; letGoOf (ts, &m); m.begin (e.note, e.slice); }
         for (auto& v : ts.voices) if (v.active && v.col == e.col) v.dying = true; // columns are monophonic
         for (auto& v : ts.synths) if (v.active && v.col == e.col) v.dying = true;
         if (hosting) for (auto& v : ts.libs) if (v.active && v.held && v.col == e.col) { libOff (hostAt (e.offset), v); v.held = false; }
@@ -697,7 +730,7 @@ void Engine::fire (TrackState& ts, const Event& e, float startParam)
     for (auto& c : ts.voices) { if (! c.active) { v = &c; break; } if (c.age < v->age) v = &c; }
     const auto& in = *ip;
     const double len = data->length();
-    *v = {}; v->col = e.col; v->note = e.note; v->attack = in.attack; v->decay = in.decay; v->sustain = in.sustain; v->release = in.release; v->loop = in.loop; v->oneShot = in.oneShot && ! in.zones;
+    *v = {}; v->col = e.col; if (e.col >= 0 && e.col < kCols) { v->mod = &ts.mods[(size_t) e.col]; v->was = v->mod->gain(); } v->note = e.note; v->attack = in.attack; v->decay = in.decay; v->sustain = in.sustain; v->release = in.release; v->loop = in.loop; v->oneShot = in.oneShot && ! in.zones;
     setShape (v->shape, e.step); const float hard = e.vol < 0 ? 1.0f : (float) e.vol / 127.0f; v->gain = in.gain * (deep ? 0.12f + 0.88f * hard * hard : hard);
     if (deep) { v->shape.on = true; v->shape.cut = std::min (v->shape.cut, 0.66f + 0.33f * hard + 0.0012f * (float) (e.note - 60)); } // a soft touch is darker as well as quieter
     v->start = in.start * len; v->end = std::max (v->start + 1, in.end * len);
@@ -739,7 +772,7 @@ void Engine::fireSynth (TrackState& ts, const Event& e, int inst)
     if (v == nullptr) { v = &ts.synths[0]; for (auto& c : ts.synths) if (c.dying > v->dying || (c.dying == v->dying && c.age < v->age)) v = &c; }
     const float pitch = (float) (e.note - 60) / 12;
     v->start (inst, e.col, e.note, e.vol < 0 ? 0.8f : (float) e.vol / 127.0f, ts.everPlayed ? ts.lastPitch : pitch, clock + e.offset, (juce::uint32) (clock + e.offset) * 31u + (juce::uint32) e.note);
-    setShape (ts.shapes[(size_t) (v - ts.synths.data())], e.step);
+    v->heldBend = 1000; v->heldGain = 1; v->was = e.col >= 0 && e.col < kCols ? ts.mods[(size_t) e.col].gain() : 1.0f; setShape (ts.shapes[(size_t) (v - ts.synths.data())], e.step);
     ts.lastPitch = pitch; ts.everPlayed = true;
 }
 
@@ -798,7 +831,7 @@ void Engine::renderLibs (int t, const PatternTrack& pt, float* l, float* r, int 
     }
 }
 
-void Engine::renderSynths (int t, const PatternTrack& pt, const juce::AudioBuffer<float>& in, int inPos, float* l, float* r, int n, double line, double linc, float bend)
+void Engine::renderSynths (int t, const PatternTrack& pt, const juce::AudioBuffer<float>& in, int inPos, float* l, float* r, int n, double line, double linc, float lean)
 {
     SynthKnobs knobs; int ready = -1; const bool autom = line >= 0 && pt.curves.hasSynth();
     for (auto& v : tracks[(size_t) t].synths)
@@ -818,10 +851,13 @@ void Engine::renderSynths (int t, const PatternTrack& pt, const juce::AudioBuffe
         }
         const float* il = in.getNumChannels() > 0 ? in.getReadPointer (0, inPos) : nullptr;
         const float* ir = in.getNumChannels() > 1 ? in.getReadPointer (1, inPos) : il; auto& sh = tracks[(size_t) t].shapes[(size_t) (&v - tracks[(size_t) t].synths.data())];
-        if (! sh.on) { v.render (*plan, knobs, { il, ir, linc, line, bend }, l, r, n); continue; }
+        const ColMod* m = v.col >= 0 && v.col < kCols ? &tracks[(size_t) t].mods[(size_t) v.col] : nullptr; const float moved = m == nullptr ? 0.0f : v.heldBend != 1000 ? v.heldBend : (float) m->semis() / 12, level = m == nullptr ? 1.0f : v.heldBend != 1000 ? v.heldGain : m->gain(); const float bend = lean + moved;
+        if (! sh.on && level == 1 && v.was == 1) { v.render (*plan, knobs, { il, ir, linc, line, bend }, l, r, n); continue; }
+        if (! sh.on) { float a[kChunk] {}, b[kChunk] {}; v.render (*plan, knobs, { il, ir, linc, line, bend }, a, b, n); for (int i = 0; i < n; ++i) { const float g = v.was + (level - v.was) * (float) i / (float) n; l[i] += g * a[i]; r[i] += g * b[i]; } v.was = level; continue; }
         float a[kChunk] {}, b[kChunk] {}; int at = 0;
         if (sh.life > 0) { const double left = sh.life / linc; if (left <= n) { at = std::min (n, (int) std::ceil (left)); if (at > 0) v.render (*plan, knobs, { il, ir, linc, line, bend + sh.bend / 12 }, a, b, at); v.gate = false; sh.life = 0; } else sh.life -= linc * n; }
         if (at < n && v.active) v.render (*plan, knobs, { il ? il + at : il, ir ? ir + at : ir, linc, line, bend + sh.bend / 12 }, a + at, b + at, n - at);
+        if (level != 1 || v.was != 1) { for (int i = 0; i < n; ++i) { const float g = v.was + (level - v.was) * (float) i / (float) n; a[i] *= g; b[i] *= g; } v.was = level; }
         applyShape (sh, a, b, l, r, n);
     }
 }
@@ -840,6 +876,11 @@ void Engine::applyShape (Shape& s, const float* l, const float* r, float* tl, fl
     }
 }
 
+void Engine::playVoice (Voice& v, float* l, float* r, int n, double pitch)
+{
+    if (v.mod == nullptr || (v.mod->plain() && v.was == 1)) { renderVoice (v, l, r, n, pitch); return; }
+    float a[kChunk] {}, b[kChunk] {}; const float to = v.mod->gain(), from = v.was, by = (to - from) / (float) n; v.was = to; renderVoice (v, a, b, n, pitch * std::pow (2.0, v.mod->semis() / 12)); for (int i = 0; i < n; ++i) { const float g = from + by * (float) i; l[i] += a[i] * g; r[i] += b[i] * g; }
+}
 void Engine::renderVoice (Voice& v, float* l, float* r, int n, double pitch)
 {
     const auto& s = *v.data;
@@ -1001,13 +1042,13 @@ void Engine::mapPads (juce::MidiBuffer& hw, int inst, int from, bool mapped, boo
     hw.swapWith (padScratch);
 }
 // Plays a pad on its own track, wherever the rack is.
-void Engine::hitPad (int t, int offset, int slot, int pad, int vel, const Step& step)
+void Engine::hitPad (int t, int offset, int slot, int pad, int vel, const Step& step, float from, bool backwards, int column, int how)
 {
     const auto& rack = *song->instruments[(size_t) slot]->rack; const auto& p = rack.pads[(size_t) pad]; if (! p.sounds()) return; auto& on = padOn[(size_t) slot][(size_t) pad];
     if (p.mode == padToggle && on) { on = false; for (int k : song->layout) addEvent (k, { offset, 4, -1, pad, slot, 0, 1, 0, false }); return; }
     for (int k : song->layout) addEvent (k, { offset, 5, -1, pad, slot, p.choke, 0, 0, false }); // cuts its own last hit, and its choke group
     if (p.choke > 0) for (int q = 0; q < kPads; ++q) if (rack.pads[(size_t) q].choke == p.choke) padOn[(size_t) slot][(size_t) q] = false;
-    on = true; addEvent (song->has (p.out) ? p.out : t, { offset, 3, -1, pad, slot, vel, 0, 0, false, step }); litSlot = slot; padLit[(size_t) pad] = juce::Time::getMillisecondCounter();
+    on = true; addEvent (song->has (p.out) ? p.out : t, { offset, 3, -1, pad, slot, vel, column < 0 ? 0 : (t * kCols + column) * 3 + 1 + how, from, backwards, step }); litSlot = slot; padLit[(size_t) pad] = juce::Time::getMillisecondCounter();
 }
 void Engine::letGo (int offset, int slot, int pad)
 {
@@ -1090,14 +1131,16 @@ void Engine::routePads (int t)
     {
         const auto& e = ts.events[(size_t) i]; int inst = e.inst; if (e.col >= 0 && e.col < kCols && (e.type == 1 || inst < 0)) inst = ts.last[(size_t) e.col].inst;
         if ((e.type == 0 || e.type == 1) && rackAt (inst) != nullptr) { if (n < (int) found.size()) { found[(size_t) n] = e; found[(size_t) n++].inst = inst; } if (e.type == 0 && e.col >= 0 && e.col < kCols) { auto& l = ts.last[(size_t) e.col]; l.inst = inst; } if (e.type == 0) continue; }
+        if (e.type == 2 && n < (int) found.size()) found[(size_t) n++] = e; // the cut of a step reaches the pads its columns played last
         if (e.type == 0 && e.col >= 0 && e.col < kCols && e.inst >= 0) ts.last[(size_t) e.col].inst = e.inst;
         ts.events[(size_t) keep++] = e;
     }
     ts.numEvents = keep;
     for (int i = 0; i < n; ++i)
     {
+        if (const auto& x = found[(size_t) i]; x.type == 2) { for (auto& l : ts.last) if (const auto* r = l.note >= 0 ? rackAt (l.inst) : nullptr) if (const int pad = r->padFor (l.note); pad >= 0) for (int k : song->layout) addEvent (k, { x.offset, 5, -1, pad, l.inst, 0, 0, 0, false }); continue; }
         const auto& e = found[(size_t) i]; const auto& rack = *rackAt (e.inst); auto* l = e.col >= 0 && e.col < kCols ? &ts.last[(size_t) e.col] : nullptr; const int pad = rack.padFor (e.type == 1 && l ? l->note : e.note); if (e.type == 0 && l) { l->note = e.note; l->vol = e.vol; l->step = e.step; l->step.prob = 1; l->step.speed = 0; } if (pad < 0) continue;
-        if (e.type == 0) hitPad (t, e.offset, e.inst, pad, e.vol < 0 ? 127 : e.vol, e.step); else letGo (e.offset, e.inst, pad);
+        if (e.type == 0) hitPad (t, e.offset, e.inst, pad, e.vol < 0 ? 127 : e.vol, e.step, e.startOfs, e.reverse, e.col < kCols ? e.col : -1, e.col < kCols ? e.slice : 0); else letGo (e.offset, e.inst, pad);
     }
 }
 
@@ -1172,12 +1215,13 @@ void Engine::renderTrack (int t, juce::AudioBuffer<float>& out, const juce::Audi
         {
             while (ev < numEvents && events[(size_t) ev].offset <= i) fire (ts, events[(size_t) ev++], p[pStart]);
             const int to = ev < numEvents ? std::min (stopAt, events[(size_t) ev].offset) : stopAt;
+            if (to > i) moveMods (t, pt, run ? std::fmod (ts.local + linc * i, span) : -1.0, linc * (to - i));
             for (auto& v : ts.voices)
             {
-                if (! v.active) continue; auto& sh = v.shape; const int m = to - i, own = busFor (v); float* vl = own >= 0 ? padWork.getWritePointer (own * 2, i) : wl + i; float* vr = own >= 0 ? padWork.getWritePointer (own * 2 + 1, i) : wr + i; if (! sh.on) { renderVoice (v, vl, vr, m, pitch); continue; }
+                if (! v.active) continue; auto& sh = v.shape; const int m = to - i, own = busFor (v); float* vl = own >= 0 ? padWork.getWritePointer (own * 2, i) : wl + i; float* vr = own >= 0 ? padWork.getWritePointer (own * 2 + 1, i) : wr + i; if (! sh.on) { playVoice (v, vl, vr, m, pitch); continue; }
                 float a[kChunk] {}, b[kChunk] {}; int at = 0;
-                if (sh.life > 0) { const double left = sh.life / linc; if (left <= m) { at = std::min (m, (int) std::ceil (left)); if (at > 0) renderVoice (v, a, b, at, pitch); v.stage = 3; sh.life = 0; } else sh.life -= linc * m; }
-                if (at < m && v.active) renderVoice (v, a + at, b + at, m - at, pitch);
+                if (sh.life > 0) { const double left = sh.life / linc; if (left <= m) { at = std::min (m, (int) std::ceil (left)); if (at > 0) playVoice (v, a, b, at, pitch); v.stage = 3; sh.life = 0; } else sh.life -= linc * m; }
+                if (at < m && v.active) playVoice (v, a + at, b + at, m - at, pitch);
                 applyShape (sh, a, b, vl, vr, m);
             }
             if (hosting && to > i) renderLibs (t, pt, wl + i, wr + i, to - i, run ? std::fmod (ts.local + linc * i, span) : -1.0, linc);

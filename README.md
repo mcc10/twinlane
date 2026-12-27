@@ -62,7 +62,7 @@ Press **Code**, or **code** on any track. Each track is a stack of blocks that y
 - **Drag a clip** to another cell to move it, or onto another clip to swap them. Hold Ctrl to copy. Steps in the code lane that play it go along.
 - **A clip** ends in a pattern, `Pbind(...)`, or a sound, `{ SinOsc.ar(220, 0, 0.1) }`. One clip plays per track. It starts on the next bar of that track's own clock, so a track at 3:2 plays its code at 3:2.
 - **An effect block** holds `{ |in| ... }` and changes the track's whole sound: notes, twinlane and clips together. On the master it changes everything.
-- **+ Channel**, at the right, adds a track.
+- **+ Channel**, at the right, adds a track. Right-click a channel's name to rename, duplicate or delete it. A channel is a track of the grid, so its notes and audio go with it; Undo brings them back.
 - **Guide** explains how to write the kind of block you have chosen, with code to hear and copy: instruments, with every ready-made one and over a hundred from the library, and effects. The same code is under **Examples**.
 - `{ Saw.ar(440) }.play`, `Pbind(...).play` and a bare `Saw.ar(440)` work too: Twinlane leaves the `.play` off and starts it on the beat.
 - **Code that plays by itself**, such as a patch that makes its own synths, runs too, but not on the beat. Its sound goes through its channel and ends with the clip and with the song. **Stop** also ends anything else it started, by stopping everything and then bringing the other clips back; what a terminal was playing has to be run again.
@@ -436,6 +436,27 @@ Press **Edit** on an instrument's waveform, or **Edit** next to Load on a drum r
 - Keys: Space plays, Delete removes, Ctrl+X, C, V, A, Z, Ctrl+T trims, + and - zoom.
 
 Only the slot or pad you are editing changes. The file on disk is never touched; **Save WAV** writes a new one.
+
+## Sample commands
+
+The last column of a track holds commands: a letter and two digits, for one step. **Commands**, at the top, is a guide to them. It says what the step under the cursor does, puts a command there with one click, and has sliders for its numbers.
+
+| Command | What it does |
+|---|---|
+| `Rxy` | Retrigger: y hits in the step (0 is 16). x fades them: 1 to 7 out, 9 to F in. On an empty step it repeats the last note |
+| `Sxx` | Starts the sample part of the way in |
+| `B01` | Plays it backwards |
+| `Cxx` | Cuts the sound part of the way through the step |
+| `Yxx` | Plays the step only some of the time |
+| `Axy` | Arp: the note, x semitones up and y semitones up |
+| `Uxx`, `Dxx` | Slides the pitch up or down, in sixteenths of a semitone a step |
+| `Gxx` | Glides to the note on this step instead of striking it |
+| `Vxy`, `Txy` | Vibrato and tremolo: x is the speed, y the depth |
+| `Ixx`, `Oxx` | Fades in or out |
+
+- The digits count in sixteens: 40 is a quarter, 80 a half, C0 three quarters.
+- **Two on a step:** right-click the notes of a track, then **Note columns** > **Second command column**, or **2nd command** in the guide. `R04` with `U40` is a roll that climbs.
+- R, C and Y work with every instrument. S and B need a sample. A, U, D, V, T, I and O work on samples, drum pads and the modular synth. G works on samples and the modular synth.
 
 ## Slices
 

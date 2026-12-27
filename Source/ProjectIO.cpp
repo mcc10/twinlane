@@ -50,7 +50,7 @@ static std::shared_ptr<const LibPatch> loadLib (const ValueTree& v)
 void saveSong (const Song& s, juce::OutputStream& out)
 {
     ValueTree root ("TWINLANE");
-    root.setProperty ("version", 7, nullptr).setProperty ("bpm", s.bpm, nullptr).setProperty ("lpb", s.lpb, nullptr); { const auto& x = s.sheet; root.appendChild (ValueTree ("SHEET").setProperty ("title", x.title, nullptr).setProperty ("composer", x.composer, nullptr).setProperty ("beats", x.beats, nullptr).setProperty ("unit", x.unit, nullptr).setProperty ("key", x.key, nullptr).setProperty ("minor", x.minor, nullptr).setProperty ("swing", x.swing, nullptr), nullptr); }
+    root.setProperty ("version", 8, nullptr).setProperty ("bpm", s.bpm, nullptr).setProperty ("lpb", s.lpb, nullptr); { const auto& x = s.sheet; root.appendChild (ValueTree ("SHEET").setProperty ("title", x.title, nullptr).setProperty ("composer", x.composer, nullptr).setProperty ("beats", x.beats, nullptr).setProperty ("unit", x.unit, nullptr).setProperty ("key", x.key, nullptr).setProperty ("minor", x.minor, nullptr).setProperty ("swing", x.swing, nullptr), nullptr); }
     juce::StringArray ord; for (int o : s.order) ord.add (String (o));
     root.setProperty ("order", ord.joinIntoString (","), nullptr);
     juce::StringArray lay; for (int t : s.layout) lay.add (String (t)); root.setProperty ("layout", lay.joinIntoString (","), nullptr);
@@ -99,7 +99,7 @@ void saveSong (const Song& s, juce::OutputStream& out)
     for (auto& t : s.tracks)
     {
         ValueTree v ("TRACK");
-        v.setProperty ("name", t.name, nullptr).setProperty ("num", t.num, nullptr).setProperty ("den", t.den, nullptr).setProperty ("cols", t.cols, nullptr).setProperty ("wide", t.wide, nullptr).setProperty ("codeColumn", t.codeColumn, nullptr)
+        v.setProperty ("name", t.name, nullptr).setProperty ("num", t.num, nullptr).setProperty ("den", t.den, nullptr).setProperty ("cols", t.cols, nullptr).setProperty ("wide", t.wide, nullptr).setProperty ("twoFx", t.twoFx, nullptr).setProperty ("codeColumn", t.codeColumn, nullptr)
          .setProperty ("mute", t.mute, nullptr).setProperty ("solo", t.solo, nullptr).setProperty ("trig", t.triggers, nullptr)
          .setProperty ("audio", t.audio, nullptr).setProperty ("own", t.recordOwnOutput, nullptr).setProperty ("ownCode", t.recordCode, nullptr).setProperty ("direct", t.direct, nullptr)
          .setProperty ("ownBpm", t.ownBpm, nullptr).setProperty ("bpm", t.bpm, nullptr).setProperty ("sync", t.sync, nullptr)
@@ -167,8 +167,10 @@ void saveSong (const Song& s, juce::OutputStream& out)
                         for (auto& [k, m, d] : stepFields) if (e.step.*m != d) n.setProperty (Identifier (k), e.step.*m, nullptr);
                         tv.appendChild (n, nullptr);
                     }
-                if (auto& f = pt.fx[(size_t) l]; f.cmd != 0)
-                    tv.appendChild (ValueTree ("F").setProperty ("l", l, nullptr).setProperty ("c", (int) f.cmd, nullptr).setProperty ("v", f.val, nullptr), nullptr);
+                if (auto& f = pt.fx[(size_t) l]; f.any())
+                {
+                    ValueTree n ("F"); n.setProperty ("l", l, nullptr).setProperty ("c", (int) f.cmd, nullptr).setProperty ("v", f.val, nullptr); if (f.cmd2 != 0) n.setProperty ("c2", (int) f.cmd2, nullptr).setProperty ("v2", f.val2, nullptr); tv.appendChild (n, nullptr);
+                }
             }
             for (auto& c : pt.code) tv.appendChild (ValueTree ("S").setProperty ("l", c.line, nullptr).setProperty ("c", c.clip, nullptr), nullptr);
             for (auto& c : pt.clips)
@@ -221,7 +223,7 @@ std::shared_ptr<Song> loadSong (juce::InputStream& in)
         if (v.hasType ("TRACK") && ti < kTracks)
         {
             auto& t = s->tracks[(size_t) ti++];
-            t.name = v["name"].toString(); t.num = juce::jlimit (1, 64, (int) v["num"]); t.den = juce::jlimit (1, 64, (int) v["den"]); t.cols = juce::jlimit (1, kCols, (int) v["cols"]); t.wide = v["wide"]; t.codeColumn = v["codeColumn"];
+            t.name = v["name"].toString(); t.num = juce::jlimit (1, 64, (int) v["num"]); t.den = juce::jlimit (1, 64, (int) v["den"]); t.cols = juce::jlimit (1, kCols, (int) v["cols"]); t.wide = v["wide"]; t.twoFx = v["twoFx"]; t.codeColumn = v["codeColumn"];
             t.mute = v["mute"]; t.solo = v["solo"]; t.triggers = v["trig"]; t.audio = v["audio"]; t.recordOwnOutput = v["own"]; t.recordCode = v["ownCode"]; t.direct = v["direct"];
             t.ownBpm = v["ownBpm"]; t.bpm = juce::jlimit (5.0, 999.0, (double) v["bpm"]); t.sync = v["sync"];
             if (const auto part = v["twinPart"].toString(); part.isNotEmpty()) { t.twinOwn = true; t.twinNum = juce::jlimit (1, 64, part.upToFirstOccurrenceOf (":", false, false).getIntValue()); t.twinDen = juce::jlimit (1, 64, part.fromFirstOccurrenceOf (":", false, false).getIntValue()); }
@@ -312,7 +314,12 @@ std::shared_ptr<Song> loadSong (juce::InputStream& in)
                         x.step.speed = juce::jlimit (0.0f, 8.0f, x.step.speed); x.step.len = std::max (0.0f, x.step.len);
                     }
                     else if (e.hasType ("S")) pt.setCode (l, juce::jlimit (-1, kClips - 1, (int) e["c"]));
-                    else if (e.hasType ("F")) pt.fx[(size_t) l] = { (char) (int) e["c"], e["v"] };
+                    else if (e.hasType ("F")) 
+                    {
+                        auto letter = [] (int c) { return c > 0 && String (kFxLetters).containsChar ((juce::juce_wchar) c) ? (char) c : (char) 0; }; Fx f { letter (e["c"]), (int) e["v"] & 255, letter (e["c2"]), (int) e["v2"] & 255 };
+                        if ((int) root["version"] < 8 && f.cmd == 'R' && f.val > 15) f.val = 0x80; // the number was all hits then; 16 is the most now
+                        pt.fx[(size_t) l] = f;
+                    }
                     else if (e.hasType ("C"))
                     {
                         Clip c; c.startLine = e["l"]; c.samplesPerLine = juce::jmax (1.0, (double) e["spl"]); c.sample = sampleAt (e["s"]); c.offset = e["o"]; c.length = e["n"]; c.gain = e["g"]; c.fadeIn = std::max (0, (int) e["fi"]); c.fadeOut = std::max (0, (int) e["fo"]); c.pitch = juce::jlimit (-24.0f, 24.0f, (float) e["p"]); c.mute = e["m"]; c.speed = juce::jlimit (0.0, 16.0, (double) e["x"]);
@@ -472,20 +479,19 @@ static juce::MidiMessageSequence trackMidi (const Song& s, int t, std::vector<Pl
                 for (long k = (long) std::floor (lane); (double) k < end; ++k)
                 {
                     const int l = (int) (k % p.lines);
-                    const auto fx = pt.fx[(size_t) l];
+                    const auto fx = pt.fx[(size_t) l]; const Retrig ret (fx);
                     for (int c = 0; c < tr.cols; ++c)
                     {
                         auto e = pt.cell (l, c);
-                        const bool re = fx.cmd == 'R' && fx.val > 0;
-                        if (e.note == kEmpty && re) e = last[(size_t) c];
+                        const bool re = ret.on, again = e.note == kEmpty; if (again && re) e = last[(size_t) c]; const int vol = e.vol;
                         if (e.note == kEmpty) continue;
-                        const int hits = re && e.note >= 0 ? std::min (fx.val, 64) : 1;
+                        const int hits = re && e.note >= 0 ? ret.hits : 1;
                         for (int h = 0; h < hits; ++h)
                         {
                             const double line = k + e.delay / 256.0 + (double) h / hits;
                             if (line < lane || line >= end || line >= k + 1) continue;
                             const double at = std::round (base + (now + (line - lane) / rate) * tick);
-                            close (c, at);
+                            close (c, at); if (re && e.note >= 0) e.vol = ret.volume (vol, h, again);
                             if (e.inst >= 0) insts[(size_t) c] = anyInst = e.inst;
                             if (e.note >= 0) { held[(size_t) c] = { e.note, at, e.vol < 0 ? 100 : juce::jlimit (1, 127, e.vol), e.step.len > 0 ? at + e.step.len / rate * tick : 1.0e18, insts[(size_t) c] >= 0 ? insts[(size_t) c] : anyInst }; last[(size_t) c] = e;
                                 if (ccs) { seq.addEvent (juce::MidiMessage::controllerEvent (1, 74, juce::roundToInt (e.step.cut * 127)), at); seq.addEvent (juce::MidiMessage::controllerEvent (1, 10, juce::jlimit (0, 127, juce::roundToInt (64 + e.step.pan * 63))), at); } }

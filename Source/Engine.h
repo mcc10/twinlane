@@ -160,6 +160,9 @@ public:
 
 private:
     struct Shape { bool on = false; float cut = 1, dec = 1, pan = 0, bend = 0, env = 1, z[4] {}; double life = 0; }; // a step's own sound
+    // What the commands of the steps have done to the sound of a note column: slides stay until the next note, the rest lasts as long as its command.
+    struct ColMod { double bend = 0, target = 0, rate = 0, turn = 0; float vol = 1, arp = 0, wave = 0, dip = 1; int base = 60; bool gliding = false; double semis() const { return bend + arp + wave; } float gain() const { return vol * dip; } void begin (int note, int how) { if (how == 2) { const double by = note - base; bend -= by; target -= by; base = note; return; } *this = {}; base = note; if (how == 1) vol = 0; } // how: 0 a new note, 1 one that comes in from silence, 2 another hit of the same note, which goes on where that was
+        bool plain() const { return bend == 0 && arp == 0 && wave == 0 && vol == 1 && dip == 1 && ! gliding; } };
     struct Voice
     {
         bool active = false, looping = false, dying = false;
@@ -167,10 +170,10 @@ private:
         InstPtr inst; const SampleData* data = nullptr; int pad = -1, slot = -1; // data is owned by inst; pad, slot: which pad of which rack
         float attack = 0, decay = 0, sustain = 1, release = 0; int loop = loopOff; bool oneShot = true;
         double pos = 0, inc = 1, start = 0, end = 0, ls = 0, le = 0;
-        float gain = 1, env = 0, fade = 1;
+        float gain = 1, env = 0, fade = 1; const ColMod* mod = nullptr; float was = 1; // was: the level its commands gave it a moment ago
         juce::int64 age = 0; Shape shape;
     };
-    struct Event { int offset, type, col, note, inst, vol, slice; float startOfs; bool reverse; Step step {}; }; // type 0 on, 1 off, 2 cut, 3 pad on, 4 pad let go, 5 pads cut (vol: choke number, note: pad)
+    struct Event { int offset, type, col, note, inst, vol, slice; float startOfs; bool reverse; Step step {}; }; // type 0 on, 1 off, 2 cut, 3 pad on, 4 pad let go, 5 pads cut (vol: choke number, note: pad), 6 glide to note (vol: how fast). slice: on a note see ColMod::begin, on a pad which column it came from
     struct Split { juce::int64 time; double line; int pattern; };
     struct Tail { bool on = false, dying = false; Clip clip; double line = 0; float fade = 1; }; // a clip still sounding after its pattern ended
     static constexpr int kLibParams = 48; struct LibVoice { int id = 0, inst = -1, col = -1, note = 0, synth = 0; bool active = false, held = false; juce::int64 age = 0; double life = 0; std::array<float, kLibParams> v {}; int pad = -1, plugNote = 0, rack = -1; }; /* rack: which one the pad is in, when the pad plays another instrument */ int viaRack = -1, viaPad = -1;
@@ -181,8 +184,10 @@ private:
         bool on = false, live = true, pressed = false; int inst = -1, num = 0, down = 0, pos = 0, turn = 0, made = 0; double next = 0; KeyPlay was; std::array<Held, 16> held; std::array<int, 16> notes {}; std::array<double, 16> off; // off: until each of its columns is let go, or -1
     };
     static constexpr int kArps = 4, kArpCol = 100;
+    struct TrackState; void moveMods (int t, const PatternTrack&, double line, double lines); bool canGlide (int t, int c, const Cell&) const; void letGoOf (TrackState&, const ColMod*);
     struct TrackState
     {
+        std::array<ColMod, kCols> mods;
         std::array<Arp, kArps> arps;
         double local = 0, scan = 0, linc = 0; // the lane's own clock, in lines
         double twin = 0, twinc = 0;           // the twinlane's, which is the same unless it has its own
@@ -209,7 +214,7 @@ private:
     void collect (int t, const PatternTrack&, int len, double scanEnd, double linc, int n);
     void addEvent (int t, Event); void begin (Voice&, const InstPtr&, const SampleData&, const Event&, double startParam);
     void fire (TrackState&, const Event&, float startParam);
-    void renderVoice (Voice&, float* l, float* r, int n, double pitch);
+    void renderVoice (Voice&, float* l, float* r, int n, double pitch); void playVoice (Voice&, float* l, float* r, int n, double pitch); // the second one: with what the commands do
     void fireSynth (TrackState&, const Event&, int inst);
     void renderSynths (int t, const PatternTrack&, const juce::AudioBuffer<float>& in, int inPos, float* l, float* r, int n, double line, double linc, float bend);
     void renderClips (int t, int pattern, double local, double linc, float* l, float* r, int n);
@@ -256,7 +261,7 @@ private:
     std::array<TrackState, kTracks> tracks;
     struct Live { int offset, note, velocity, track, inst; bool on; }; std::array<Live, 256> live_; int numLive = 0; // notes played by hand in this segment
     std::array<std::bitset<128>, 9> pedalled; std::array<bool, 9> pedal {}; std::array<std::array<bool, kPads>, kMaxInst> padOn {}; std::array<CodeSource::PadHit, CodeSource::kMaxHits> codeHits; int numCodeHits = 0;
-    void gather (int t, int n, double endsAt); void routePads (int t); int padTurn (int slot, int pad, int layers) { return (int) (turns[(size_t) slot][(size_t) pad]++ % (unsigned) layers); } std::array<std::array<unsigned, kPads>, kMaxInst> turns {}; void hitPad (int t, int offset, int slot, int pad, int vel, const Step&); void letGo (int offset, int slot, int pad); void readLive (const juce::MidiBuffer&, int pos, int n);
+    void gather (int t, int n, double endsAt); void routePads (int t); int padTurn (int slot, int pad, int layers) { return (int) (turns[(size_t) slot][(size_t) pad]++ % (unsigned) layers); } std::array<std::array<unsigned, kPads>, kMaxInst> turns {}; void hitPad (int t, int offset, int slot, int pad, int vel, const Step&, float from = 0, bool backwards = false, int column = -1, int how = 0); void letGo (int offset, int slot, int pad); void readLive (const juce::MidiBuffer&, int pos, int n);
     double free = 0, absLines = 0, inc = 0; // free = lines since the pattern (or loop) began
     juce::int64 clock = 0; juce::uint32 seed = 1;
     std::atomic<int> command { 0 };
