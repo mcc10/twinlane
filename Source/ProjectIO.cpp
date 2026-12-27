@@ -104,6 +104,7 @@ void saveSong (const Song& s, juce::OutputStream& out)
          .setProperty ("audio", t.audio, nullptr).setProperty ("own", t.recordOwnOutput, nullptr).setProperty ("ownCode", t.recordCode, nullptr).setProperty ("direct", t.direct, nullptr)
          .setProperty ("ownBpm", t.ownBpm, nullptr).setProperty ("bpm", t.bpm, nullptr).setProperty ("sync", t.sync, nullptr)
          .setProperty ("over", t.overflow, nullptr).setProperty ("overTo", t.sendTo, nullptr).setProperty ("overEnd", t.sendToEnd, nullptr).setProperty ("group", t.group, nullptr);
+        if (t.twinOwn) v.setProperty ("twinPart", String (t.twinNum) + ":" + String (t.twinDen), nullptr); if (t.twinStay) v.setProperty ("twinStay", true, nullptr); if (t.stretch != stTape) v.setProperty ("stretch", t.stretch, nullptr);
         if (t.part.as != 0 || t.part.tuning != 0 || t.part.strings.isNotEmpty()) v.setProperty ("partAs", t.part.as, nullptr).setProperty ("partTuning", t.part.tuning, nullptr).setProperty ("partStrings", t.part.strings, nullptr);
         for (int p = 0; p < kParams; ++p) v.setProperty (Identifier ("p" + String (p)), t.params[(size_t) p], nullptr);
         saveCode (v, t.code);
@@ -176,6 +177,7 @@ void saveSong (const Song& s, juce::OutputStream& out)
                 if (c.warp) cv.setProperty ("warp", juce::MemoryBlock (c.warp->data(), c.warp->size() * sizeof (Clip::Warp)), nullptr).setProperty ("org", c.origin, nullptr);
                 tv.appendChild (cv.setProperty ("l", c.startLine, nullptr).setProperty ("spl", c.samplesPerLine, nullptr).setProperty ("s", idOf (c.sample), nullptr)
                                  .setProperty ("o", c.offset, nullptr).setProperty ("n", c.length, nullptr).setProperty ("g", c.gain, nullptr), nullptr);
+                if (c.fadeIn > 0) cv.setProperty ("fi", c.fadeIn, nullptr); if (c.fadeOut > 0) cv.setProperty ("fo", c.fadeOut, nullptr); if (c.pitch != 0) cv.setProperty ("p", c.pitch, nullptr); if (c.mute) cv.setProperty ("m", true, nullptr); if (c.speed > 0) cv.setProperty ("x", c.speed, nullptr);
             }
             for (auto& [k, curve] : pt.curves)
                 for (auto& pnt : curve)
@@ -222,6 +224,8 @@ std::shared_ptr<Song> loadSong (juce::InputStream& in)
             t.name = v["name"].toString(); t.num = juce::jlimit (1, 64, (int) v["num"]); t.den = juce::jlimit (1, 64, (int) v["den"]); t.cols = juce::jlimit (1, kCols, (int) v["cols"]); t.wide = v["wide"]; t.codeColumn = v["codeColumn"];
             t.mute = v["mute"]; t.solo = v["solo"]; t.triggers = v["trig"]; t.audio = v["audio"]; t.recordOwnOutput = v["own"]; t.recordCode = v["ownCode"]; t.direct = v["direct"];
             t.ownBpm = v["ownBpm"]; t.bpm = juce::jlimit (5.0, 999.0, (double) v["bpm"]); t.sync = v["sync"];
+            if (const auto part = v["twinPart"].toString(); part.isNotEmpty()) { t.twinOwn = true; t.twinNum = juce::jlimit (1, 64, part.upToFirstOccurrenceOf (":", false, false).getIntValue()); t.twinDen = juce::jlimit (1, 64, part.fromFirstOccurrenceOf (":", false, false).getIntValue()); }
+            t.twinStay = v["twinStay"]; t.stretch = juce::jlimit (0, kStretches - 1, (int) v["stretch"]); // songs from before this play as they did, like tape
             t.overflow = juce::jlimit (0, 2, (int) v["over"]); t.sendTo = juce::jmax (0, (int) v["overTo"]); t.sendToEnd = v["overEnd"]; t.group = juce::jlimit (-1, kGroups - 1, (int) v.getProperty ("group", -1));
             for (int p = 0; p < kParams; ++p) t.params[(size_t) p] = juce::jlimit (0.0f, 1.0f, (float) v.getProperty (Identifier ("p" + String (p)), paramDefault (p)));
             if ((int) root["version"] < 3) for (int p = pWidth; p < kParams; ++p) t.params[(size_t) p] = paramDefault (p); // those numbers meant other knobs then
@@ -311,7 +315,7 @@ std::shared_ptr<Song> loadSong (juce::InputStream& in)
                     else if (e.hasType ("F")) pt.fx[(size_t) l] = { (char) (int) e["c"], e["v"] };
                     else if (e.hasType ("C"))
                     {
-                        Clip c; c.startLine = e["l"]; c.samplesPerLine = juce::jmax (1.0, (double) e["spl"]); c.sample = sampleAt (e["s"]); c.offset = e["o"]; c.length = e["n"]; c.gain = e["g"];
+                        Clip c; c.startLine = e["l"]; c.samplesPerLine = juce::jmax (1.0, (double) e["spl"]); c.sample = sampleAt (e["s"]); c.offset = e["o"]; c.length = e["n"]; c.gain = e["g"]; c.fadeIn = std::max (0, (int) e["fi"]); c.fadeOut = std::max (0, (int) e["fo"]); c.pitch = juce::jlimit (-24.0f, 24.0f, (float) e["p"]); c.mute = e["m"]; c.speed = juce::jlimit (0.0, 16.0, (double) e["x"]);
                         if (auto* mb = e["warp"].getBinaryData(); mb != nullptr && mb->getSize() >= 2 * sizeof (Clip::Warp))
                         {
                             auto w = std::make_shared<std::vector<Clip::Warp>> (mb->getSize() / sizeof (Clip::Warp));
@@ -516,7 +520,7 @@ static juce::int64 overhang (const Song& s, double rate)
 {
     double most = 0;
     for (size_t t = 0; t < kTracks; ++t) if (s.tracks[t].overflow == ovSend && s.tracks[t].sendTo == 0)
-        for (auto& p : s.patterns) for (auto& c : p->tracks[t].clips) most = std::max (most, (c.endLine() - p->lines) * samplesPerLine (s, rate) / s.tracks[t].ratio (s.bpm));
+        for (auto& p : s.patterns) for (auto& c : p->tracks[t].clips) most = std::max (most, (c.endLine() - p->lines) * samplesPerLine (s, rate) / s.tracks[t].twinRatio (s.bpm));
     return (juce::int64) std::min (most, rate * 600);
 }
 
@@ -554,7 +558,7 @@ InstPtr makeInstrument (SamplePtr s)
     return i;
 }
 
-std::vector<int> findTransients (const SampleData& s)
+std::vector<int> findTransients (const SampleData& s, size_t most)
 {
     // Energy rise between short frames, with a minimum gap of 45 ms.
     const int hop = std::max (32, (int) (s.rate * 0.004)), frames = s.length() / hop;
@@ -564,7 +568,7 @@ std::vector<int> findTransients (const SampleData& s)
     for (int f = 2; f < frames; ++f)
     {
         const float rise = e[(size_t) f] - std::min (e[(size_t) f - 1], e[(size_t) f - 2]);
-        if (rise > 0.9f && e[(size_t) f] > -5.0f && f * hop - out.back() > s.rate * 0.045 && out.size() < 64) out.push_back (std::max (0, (f * hop) - hop / 2));
+        if (rise > 0.9f && e[(size_t) f] > -5.0f && f * hop - out.back() > s.rate * 0.045 && out.size() < most) out.push_back (std::max (0, (f * hop) - hop / 2));
     }
     return out;
 }
@@ -573,7 +577,7 @@ std::shared_ptr<Song> starterSong (bool demo)
 {
     auto s = std::make_shared<Song>();
     s->bpm = 170;
-    for (auto& t : s->tracks) t.overflow = ovSend; // new songs: long audio runs on into the next block
+    for (auto& t : s->tracks) { t.overflow = ovSend; t.stretch = stSmooth; } // new songs: long audio runs on into the next block
     if (! demo) { s->layout = { 0 }; s->instruments = { makeSynth (0) }; return s; }
     s->layout = { 0, 1, 2, 3, 4 };
 

@@ -27,6 +27,9 @@ struct HostInfo { bool valid = false, playing = false; double bpm = 120, ppq = 0
 // What the audio thread plays: a song plus the sound memory of its effects.
 struct Node { const FxSlot* slot; std::shared_ptr<Device> dev; std::shared_ptr<const CabIR> ir; };
 struct PluginBox; struct PluginShelf;
+struct TwinPool; std::shared_ptr<TwinPool> makeTwinPool (double rate);
+void settleTwins (Song&); // brings clips that stay the same whatever the tempo up to date with it
+float clipGain (const Clip&, double pos);
 struct Graph
 {
     SongPtr song;
@@ -36,6 +39,7 @@ struct Graph
     struct PadBus { int slot = 0, pad = 0; std::vector<Node> nodes; }; std::vector<PadBus> pads; std::array<std::vector<Node>, kReturns> returns; std::array<std::vector<Node>, kGroups> groups; std::vector<Node> master;
     std::array<std::vector<std::vector<Arrival>>, kTracks> incoming; // by lane and pattern
     std::array<std::vector<char>, kTracks> speedy;                   // by lane and pattern: some step changes the speed
+    std::shared_ptr<TwinPool> twins; std::map<const SampleData*, std::shared_ptr<const std::vector<int>>> hits; // for audio that plays at another speed (see Twin.cpp)
     std::vector<std::shared_ptr<const SynthPlan>> synths; // by instrument number; null for samples
 };
 using GraphPtr = std::shared_ptr<const Graph>;
@@ -137,7 +141,7 @@ public:
 
     // Read-outs for the interface
     std::atomic<double> masterLine { 0 }, linesPerSample { 0 };
-    std::array<std::atomic<double>, kTracks> trackLine {}, trackBpm {};
+    std::array<std::atomic<double>, kTracks> trackLine {}, trackBpm {}, twinLine {};
     std::array<std::atomic<float>, kTracks> level {};
     std::array<std::atomic<float>, kGroups> groupLevel {};
     std::atomic<float> masterLevel { 0 }, inputLevel { 0 }; std::array<std::atomic<float>, 2> masterPeak {};
@@ -181,6 +185,7 @@ private:
     {
         std::array<Arp, kArps> arps;
         double local = 0, scan = 0, linc = 0; // the lane's own clock, in lines
+        double twin = 0, twinc = 0;           // the twinlane's, which is the same unless it has its own
         juce::uint32 pass = 0;
         std::array<Event, 512> events; int numEvents = 0;
         std::array<Voice, 20> voices; std::vector<SynthVoice> synths { 8 }; std::array<Shape, 8> shapes; std::array<LibVoice, 24> libs; bool libHere = false; float lastPitch = 0; bool everPlayed = false;
@@ -209,6 +214,8 @@ private:
     void renderSynths (int t, const PatternTrack&, const juce::AudioBuffer<float>& in, int inPos, float* l, float* r, int n, double line, double linc, float bend);
     void renderClips (int t, int pattern, double local, double linc, float* l, float* r, int n);
     void renderTails (int t, double linc, float* l, float* r, int n);
+    void readClip (int t, const Clip&, double line, double linc, float* l, float* r, double* pos, int n); // audio before its gain; pos: how far into the clip each sample is
+    double twinInc (int t) const;
     void carry (int t, const Pattern&, double line); // hand clips that run past the end to the tails
     void chaseTails (int t);
     void record (int t, const float* l, const float* r, int n, int len, double linc);
@@ -242,6 +249,7 @@ private:
     juce::AbstractFifo capFifo { 1 << 19 }; juce::AudioBuffer<float> capBuf { 2, 1 << 19 }; bool wasCapturing = false;
     bool hasPending = false;
     juce::SpinLock swapLock;
+    std::shared_ptr<TwinPool> twins; std::map<SamplePtr, std::shared_ptr<const std::vector<int>>> hits;
     std::vector<std::shared_ptr<const void>> keep; // stops the audio thread ever freeing memory
     std::vector<std::unique_ptr<Take>> takeStore;
 

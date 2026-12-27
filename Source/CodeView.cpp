@@ -101,14 +101,14 @@ constexpr int colW = 176, rowH2 = 27, sceneW = 112;
 void CodeView::focus() { if (shown == 3) { if (pane) pane->grabKeyboardFocus(); } else box->grabKeyboardFocus(); }
 CodeView::CodeView (Processor& pr) : p (pr)
 {
-    for (juce::Component* c : { (juce::Component*) &scBox, (juce::Component*) &log, (juce::Component*) &run, (juce::Component*) &stop, (juce::Component*) &when, (juce::Component*) &after, (juce::Component*) &power, (juce::Component*) &examples, (juce::Component*) &close }) addAndMakeVisible (c);
+    for (juce::Component* c : { (juce::Component*) &scBox, (juce::Component*) &log, (juce::Component*) &run, (juce::Component*) &stop, (juce::Component*) &when, (juce::Component*) &after, (juce::Component*) &power, (juce::Component*) &examples, (juce::Component*) &insts, (juce::Component*) &close }) addAndMakeVisible (c);
     addChildComponent (csBox); addChildComponent (ckBox); scBox.names = [this] { return codeNames (p); }; scBox.onHelp = [this] (const String& w) { showHelp (p, w); }; csBox.onHelp = [this] (const String& w) { showHelp (p, w, 1); }; ckBox.onHelp = [this] (const String& w) { showHelp (p, w, 3); };
     for (auto* x : { &scBox, &csBox, &ckBox })
     {
         x->onRun = [this] { if (native()) box->block(); store(); p.launchCode (ch, row); }; x->onEval = [this] { if (native()) return box->onRun(); if (p.code.state != CodeBridge::ready) p.startCode(); else { p.code.loose[(size_t) ch] = true; p.code.eval (box->block()); } }; x->onPanic = [this] { if (native()) p.stopCode (ch, row); else p.code.eval ("CmdPeriod.run"); };
         x->onLeave = [this] { store(); if (auto* e = findParentComponentOfClass<juce::AudioProcessorEditor>()) e->grabKeyboardFocus(); };
     }
-    addAndMakeVisible (bar); bar.setAutoHide (false); bar.addListener (this); run.onClick = [this] { box->onRun(); }; stop.onClick = [this] { p.stopCode (ch, row); }; close.onClick = [this] { if (onClose) onClose(); }; examples.onClick = [this] { samples(); };
+    addAndMakeVisible (bar); bar.setAutoHide (false); bar.addListener (this); run.onClick = [this] { box->onRun(); }; stop.onClick = [this] { p.stopCode (ch, row); }; close.onClick = [this] { if (onClose) onClose(); }; examples.onClick = [this] { samples(); }; insts.setTooltip ("How to write this kind of block, what is there to use, and code to start from"); insts.onClick = [this] { const auto& l = p.song().codeOf (ch).lang[(size_t) std::max (0, row)]; showHelp (p, l.isEmpty() ? String (isFxRow (row) ? "Effects" : "Instruments") : String(), l == "cs" ? 1 : l == "pd" ? 2 : l == "ck" ? 3 : 0); };
     after.setTooltip ("What happens to the clips that are on when the song stops. Come back: the same ones start again with Play. Reset: they are all switched off, and you start from nothing"); after.onClick = [this] { Processor::setClipsReset (! Processor::clipsReset()); refresh(); };
     when.onClick = [this] { auto& q = p.code.quantBars; q = q == 0 ? 1 : q == 1 ? 2 : q == 2 ? 4 : 0; refresh(); }; when.setTooltip ("When a clip starts, counted on its own channel's clock");
     power.onClick = [this]
@@ -119,7 +119,7 @@ CodeView::CodeView (Processor& pr) : p (pr)
 }
 CodeView::~CodeView() = default;
 int CodeView::channelAt (int i) const { const auto& l = p.song().layout; return i < (int) l.size() ? l[(size_t) i] : kMaster; }
-void CodeView::store() { if (loaded && (ch == kMaster || p.song().has (ch))) p.setCodeText (ch, row, shown == 3 && pd ? patchText : box->doc.getAllContent()); }
+void CodeView::store() { if (songWas != p.songsOpened) loaded = false; /* the text is from the song before */ if (loaded && (ch == kMaster || p.song().has (ch))) p.setCodeText (ch, row, shown == 3 && pd ? patchText : box->doc.getAllContent()); }
 bool CodeView::native() const { return shown > 0; }
 // The editor for the block's language. For Pure Data it is the patch itself.
 void CodeView::showBlock()
@@ -135,12 +135,13 @@ void CodeView::showBlock()
 }
 void CodeView::open (int c, int r)
 {
-    store(); ch = c; const auto& x = p.song().codeOf (c); const auto v = x.blocks(); if (r < 0 || std::find (v.begin(), v.end(), r) == v.end()) { r = v.front(); for (int k : v) if (! isFxRow (k) && x.text[(size_t) k].isNotEmpty()) { r = k; break; } if (x.playing >= 0) r = x.playing; } row = r;
+    store(); songWas = p.songsOpened; ch = c; const auto& x = p.song().codeOf (c); const auto v = x.blocks(); if (r < 0 || std::find (v.begin(), v.end(), r) == v.end()) { r = v.front(); for (int k : v) if (! isFxRow (k) && x.text[(size_t) k].isNotEmpty()) { r = k; break; } if (x.playing >= 0) r = x.playing; } row = r;
     showBlock(); loaded = true; const int i = c == kMaster ? (int) p.song().layout.size() : p.song().posOf (c); scrollX = juce::jlimit (0, std::max (0, i * colW), scrollX); if ((i + 1) * colW - scrollX > grid.getWidth() && grid.getWidth() > 0) scrollX = (i + 1) * colW - grid.getWidth();
     if (c == kMaster) p.selectMaster(); else p.selectTrack (c); refresh();
 }
 void CodeView::refresh()
 {
+    if (songWas != p.songsOpened) { loaded = false; scrollX = scrollY = 0; patchText = {}; open (p.song().layout[0], -1); return; } // a new song, or another one
     if (loaded && ch != kMaster && ! p.song().has (ch)) { loaded = false; open (p.song().layout[0], 0); return; }
     if (loaded) { const auto v = p.song().codeOf (ch).blocks(); if (std::find (v.begin(), v.end(), row) == v.end()) { loaded = false; open (ch, -1); return; } } // the block is gone
     if (rowsWanted() != rowsShown) resized();
@@ -154,7 +155,7 @@ int CodeView::tallest() const { size_t n = 0; for (int i = 0; i <= (int) p.song(
 int CodeView::rowsWanted() const { return juce::jlimit (4, std::max (4, (getHeight() / 2 - 80) / rowH2), tallest()); }
 void CodeView::resized()
 {
-    rowsShown = rowsWanted(); auto r = getLocalBounds().reduced (8, 4); grid = r.removeFromTop (24 + 22 + rowsShown * rowH2 + rowH2 + 4); this->bar.setBounds (r.removeFromTop (15).withTrimmedRight (sceneW + 6)); r.removeFromTop (3); auto bar = r.removeFromTop (34).withTrimmedBottom (6); run.setBounds (bar.removeFromLeft (140)); bar.removeFromLeft (4); stop.setBounds (bar.removeFromLeft (56)); bar.removeFromLeft (4); when.setBounds (bar.removeFromLeft (140)); bar.removeFromLeft (4); after.setBounds (bar.removeFromLeft (156)); bar.removeFromLeft (4); examples.setBounds (bar.removeFromLeft (90));
+    rowsShown = rowsWanted(); auto r = getLocalBounds().reduced (8, 4); grid = r.removeFromTop (24 + 22 + rowsShown * rowH2 + rowH2 + 4); this->bar.setBounds (r.removeFromTop (15).withTrimmedRight (sceneW + 6)); r.removeFromTop (3); auto bar = r.removeFromTop (34).withTrimmedBottom (6); run.setBounds (bar.removeFromLeft (140)); bar.removeFromLeft (4); stop.setBounds (bar.removeFromLeft (56)); bar.removeFromLeft (4); when.setBounds (bar.removeFromLeft (140)); bar.removeFromLeft (4); after.setBounds (bar.removeFromLeft (156)); bar.removeFromLeft (4); examples.setBounds (bar.removeFromLeft (90)); bar.removeFromLeft (4 + langWide (p.song().codeOf (ch).lang[(size_t) std::max (0, row)]) + 14); insts.setBounds (bar.removeFromLeft (100));
     close.setBounds (bar.removeFromRight (128)); bar.removeFromRight (4); power.setBounds (bar.removeFromRight (160)); auto l = r.removeFromBottom (std::max (110, r.getHeight() * 3 / 10)); r.removeFromBottom (5); for (auto* c : { &scBox, &csBox, &ckBox }) c->setBounds (r); if (pane) pane->setBounds (r); log.setBounds (l);
 }
 void CodeView::paint (juce::Graphics& g)
@@ -185,7 +186,7 @@ void CodeView::paint (juce::Graphics& g)
             for (size_t k = first; k < hits.size(); ++k) hits[k].r = hits[k].r.getIntersection (area);
         }
     }
-    auto q = grid.withLeft (grid.getRight() - sceneW); cell (q.removeFromTop (24), "Scenes", col::panel, col::dim, true); q.removeFromTop (22);
+    auto q = grid.withLeft (grid.getRight() - sceneW); cell (q.removeFromTop (24), "Scenes", col::panel, col::dim, true); { const auto b = q.removeFromTop (22); cell (b, "+ Channel", col::raised, col::text); hits.push_back ({ b, 0, -1, addChannel }); }
     { int most = 0; for (int i = 0; i < n; ++i) { int k = 0; for (int r : s.codeOf (channelAt (i)).blocks()) k += ! isFxRow (r); most = std::max (most, k); } auto z = q.removeFromTop ((rowsShown - 1) * rowH2); for (int k = std::min (scrollY, std::max (0, most - rowsShown + 1)); k < most && z.getHeight() >= rowH2; ++k) { auto b = z.removeFromTop (rowH2); cell (b, "Scene " + String (k + 1) + "  " + String::charToString (0x25b6), col::raised, col::text); hits.push_back ({ b, 0, k, scene }); } }
     { auto b = q.removeFromTop (rowH2); const bool on = p.anyCodeRecording(); cell (b, on ? "Stop recording" : "Rec all code", on ? col::rec : col::raised, on ? col::bg : col::text); hits.push_back ({ b, 0, 0, tapeAll }); }
     auto b = q.removeFromTop (rowH2).withTrimmedTop (3); cell (b, "Stop all code", col::raised, col::text); hits.push_back ({ b, 0, 0, stopAll });
@@ -199,6 +200,11 @@ void CodeView::mouseDown (const juce::MouseEvent& e)
         case addTo: return addMenu (h.channel, h.at); case remove: { store(); loaded = false; p.removeBlock (h.channel, h.row); open (h.channel, -1); return; }
         case pick: open (h.channel, h.row); dragCh = -1; if (h.row >= 0) { focus(); if (p.song().codeOf (h.channel).text[(size_t) h.row].containsNonWhitespaceChars()) { dragCh = h.channel; dragRow = h.row; } } return;
         case outTo: outMenu (h.channel); return;
+        case addChannel:
+        {
+            store(); const int t = p.addTrack ((int) p.song().layout.size()); if (t < 0) { tell ("No more channels", "A song can have " + String (kTracks) + " tracks."); return; }
+            open (t, -1); const int seen = grid.getWidth() - sceneW - 6, left = p.song().posOf (t) * colW; scrollX = std::max (0, std::max (left + colW * 2 - seen, std::min (scrollX, left))); repaint(); return; // with the master beside it
+        }
         case launch: store(); if (p.song().codeOf (h.channel).text[(size_t) h.row].containsNonWhitespaceChars()) p.launchCode (h.channel, h.row); else open (h.channel, h.row); return;
         case halt: if (h.row >= 0) p.stopCode (h.channel, h.row); else for (int r = 0; r < kClips; ++r) if (p.song().codeOf (h.channel).runs (r) || p.code.cells[(size_t) h.channel][(size_t) r] == CodeBridge::playing) p.stopCode (h.channel, r); return;
         case tape: store(); if (const auto why = p.recordCode (h.channel, h.row); why.isNotEmpty()) tell ("Nothing to record", why); return;
@@ -254,11 +260,16 @@ void CodeView::samples()
         { "Random bass walk", "// random walk\nPbind(\\instrument, \\cc_bass, \\scale, Scale.minor, \\octave, 3,\n\t\\degree, Pbrown(-3, 7, 2),\n\t\\dur, Prand([0.25, 0.5], inf), \\amp, 0.35)", false },
         { "Slow chords", "// slow chords\nPbind(\\instrument, \\cc_pad, \\scale, Scale.minor, \\octave, 4,\n\t\\degree, Pseq([[0, 2, 4, 6], [5, 7, 9, 11]], inf),\n\t\\dur, 8, \\legato, 0.9, \\amp, 0.08)", false },
         { "Drone (a synth function)", "// drone\n{\n\tvar f = 55 * [1, 1.005];\n\tLPF.ar(Saw.ar(f), SinOsc.kr(0.1).exprange(200, 1200)) * 0.12\n}", false },
-        { "Drum rack beat", "// pads\nPpar([\n\tPbind(\\type, \\pad, \\dur, 0.25,\n\t\t\\pad, Pseq([1,Rest(),Rest(),1, 2,Rest(),1,Rest(), Rest(),Rest(),1,Rest(), 2,Rest(),Rest(),3], inf),\n\t\t\\velocity, 110),\n\tPbind(\\type, \\pad, \\dur, 0.5, \\pad, Pwrand([5, 7], [0.85, 0.15], inf),\n\t\t\\velocity, Pwhite(50, 100))\n])", false },
-        { "Reverb", "// reverb\n{ |in| FreeVerb2.ar(in[0], in[1], 0.4, 0.8, 0.4) }", true }, { "Tremolo in time", "// tremolo\n{ |in| in * LFPulse.kr(~clock.tempo * 4, 0, 0.5).lag(0.005) }", true }, { "Filter that listens to another block", "// listener\n// follows a value that another block sends: try Conductor, a ChucK instrument, on any channel\n{ |in| RLPF.ar(in, ~get.(\\sweep, 800).lag(0.05), 0.25) * 0.7 }", true }, { "Spectral freeze", "// smear\n{ |in|\n\tvar chain = FFT(LocalBuf(2048 ! 2), in);\n\tchain = PV_MagSmear(chain, 12);\n\tIFFT(chain) * 0.7 + (in * 0.3)\n}", true } };
+        { "Drum rack beat", "// pads\nPpar([\n\tPbind(\\type, \\pad, \\dur, 0.25,\n\t\t\\pad, Pseq([1,Rest(),Rest(),1, 2,Rest(),1,Rest(), Rest(),Rest(),1,Rest(), 2,Rest(),Rest(),3], inf),\n\t\t\\velocity, 110),\n\tPbind(\\type, \\pad, \\dur, 0.5, \\pad, Pwrand([5, 7], [0.85, 0.15], inf),\n\t\t\\velocity, Pwhite(50, 100))\n])", false } };
     if (native()) { PopupMenu q; const auto* l = patchLanguage (shown == 1 ? "cs" : shown == 2 ? "ck" : "pd"); const bool f = isFxRow (row); q.addSectionHeader (l->name + (f ? ": effects" : ": instruments")); for (auto& e : l->blocks()) if (e.effect == f) q.addItem (e.name, [this, e] { p.setCodeText (ch, row, e.text); p.nameBlock (ch, row, e.name); showBlock(); focus(); }); return q.showMenuAsync (PopupMenu::Options().withTargetComponent (examples)); }
     PopupMenu m; const bool fx = isFxRow (row); m.addSectionHeader (fx ? "Code for this effect" : "Code for this instrument");
     auto put = [this] (String c) { return [this, c] { box->loadContent (c); store(); focus(); }; }; for (auto& e : es) if (e.fx == fx) m.addItem (e.name, put (e.code));
+    if (fx) { m.addItem ("Your own effect, to start from", put (kOwnEffect)); String was; for (auto& e : scEffects()) { if (e.group != was) m.addSectionHeader (was = e.group); m.addItem (e.name, put (e.code)); } }
+    if (! fx)
+    {
+        m.addSeparator(); m.addItem ("Your own instrument, to start from", put (kOwnInstrument)); std::map<String, PopupMenu> banks; const auto& l = synthLibrary(); for (int k = 0; k < (int) l.size(); ++k) if (const auto& s = l[(size_t) k]; ! s.hidden && ! s.user && libraryCode (s.name).isNotEmpty()) banks[s.bank.substring (0, 1).toUpperCase() + s.bank.substring (1)].addItem (s.label, [this, k] { box->loadContent (libraryBlock (k)); store(); focus(); });
+        PopupMenu lib; for (auto& [n, q] : banks) lib.addSubMenu (n, q); m.addSubMenu ("Library instruments, with their code", lib);
+    }
     if (! fx) { m.addSeparator(); PopupMenu mine; int n = 0; for (auto& i : p.song().instruments) if (i && i->sample) { String k; for (auto c : i->name.toStdString()) k += std::isalnum ((unsigned char) c) ? c : '_'; if (k.isEmpty() || ! std::isalpha ((unsigned char) k[0])) k = "s" + k; k = k.substring (0, 1).toLowerCase() + k.substring (1); const int sl = (int) i->slices.size(); const double beats = std::max (1.0, std::pow (2.0, std::round (std::log2 (std::max (1.0, i->sample->length() / i->sample->rate * p.song().bpm / 60))))); ++n;
         mine.addItem (i->name, put (sl > 1 ? "// " + i->name + " chop\nPbind(\\type, \\sample, \\sample, \\" + k + ",\n\t\\slice, Pseq((0.." + String (sl - 1) + "), inf),\n\t\\loopBeats, " + String ((int) beats) + ", \\dur, " + String (std::max (0.125, std::round (beats / sl * 8) / 8)) + ", \\amp, 0.6)" : "// " + i->name + " loop\nPbind(\\type, \\sample, \\sample, \\" + k + ",\n\t\\loopBeats, " + String ((int) beats) + ", \\dur, " + String ((int) beats) + ", \\amp, 0.6)")); } m.addSubMenu ("Play one of your samples", mine, n > 0); }
     m.showMenuAsync (PopupMenu::Options().withTargetComponent (examples));

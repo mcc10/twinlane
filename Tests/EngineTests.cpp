@@ -13,6 +13,7 @@
 #include "../Source/SampleEdit.h"
 #include "../Source/DrumGizmo.h"
 #include "../Source/SynthLibrary.h"
+#include "../Source/ClipEdit.h"
 #include <thread>
 #include <chrono>
 #include <iostream>
@@ -43,6 +44,77 @@ struct Rig
         }
     }
 };
+
+// Twinlanes that follow the tempo, stay the same, or run at their own fraction of it; and what can be done to their clips.
+static void testTwins()
+{
+    std::cout << "Twinlanes: time\n"; const double sr = 48000; auto tone = [&] (double hz, int n) { auto d = std::make_shared<SampleData>(); d->rate = sr; d->audio.setSize (1, n); for (int i = 0; i < n; ++i) d->audio.setSample (0, i, (float) (0.5 * std::sin (i * hz / sr * 6.283185307179586))); d->buildPeaks(); return SamplePtr (d); };
+    auto song = [&] (SamplePtr d, int stretch, double at = 0) { auto s = std::make_shared<Song>(); s->bpm = 120; s->lpb = 4; s->layout = { 0 }; s->tracks[0].stretch = stretch; auto p = std::make_shared<Pattern> (32); Clip c; c.sample = d; c.length = d->length(); c.samplesPerLine = 6000 * d->rate / sr; c.startLine = at; p->tracks[0].clips = { c }; s->patterns = { p }; s->order = { 0 }; settleTwins (*s); return s; };
+    auto play = [&] (std::shared_ptr<Song> s, double seconds) { settleTwins (*s); return renderOffline (s, sr, false, 0, (juce::int64) (seconds * sr)); };
+    auto pitch = [&] (const juce::AudioBuffer<float>& b, int a, int n) { int up = 0; double first = -1, last = 0; for (int i = a + 1; i < a + n; ++i) { const float x = b.getSample (0, i - 1), y = b.getSample (0, i); if (x < 0 && y >= 0) { last = i - 1 + x / (x - y); if (first < 0) first = last; else ++up; } } return up / std::max (1.0, last - first) * sr; };
+    auto level = [] (const juce::AudioBuffer<float>& b, int a, int n) { return b.getRMSLevel (0, a, n); };
+    auto evenly = [&] (const juce::AudioBuffer<float>& b, int a, int n) { float lo = 9, hi = 0; for (int i = a; i + 1200 <= a + n; i += 600) { const float v = b.getRMSLevel (0, i, 1200); lo = std::min (lo, v); hi = std::max (hi, v); } return lo / hi; };
+    const auto a440 = tone (440, 96000); const float full = 0.3536f * 0.8f; juce::ignoreUnused (full);
+    auto asIs = play (song (a440, stTape), 2); const float ref = level (asIs, 4000, 80000);
+    for (int k : { (int) stSmooth, (int) stDrums }) { auto x = play (song (a440, k), 2); float d = 0; for (int i = 0; i < 95000; ++i) d = std::max (d, std::abs (x.getSample (0, i) - asIs.getSample (0, i))); CHECK (d < 1.0e-6f); } // at its own tempo nothing touches it
+    for (double bpm : { 60.0, 97.0, 133.0, 200.0 })
+    {
+        auto s = song (a440, stSmooth); s->bpm = bpm; const int n = (int) (96000 * 120 / bpm); auto x = play (s, n / sr + 0.5); const double hz = pitch (x, 6000, n - 12000); const float v = level (x, 6000, n - 12000) / ref, even = evenly (x, 3000, n - 6000), after = level (x, n + 200, 10000);
+        auto t = song (a440, stTape); t->bpm = bpm; const double tape = pitch (play (t, n / sr), 6000, n - 12000); std::cout << "        " << bpm << " bpm: " << hz << " Hz, level " << v << ", evenness " << even << ", after its end " << after << "; like tape " << tape << " Hz\n"; CHECK (std::abs (hz - 440) < 1.5 && v > 0.8f && v < 1.2f && even > 0.6f && after < 1.0e-5f && std::abs (tape - 440 * bpm / 120) < 0.5);
+    }
+    { auto s = song (a440, stSmooth); auto p = std::make_shared<Pattern> (*s->patterns[0]); p->tracks[0].clips[0].pitch = 7; s->patterns[0] = p; CHECK_NEAR (pitch (play (s, 2), 6000, 80000), 440 * std::pow (2, 7 / 12.0), 2); }
+    { // stays the same: begins on its line, and is the recording itself
+        auto s = song (a440, stSmooth, 4); s->tracks[0].twinStay = true; settleTwins (*s); s->bpm = 90; auto x = play (s, 3); float d = 0; for (int i = 200; i < 95000; ++i) d = std::max (d, std::abs (x.getSample (0, 32000 + i) - asIs.getSample (0, i))); std::cout << "        stays the same: off by " << d << ", ends at line " << s->patterns[0]->tracks[0].clips[0].endLine() << "\n"; CHECK (d < 1.0e-4f && level (x, 0, 31990) < 1.0e-6f && std::abs (s->patterns[0]->tracks[0].clips[0].endLine() - 16) < 1.0e-6);
+        s->tracks[0].twinOwn = true; s->tracks[0].twinNum = 3; s->tracks[0].twinDen = 2; x = play (s, 3); CHECK_NEAR (pitch (x, 27000, 50000), 440, 1.5); // 3:2 as fast, the pitch kept
+        CHECK (level (x, 21333 + 65000, 20000) < 1.0e-5f && level (x, 21333 + 55000, 6000) > ref * 0.7f); s->tracks[0].stretch = stTape; CHECK_NEAR (pitch (play (s, 3), 27000, 50000), 660, 1); s->bpm = 140; CHECK_NEAR (pitch (play (s, 3), 27000, 50000), 660, 1);
+    }
+    { // drums: the hits stay hits and land where they belong
+        auto d = std::make_shared<SampleData>(); d->rate = sr; d->audio.setSize (2, 96000); for (int i = 0; i < 96000; ++i) { const int k = i % 12000; const float v = (float) (std::exp (-k / 2500.0) * std::sin (k * 0.05) * 0.8); d->audio.setSample (0, i, v); d->audio.setSample (1, i, v); } d->buildPeaks();
+        for (double bpm : { 80.0, 100.0, 150.0, 220.0 }) for (int k : { (int) stDrums, (int) stSmooth })
+        {
+            auto s = song (d, k); s->bpm = bpm; const double gap = 12000 * 120 / bpm; auto x = play (s, 1.8 * 120 / bpm); int worst = 0; float weakest = 9; for (int h = 0; h < 7; ++h) { const int at = (int) (h * gap); float top = 0; int when = -1; for (int i = std::max (0, at - 1500); i < at + 2000; ++i) { const float v = std::abs (x.getSample (0, i)); if (v > 0.25f && when < 0) when = i; top = std::max (top, v); } worst = std::max (worst, when < 0 ? 9999 : std::abs (when - at)); weakest = std::min (weakest, top); }
+            std::cout << "        " << bpm << " bpm, " << (k == stDrums ? "for drums" : "smooth") << ": hits at most " << worst << " samples off, the weakest " << weakest << "\n"; if (k == stDrums) CHECK (worst < 150 && weakest > 0.55f);
+        }
+    }
+    { // on its own fraction the twinlane has its own playhead, and starts again with the pattern
+        auto s = song (tone (440, 24000), stTape); s->tracks[0].twinOwn = true; s->tracks[0].twinDen = 2; auto p = std::make_shared<Pattern> (*s->patterns[0]); p->resize (8); s->patterns[0] = p; auto x = play (s, 3); CHECK_NEAR (pitch (x, 3000, 40000), 220, 1); CHECK_NEAR (pitch (x, 51000, 40000), 220, 1); s->tracks[0].twinDen = 1; s->tracks[0].twinNum = 2; x = play (s, 2); CHECK_NEAR (pitch (x, 1000, 10000), 880, 3); CHECK (level (x, 13000, 10000) < 1.0e-5f && level (x, 25000, 10000) > 0.2f); // twice round in one pattern
+    }
+    { // a clip that runs on past its pattern is one unbroken sound, also when it is stretched
+        auto s = song (tone (440, 240000), stSmooth); s->tracks[0].overflow = ovSend; auto p = std::make_shared<Pattern> (*s->patterns[0]); p->resize (16); auto q = std::make_shared<Pattern> (16); s->patterns = { p, q, q }; s->order = { 0, 1, 2 }; s->bpm = 100; settleTwins (*s); auto x = renderOffline (s, sr, true, 0, (juce::int64) (sr * 5.5)); const float even = evenly (x, 3000, 250000); std::cout << "        across two patterns: evenness " << even << "\n"; CHECK (even > 0.7f && std::abs (pitch (x, 3000, 250000) - 440) < 1);
+    }
+    { // the tempo moves while it plays
+        auto e = std::make_unique<Engine>(); e->prepare (sr, 256); auto s = song (a440, stSmooth); auto set = [&] (double bpm) { auto z = std::make_shared<Song> (*s); z->bpm = bpm; settleTwins (*z); e->setSong (z); }; set (120); juce::AudioBuffer<float> all (2, 96000), in (0, 256); juce::MidiBuffer none; e->play(); for (int i = 0; i + 256 <= 96000; i += 256) { set (120 - 40.0 * i / 96000); juce::AudioBuffer<float> v (all.getArrayOfWritePointers(), 2, i, 256); e->process (v, in, none, {}); }
+        const float even = evenly (all, 3000, 88000); std::cout << "        while the tempo falls from 120 to 80: " << pitch (all, 9000, 80000) << " Hz, evenness " << even << "\n"; CHECK (std::abs (pitch (all, 9000, 80000) - 440) < 3 && even > 0.5f);
+    }
+    { // how much work it is
+        auto s = song (a440, stSmooth); auto p = std::make_shared<Pattern> (*s->patterns[0]); s->layout.clear(); for (int t = 0; t < 8; ++t) { s->layout.push_back (t); s->tracks[(size_t) t].stretch = stSmooth; p->tracks[(size_t) t].clips = p->tracks[0].clips; } s->patterns[0] = p; s->bpm = 90; const auto t0 = std::chrono::steady_clock::now(); play (s, 2.5); std::cout << "        8 stretched clips take " << std::chrono::duration<double> (std::chrono::steady_clock::now() - t0).count() / 2.5 * 100 << "% of one core\n";
+    }
+    std::cout << "Twinlanes: editing\n";
+    {
+        auto s = song (a440, stSmooth, 4); Clip c = s->patterns[0]->tracks[0].clips[0]; CHECK (c.id > 0); Clip x = c; cutStart (x, 6); CHECK (x.startLine == 6 && x.offset == 12000 && x.length == 84000 && std::abs (x.endLine() - c.endLine()) < 1.0e-6); cutStart (x, 1); CHECK (x.startLine == 4 && x.offset == 0 && x.length == 96000); cutEnd (x, 10); CHECK (x.length == 36000 && std::abs (x.endLine() - 10) < 1.0e-6); cutEnd (x, 99); CHECK (x.length == 96000);
+        Clip a, b; CHECK (splitClip (c, 9, a, b) && a.length == 30000 && b.offset == 30000 && b.startLine == 9 && std::abs (b.endLine() - c.endLine()) < 1.0e-6); CHECK (joinClips (a, b) && a.length == c.length); CHECK (! splitClip (c, 3, a, b));
+        x = c; stretchClip (x, 12); CHECK (std::abs (x.endLine() - 12) < 1.0e-6 && std::abs (clipSpeed (x, *s, 0) - 2) < 1.0e-6); setClipSpeed (x, *s, 0, 1); CHECK (std::abs (x.endLine() - 20) < 1.0e-6); x.fadeIn = 1000; x.fadeOut = 2000; cutEnd (x, 8); turnClip (x); CHECK (x.offset == 72000 && x.length == 24000 && x.fadeIn == 2000 && x.fadeOut == 1000 && std::abs (x.sample->audio.getSample (0, 72000 + 10) - c.sample->audio.getSample (0, 24000 - 11)) < 1.0e-6f);
+        x = c; levelClip (x, 1); CHECK (std::abs (x.gain - 2) < 0.01f); x = c; x.fadeIn = 24000; CHECK (clipGain (x, 0) < 0.01f && std::abs (clipGain (x, 12000) - 0.7071f) < 0.001f && clipGain (x, 30000) == 1.0f); s->tracks[1].num = 2; clipToTrack (x, *s, 0, 1); CHECK (std::abs (clipSpeed (x, *s, 1) - 1) < 1.0e-9 && std::abs (x.endLine() - 36) < 1.0e-6);
+        s->tracks[0].twinStay = true; s->tracks[0].twinOwn = true; s->tracks[0].twinNum = 5; s->tracks[0].twinDen = 4; s->tracks[0].stretch = stDrums; auto p = std::make_shared<Pattern> (*s->patterns[0]); auto& q = p->tracks[0].clips[0]; q.pitch = -3; q.fadeIn = 77; q.fadeOut = 88; q.mute = true; s->patterns[0] = p; settleTwins (*s); juce::MemoryOutputStream o; saveSong (*s, o); juce::MemoryInputStream i (o.getData(), o.getDataSize(), false); auto z = loadSong (i); const auto& w = z->patterns[0]->tracks[0].clips[0]; const auto& u = z->tracks[0];
+        CHECK (u.twinStay && u.twinOwn && u.twinNum == 5 && u.twinDen == 4 && u.stretch == stDrums && w.pitch == -3 && w.fadeIn == 77 && w.fadeOut == 88 && w.mute && std::abs (w.speed - s->patterns[0]->tracks[0].clips[0].speed) < 1.0e-9); CHECK (level (play (z, 1), 0, 48000) < 1.0e-6f); // it is muted
+        auto two = std::make_shared<Song> (*s); auto pp = std::make_shared<Pattern> (*p); pp->tracks[1].clips = pp->tracks[0].clips; two->patterns[0] = pp; two->layout = { 0, 1 }; settleTwins (*two); CHECK (two->patterns[0]->tracks[0].clips[0].id != two->patterns[0]->tracks[1].clips[0].id);
+    }
+}
+
+// Every piece of SuperCollider in the guides and the Examples menu, through the real program.
+static void testGuides()
+{
+    std::cout << "SuperCollider in the guides\n"; const double sr = 48000; if (! CodeBridge::findLanguage().existsAsFile()) { std::cout << "        not installed here: skipped\n"; return; }
+    auto s = std::make_shared<Song>(); s->bpm = 120; s->lpb = 4; s->layout = { 0 }; auto own = std::make_unique<Engine>(); auto& e = *own; e.prepare (sr, 256); e.setSong (s); juce::MidiBuffer none; std::vector<float> l; const auto t0 = std::chrono::steady_clock::now(); long done = 0; CodeBridge b (e);
+    auto until = [&] (double seconds, std::function<bool()> stop = {}) { const long end = done + (long) (seconds * sr); while (done < end) { juce::AudioBuffer<float> o (2, 256), in (2, 256); in.clear(); e.process (o, in, none, {}); for (int i = 0; i < 256; ++i) l.push_back (std::max (std::abs (o.getSample (0, i)), std::abs (o.getSample (1, i)))); done += 256; b.poll(); if (stop && stop()) return true; std::this_thread::sleep_until (t0 + std::chrono::duration_cast<std::chrono::steady_clock::duration> (std::chrono::duration<double> ((double) done / sr))); } return ! stop; };
+    b.start (sr); if (! until (90, [&] { return b.state == CodeBridge::ready; })) { CHECK (false); return; }
+    auto top = [&] { float v = 0; for (float x : l) v = std::max (v, x); return v; }; auto judge = [&] (const juce::String& name, int row, float least) { const bool plays = until (4, [&] { return b.cells[0][(size_t) row] == CodeBridge::playing || b.cells[0][(size_t) row] == CodeBridge::broken; }) && b.cells[0][(size_t) row] == CodeBridge::playing; l.clear(); until (1.3); const float v = top(); const bool ok = plays && v > least && v < 1.5f; failures += ! ok; std::cout << (ok ? "  ok    " : "  FAIL  ") << name << "  peak " << v << "\n"; if (! ok) std::cout << b.log.substring (std::max (0, b.log.length() - 500)) << "\n"; };
+    b.run (0, 0, kOwnInstrument); judge ("Your own instrument", 0, 0.02f); b.run (0, 0, "Pbind(\\instrument, \\cc_bass, \\degree, Pseq([0, 4], inf), \\dur, 0.25, \\amp, 0.5)"); until (1.5);
+    b.run (0, kFxRow, kOwnEffect); judge ("Your own effect", kFxRow, 0.02f); for (auto& x : scEffects()) { b.run (0, kFxRow, x.code); judge (x.name, kFxRow, 0.02f); } b.stop (0, kFxRow);
+    b.stop (0, 0); until (0.5); auto alone = [&] (const juce::String& name, const juce::String& t) { b.eval (t); until (1); l.clear(); until (0.8); const float v = top(); const bool ok = v > 0.01f && v < 1.5f; failures += ! ok; std::cout << (ok ? "  ok    Run: " : "  FAIL  Run: ") << name << "  peak " << v << "\n"; if (! ok) std::cout << b.log.substring (std::max (0, b.log.length() - 500)) << "\n"; b.eval ("CmdPeriod.run"); until (0.5); };
+    alone ("Your own instrument", tryInstrument (kOwnInstrument)); alone ("Your own effect", tryEffect (kOwnEffect)); for (auto& x : scEffects()) alone (x.name, tryEffect (x.code));
+    for (int k = 0; k < (int) synthLibrary().size(); ++k) if (const auto t = libraryBlock (k); t.isNotEmpty()) { b.stop (0, 0); until (0.3); b.run (0, 0, t); judge (synthLibrary()[(size_t) k].label, 0, 0.004f); }
+}
 
 // With SuperCollider installed: plays real code through the built-in server, in real time.
 static void testCode()
@@ -161,6 +233,15 @@ static void testCode()
         b.run (0, 0, "~mine = Synth(\\cc_pad, [\\freq, 200, \\amp, 0.3]); ~b = (quit: { 1 });"); until (1.2); clear(); until (0.4); CHECK (b.cells[0][0] == CodeBridge::playing && b.loose[0] && rms (0, 12000) > 0.01);
         b.eval ("CmdPeriod.run"); until (0.8); clear(); until (0.4); CHECK (rms (0, 12000) < 0.001 && ! b.loose[0] && b.cells[0][0] == CodeBridge::stopped);
         b.run (0, 0, "3 + 4"); until (0.8); CHECK (b.cells[0][0] == CodeBridge::broken); b.run (0, 0, "Pbind(\\instrument, \\cc_bass, \\amp, 0.3)"); until (1.5); CHECK (b.cells[0][0] == CodeBridge::playing && ! b.loose[1]); b.stop (0, 0); b.loose.fill (false); until (0.4);
+    }
+    { // the ways people write a first sound: every one has to start, and end with Stop and with the song's own Stop
+        std::printf ("Sounds that are told to play\n"); auto q = std::make_shared<Song>(); q->bpm = 120; q->lpb = 4; q->layout = { 0, 1 }; e.setSong (q); until (0.3); auto sound = [&] (double wait) { until (wait); clear(); until (0.3); return rms (0, 12000); };
+        for (const char* t : { "{ Saw.ar(440) }.play", "(\n{ Saw.ar(440) }.play\n)", "(Saw.ar(440)).play", "( Saw.ar(440).play )", "{ Saw.ar(440) }.play;", "{ Saw.ar(440, 0.3) ! 2 }.play()", "Saw.ar(440)", "(\nPbind(\\instrument, \\cc_bass, \\dur, 0.25, \\amp, 0.4).play;\n)", "x = { Saw.ar(440) }.play; x", "fork { loop { (instrument: \\cc_bass, amp: 0.4, sustain: 0.2).play; 0.25.wait } }", "Synth(\\cc_pad, [\\freq, 200, \\amp, 0.3])" })
+        {
+            b.run (0, 0, t); const double on = sound (1.0); b.stop (0, 0); const double off = sound (0.7); b.run (0, 0, t); const double again = sound (1.0); e.play(); const double song = sound (1.6); e.stop(); const double silent = sound (0.7); e.play(); const double back = sound (2.8); e.stop(); until (0.3); b.stop (0, 0); const double end = sound (0.6); const bool ok = on > 0.01 && off < 1.0e-4 && again > 0.01 && std::abs (again / on - 1) < 0.35 && song > 0.01 && silent < 1.0e-4 && back > 0.01 && end < 1.0e-4; failures += ! ok;
+            std::cout << (ok ? "  ok    " : "  FAIL  ") << juce::String (t).replace ("\n", " ") << "\n        on " << on << ", off " << off << ", on again " << again << ", with the song " << song << ", song stopped " << silent << ", song again " << back << ", off " << end << "\n";
+        }
+        b.loose.fill (false);
     }
     { // a strip whose clips play through another track: heard there, moved while it plays, and back
         std::printf ("A strip playing through another track\n"); e.recording = false; e.armed[0] = false; e.stop(); until (0.4); for (int mode : { 0, 1 })
@@ -760,9 +841,11 @@ int main (int argc, char** argv)
     if (argc > 1 && juce::String (argv[1]) == "--measure") return measureLibrary (argc > 2 ? juce::String (argv[2]).getIntValue() : 0, argc > 3 ? juce::String (argv[3]).getIntValue() : 9999);
     if (argc > 2 && juce::String (argv[1]) == "--run") return runFile (juce::StringArray (argv + 2, argc - 2));
     std::cout << std::unitbuf; // so a crash does not swallow what came before it
+    if (argc > 1 && juce::String (argv[1]) == "--twins") { testTwins(); std::cout << (failures ? "FAILURES" : "All passed") << "\n"; return failures; }
+    if (argc > 1 && juce::String (argv[1]) == "--guides") { testGuides(); std::cout << (failures ? "FAILURES" : "All passed") << "\n"; return failures; }
     if (argc > 1 && juce::String (argv[1]) == "--code") { testCode(); std::cout << (failures ? "FAILURES" : "All passed") << "\n"; return failures; }
     const double sr = 48000; // 120 bpm, 4 lines per beat -> 6000 samples per line
-    testSampleEdit(); testChords(); testArp(); testLimits(); testTune(); testRun(); testCues(); testLfo(); testDrumGizmo(); testStereoKit(); testScore(); testPads(); testPlugins();
+    testSampleEdit(); testChords(); testArp(); testLimits(); testTune(); testRun(); testCues(); testLfo(); testDrumGizmo(); testStereoKit(); testScore(); testPads(); testTwins(); testPlugins();
     std::cout << "Names, hints and help for code\n";
     {
         auto n = Symbols::read ("C Object\t\nS new\tmaxSize = 0\nC UGen\tObject\nM lpf\tfreq = 440, rq = 1\nM range\tlo = 0, hi = 1\nC SinOsc\tUGen\nS ar\tfreq = 440, phase = 0, mul = 1, add = 0\nS kr\tfreq = 440, phase = 0, mul = 1, add = 0\nC Saw\tUGen\nS ar\tfreq = 440, mul = 1, add = 0\nC Synth\tObject\nS new\tdefName, args, target, addAction = 'addToHead'\n");

@@ -153,7 +153,17 @@ struct Clip
         return origin + lo->line + (frame - lo->frame) * (hi->line - lo->line) / std::max (1.0e-9, hi->frame - lo->frame);
     }
     double endLine() const { return lineAt (offset + length); }
+
+    // How it is edited. The fades are in frames of the file.
+    int fadeIn = 0, fadeOut = 0;
+    float pitch = 0;        // semitones; the length stays as it is
+    bool mute = false;
+    int id = 0;             // for the selection on the screen; every clip gets its own (see settleTwins)
+    double speed = 0;       // on a twinlane that stays the same whatever the tempo: how fast it plays, 1 = as recorded. 0 = not on such a lane
 };
+
+// What happens to audio when it has to play faster or slower than it was recorded.
+enum { stTape, stSmooth, stDrums, kStretches };
 
 struct Point { double line = 0; float v = 0; };
 using Curve = std::vector<Point>;
@@ -423,6 +433,13 @@ struct Track
     struct Part { int as = 0, tuning = 0; juce::String strings; } part; // how it is written in sheet music (see Score.h); strings: a tuning of your own
     std::array<FxChain, kPaths> fx;
     double ratio (double masterBpm) const { return ownBpm ? bpm / masterBpm : (double) num / den; }
+
+    // The twinlane's own clock. It goes along with the notes, or at its own fraction of the song's tempo.
+    bool twinOwn = false; int twinNum = 1, twinDen = 1;
+    bool twinStay = false;  // clips begin on their lines, and play at their own speed whatever the tempo does
+    int stretch = stTape;
+    double twinPart() const { return twinOwn ? (double) twinNum / twinDen : 1.0; }
+    double twinRatio (double masterBpm) const; // lines of the twinlane for each line of the song
 };
 
 // How many note columns a track needs for what is written in it: up to the last one that holds anything, in any pattern.
@@ -430,6 +447,8 @@ inline int columnsUsed (const std::vector<PatternPtr>& patterns, int track)
 {
     int n = 1; for (auto& q : patterns) for (int l = 0; l < q->lines; ++l) for (int c = n; c < kCols; ++c) if (! q->tracks[(size_t) track].cell (l, c).empty()) n = c + 1; return n;
 }
+
+inline double Track::twinRatio (double masterBpm) const { return twinOwn ? twinPart() : ratio (masterBpm) * tempoScale (params[pTempo]); }
 
 // Which slice a key plays. The first is on the lowest pad (note 36) and again on every C that has room for all of them after it, so that they are
 // under your hands in any octave; past the last one they start over.
@@ -559,7 +578,7 @@ struct Song
     }
     void resetTrack (int t)
     {
-        tracks[(size_t) t] = {}; tracks[(size_t) t].name = "Track " + juce::String (t + 1); tracks[(size_t) t].overflow = ovSend;
+        tracks[(size_t) t] = {}; tracks[(size_t) t].name = "Track " + juce::String (t + 1); tracks[(size_t) t].overflow = ovSend; tracks[(size_t) t].stretch = stSmooth;
         for (int p = 0; p < kParams; ++p) tracks[(size_t) t].params[(size_t) p] = paramDefault (p);
         for (auto& p : patterns) { auto n = std::make_shared<Pattern> (*p); n->tracks[(size_t) t] = PatternTrack(); n->resize (n->lines); p = n; }
     }

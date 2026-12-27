@@ -18,6 +18,10 @@ std::vector<LibSynth>& synthStore();                  // the same list, to add y
 juce::String& userSynthFolder();
 int librarySynth (const juce::String& name);          // -1 if there is none
 InstPtr makeLibrary (int index);
+juce::String libraryCode (const juce::String& name);  // its SynthDef as written, or nothing
+juce::String libraryBlock (int index);                // a block of code that defines it and plays a phrase on it
+struct ScEffect { juce::String name, group, about, code; }; const std::vector<ScEffect>& scEffects(); extern const char* const kOwnEffect; juce::String tryEffect (const juce::String& code), tryInstrument (const juce::String& code); /* the same as a line for a terminal, for the Run button of the guide */ // blocks that are effects
+extern const char* const kOwnInstrument;              // the same with a small one, to start from
 
 class LibraryHost : public SynthHost
 {

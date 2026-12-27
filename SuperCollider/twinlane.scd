@@ -6,7 +6,7 @@ var channels = 33, master = 32, fxRow = 12, beatsPerBar = 4;
 var outs = channels * 2, ins = outs + 2;                 // the first pair of inputs is the audio input
 var chans, shared = Environment.new, pool = IdentityDictionary.new, defCount = 0;
 var epoch = -1, running = false, quantBars = 1, masterGroup, options, tell, evalCode, make, prepare, start, launch;
-var setClock, portal, netOf, nets = IdentityDictionary.new, netSeen = Array.newClear(64), sendNet, getNet, dest, route, stop, applyFx, busOf, dryOf, makeGroups, regionOf, receive, cue, hush, hushes, busy = false, terms = IdentityDictionary.new, termGroup, evalIn, termsOff = 0, sortFx;
+var setClock, portal, netOf, nets = IdentityDictionary.new, netSeen = Array.newClear(64), sendNet, getNet, dest, route, stop, applyFx, busOf, dryOf, makeGroups, regionOf, receive, cue, hush, hushes, busy = false, terms = IdentityDictionary.new, termGroup, evalIn, termsOff = 0, sortFx, looses = IdentityDictionary.new, loosen, clipsOff = 0, unplayed, evalLoose;
 
 // Channel 32 is the master and sits on outputs 0 and 1, so a plain { }.play goes there.
 dest = { |c| chans[c][\to] ? c };                         // the channel a strip's clips play through
@@ -115,6 +115,16 @@ termGroup = { |c|
 	};
 	terms[c][0]
 };
+// The same for a clip that starts sounds by itself, such as x = Synth(\cc_pad): they go to its channel, and end when the clip does.
+loosen = { |c|
+	var kept, before = chans[0][\group];
+	if(looses[c].isNil) {
+		kept = Bus.audio(s, 2);
+		Synth(\tl_keep, [\bus, 0, \to, kept], before, \addBefore);
+		looses[c] = [Group.before(before), Synth(\tl_move, [\bus, 0, \kept, kept, \to, busOf.(dest.(c)), \open, 1 - clipsOff], before, \addBefore), kept];
+	};
+	looses[c][0]
+};
 evalIn = { |c, code|
 	var route = \TwinlaneRoute.asClass, was = TempoClock.default;
 	if(c == master or: { route.isNil }) { code.interpretPrint } {
@@ -124,7 +134,7 @@ evalIn = { |c, code|
 };
 
 makeGroups = {
-	var used = terms.keys.asArray; terms.do { |x| x[2].free }; terms.clear;
+	var used = terms.keys.asArray; terms.do { |x| x[2].free }; terms.clear; looses.do { |x| x[2].free }; looses.clear;
 	masterGroup = Group.tail(s.defaultGroup);
 	chans.do { |ch, c|
 		ch[\group] = if(c == master) { masterGroup } { Group.before(masterGroup) };
@@ -147,6 +157,7 @@ hush = { |which, on|
 		[a, if(atEnd) { Synth(\tl_hush, [\bus, bus, \kept, kept], after, \addAfter) } { Synth(\tl_hush, [\bus, bus, \kept, kept], after, \addBefore) }, kept]
 	};
 	if(which == 1) { termsOff = if(on) { 1 } { 0 }; terms.do { |x| x[1].set(\open, 1 - termsOff) } };
+	if(which == 0) { clipsOff = if(on) { 1 } { 0 }; looses.do { |x| x[1].set(\open, 1 - clipsOff) } };
 	if(on and: { hushes[which].isNil }) {
 		hushes[which] = if(which == 0) { chans.collect { |ch, c| put.(busOf.(c), ch[\src], ch[\src], true) } } { [put.(busOf.(master), s.defaultGroup, chans[0][\group], false)] };
 	};
@@ -155,21 +166,34 @@ hush = { |which, on|
 	};
 };
 
-evalCode = { |c, code|
-	var func, result, err;
+evalCode = { |c, code, group|
+	var func, result, err, route = \TwinlaneRoute.asClass, was = TempoClock.default;
 	func = code.compile;
 	if(func.isNil) { err = "Syntax error. The lines above say where" } {
+		if(group.notNil) { route !? { route.now = group }; TempoClock.default = chans[c][\clock] };
 		try { chans[c][\env].use { result = func.value } } { |e| err = e.errorString; e.reportError };
+		if(group.notNil) { route !? { route.now = nil }; TempoClock.default = was };
+		if(err.isNil and: { result.isKindOf(UGen) or: { result.isKindOf(Array) and: { result.size > 0 } and: { result.every(_.isKindOf(UGen)) } } }) { result = func };  // Saw.ar(440) without its braces
 	};
 	[result, err]
 };
 
+// Many examples end in .play. A clip is played by Twinlane, on the beat, so it leaves that off: this gives the code without it, or nil.
+unplayed = { |code|
+	var i = code.size - 1, rest;
+	while { i >= 0 and: { [$ , $;, $), Char.nl, Char.tab, Char.ret].includes(code[i]) } } { i = i - 1 };
+	rest = code.drop(i + 1);
+	if(i > 0 and: { code[i] == $( }) { rest = rest.drop(rest.indexOf($)) + 1); i = i - 1 };
+	if(i > 4 and: { code.copyRange(i - 4, i) == ".play" }) { code.keep(i - 4) ++ rest }
+};
+
 // Turns a clip's text into something that can start on a beat.
 prepare = { |c, code|
-	var ch = chans[c], res, err, name, nodes = s.nextNodeID, waits = TempoClock.default.queue.size, loose = false;
-	#res, err = evalCode.(c, code);
+	var ch = chans[c], res, err, name, group = loosen.(c), bare = unplayed.(code), nodes, waits, loose = false;
+	if(bare.notNil) { #res, err = evalCode.(c, bare, group); if(err.notNil or: { [Pattern, Function].any { |k| res.isKindOf(k) }.not }) { bare = nil } };
+	if(bare.isNil) { nodes = s.nextNodeID; waits = ch[\clock].queue.size; #res, err = evalCode.(c, code, group) } { nodes = s.nextNodeID; waits = 0 };
 	if(err.isNil and: { res.isKindOf(Pattern).not } and: { res.isKindOf(Function).not }) {   // did it start sounds by itself?
-		loose = (s.nextNodeID - nodes > 1) or: { TempoClock.default.queue.size > waits } or: { [Node, Stream, Clock].any { |k| res.isKindOf(k) } };
+		loose = (s.nextNodeID - nodes > 1) or: { ch[\clock].queue.size > waits } or: { [Node, Stream, Clock].any { |k| res.isKindOf(k) } };
 	};
 	if(err.isNil and: { res.isKindOf(Pattern).not } and: { res.isKindOf(Function).not }) {
 		err = "A clip must end in a pattern or a function. This one gave: " ++ res.class;
@@ -189,7 +213,7 @@ prepare = { |c, code|
 			}).add;
 		} { |e| err = e.errorString };
 	};
-	[res, name, err, loose]
+	[res, name, err, loose, code]
 };
 
 stop = { |c|
@@ -198,13 +222,14 @@ stop = { |c|
 	ch[\player] !? { ch[\player].stop };
 	ch[\synth] !? { ch[\synth].set(\tlgate, 0) };
 	ch[\player] = nil; ch[\synth] = nil;
+	looses[c] !? { looses[c][0].freeAll }; ch[\loose] !? { if(ch[\loose].isKindOf(Stream)) { ch[\loose].stop } }; ch[\loose] = nil;
 };
 
 // Sends a strip's clips through another channel, also while they play.
 route = { |c, to|
 	var ch = chans[c], bus = busOf.(to), group = chans[to][\src];
 	ch[\to] = to; ch[\env].use { ~group = group; ~bus = Bus(\audio, bus, 2, s) };
-	ch[\player] !? { ch[\player].event.put(\out, bus).put(\group, group) };
+	looses[c] !? { looses[c][1].set(\to, bus) }; ch[\player] !? { ch[\player].event.put(\out, bus).put(\group, group) };
 	ch[\synth] !? { ch[\synth].set(\out, bus).moveToHead(group) };
 };
 
@@ -212,7 +237,7 @@ route = { |c, to|
 start = { |c, row, made, beat|
 	var ch = chans[c], res = made[0], name = made[1], token = ch[\token] + 1, clock = ch[\clock];
 	ch[\token] = token;
-	clock.schedAbs(beat - 0.02, {
+	if(made[3]) { clock.schedAbs(beat, { if(ch[\token] == token) { stop.(c); ch[\loose] = evalCode.(c, made[4], loosen.(c))[0]; tell.("loose", c, row) }; nil }) } { clock.schedAbs(beat - 0.02, {
 		if(ch[\token] == token) {
 			var secs = clock.beats2secs(beat), player;
 			ch[\player] !? { ch[\player].stop }; ch[\player] = nil;
@@ -228,10 +253,11 @@ start = { |c, row, made, beat|
 					ch[\synth] = Synth.head(chans[dest.(c)][\src], name, [\out, busOf.(dest.(c))]);
 				});
 			};
+			looses[c] !? { looses[c][0].freeAll }; ch[\loose] !? { if(ch[\loose].isKindOf(Stream)) { ch[\loose].stop } }; ch[\loose] = nil;
 			tell.("playing", c, row);
 		};
 		nil
-	});
+	}) };
 };
 
 // A step in the song says: this clip on this beat, or silence (row -1). Twinlane sends it a little early.
@@ -260,7 +286,12 @@ cue = { |ep, c, row, beat, tries = 0|
 
 launch = { |c, row, code, armOnly = false|
 	var ch = chans[c], made = prepare.(c, code), beat;
-	if(made[2].notNil) { if(made[3]) { stop.(c); ch[\want] = nil; tell.("loose", c, row) } { tell.("error", c, row, made[2]) } } {   // a broken edit never stops what is playing
+	if(made[2].notNil) { if(made[3]) {
+		// it is sounding already: what the channel played before ends, and this one belongs to the clip from now on
+		ch[\token] = ch[\token] + 1; ch[\player] !? { ch[\player].stop }; ch[\synth] !? { ch[\synth].set(\tlgate, 0) }; ch[\player] = nil; ch[\synth] = nil;
+		ch[\loose] !? { if(ch[\loose].isKindOf(Stream)) { ch[\loose].stop } }; ch[\loose] = made[0]; ch[\want] = row; ch[\made] = made;
+		if(armOnly) { stop.(c); tell.("armed", c, row) } { tell.("loose", c, row) }
+	} { tell.("error", c, row, made[2]) } } {   // a broken edit never stops what is playing
 		ch[\want] = row; ch[\made] = made;
 		if(armOnly.not) {
 			beat = ch[\clock].beats + 0.05;
@@ -358,7 +389,7 @@ make = {
 	});
 	receive.('/tl/ready', { |m|                         // a clip that steps in the song start: read once, ahead of time
 		var c = m[0], row = m[1], code = File.readAllString(m[2].asString);
-		AppClock.sched(0, { var made = prepare.(c, code); if(made[2].notNil) { tell.("error", c, row, made[2]) } { chans[c][\cues][row] = made; tell.("cueready", c, row) }; nil });
+		AppClock.sched(0, { var made = prepare.(c, code); if(made[3]) { stop.(c) }; if(made[2].notNil) { tell.("error", c, row, made[2]) } { chans[c][\cues][row] = made; tell.("cueready", c, row) }; nil });
 	});
 	receive.('/tl/order', { |m| chans[m[0]][\fxOrder] = m.drop(1).asArray; sortFx.(m[0]) });
 	receive.('/tl/route', { |m| route.(m[0], m[1]) });

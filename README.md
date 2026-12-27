@@ -62,7 +62,10 @@ Press **Code**, or **code** on any track. Each track is a stack of blocks that y
 - **Drag a clip** to another cell to move it, or onto another clip to swap them. Hold Ctrl to copy. Steps in the code lane that play it go along.
 - **A clip** ends in a pattern, `Pbind(...)`, or a sound, `{ SinOsc.ar(220, 0, 0.1) }`. One clip plays per track. It starts on the next bar of that track's own clock, so a track at 3:2 plays its code at 3:2.
 - **An effect block** holds `{ |in| ... }` and changes the track's whole sound: notes, twinlane and clips together. On the master it changes everything.
-- **Code that plays by itself**, such as a patch that makes its own synths, runs too, but not on the beat. **Stop** ends it by stopping everything and then bringing the other clips back; what a terminal was playing has to be run again.
+- **+ Channel**, at the right, adds a track.
+- **Guide** explains how to write the kind of block you have chosen, with code to hear and copy: instruments, with every ready-made one and over a hundred from the library, and effects. The same code is under **Examples**.
+- `{ Saw.ar(440) }.play`, `Pbind(...).play` and a bare `Saw.ar(440)` work too: Twinlane leaves the `.play` off and starts it on the beat.
+- **Code that plays by itself**, such as a patch that makes its own synths, runs too, but not on the beat. Its sound goes through its channel and ends with the clip and with the song. **Stop** also ends anything else it started, by stopping everything and then bringing the other clips back; what a terminal was playing has to be run again.
 - **Ctrl+Enter** runs the cell. **Shift+Enter** runs just the selection, block or line. **Ctrl+.** stops all code. A mistake never stops what is already playing.
 - **Scenes** start the first, second or third instrument of every channel together. **Examples** has clips to start from, and one made for each of your samples.
 - Clips that are on start and stop with Play and Stop, and are saved with the song. **Code level** on the Channel tab sets how loud they are, and can be automated.
@@ -116,6 +119,35 @@ Click the tempo under a track name.
 - **Own BPM**: ignores the master.
 - **Restart with master**: on, the lane restarts whenever the master pattern does. Off, it drifts across it.
 - **Tempo**: x0.25 to x4 on top of either. Right-click it to automate. Notes, audio and MIDI export all follow.
+
+## The twinlane's time
+
+Right-click a twinlane and choose **Time**, or press the **Twinlane** button on the Channel tab.
+
+- **Follows the tempo:** the audio gets faster and slower with the song. **Stays the same:** each clip begins on its line and then plays at its own speed, whatever the tempo does.
+- **Speed of this twinlane:** along with the notes, or at a fraction of its own such as 1:2, 3:4 or 7:5. With its own fraction it has a playhead of its own, which goes back to the top with the pattern when the track restarts with the master.
+- **When it plays faster or slower:** **Keep the pitch** suits voices, guitars and whole mixes. **Keep the pitch, for drums** leaves every hit as it was recorded and moves the hits. **Like tape** lets the pitch go along. New tracks keep the pitch. Songs from before 0.26 stay like tape until you change it.
+- At the speed it was recorded at, audio is played untouched. Up to 16 clips can be stretched at the same moment; more than that play like tape.
+
+## Editing audio in the twinlane
+
+Click a clip to choose it. Its settings appear along the bottom: volume, pitch, speed, fades and where it starts. Shift+click adds clips, and dragging over an empty part of the twinlane chooses everything it touches, across tracks too.
+
+| Do this | With |
+|---|---|
+| Move, also to another track | drag; Alt leaves the grid |
+| Copy | Ctrl+drag |
+| Trim | drag the upper or lower edge. Nothing is lost: drag it back out to get it back |
+| Stretch or squeeze | Ctrl+drag the lower edge |
+| Fade in, fade out | drag the white dots at the right side of a chosen clip |
+| Split at the cursor | S. Click in the clip first to set the line |
+| Mute, reverse | M, R |
+| Nudge | arrows: a step, with Shift a beat, with Alt a sixteenth of a step. Left and right change track |
+| Cut, copy, paste, duplicate | Ctrl+X, C, V, D. Paste goes to the cursor's line |
+| Choose all | Ctrl+A in this track, Ctrl+Shift+A in every track |
+| Delete | Del |
+
+Right-click for the rest: join pieces again, normalise, stretch to a number of beats, repeat, send to the sampler, save as a sound file. All of it can be undone, and none of it changes the recording.
 
 ## Tracks and groups
 
@@ -477,7 +509,7 @@ Each note has four fields: note, instrument, volume (00-7F), delay (00-FF of a l
 | Cxx | Cut partway through the line |
 | B00 | Play backwards |
 
-Right-click a trigger lane for "Type pattern as text" (`x..xX.or`), bounce to audio, slices and note columns. Right-click an audio clip to split it, change its level or send it to the sampler. Drag clips to move them; hold Alt to leave the grid. Drop audio files on a twinlane or on the sampler.
+Right-click a trigger lane for "Type pattern as text" (`x..xX.or`), bounce to audio, slices and note columns. For audio clips see Editing audio in the twinlane. Drop audio files on a twinlane or on the sampler.
 
 ## Sheet music
 **File > Sheet music** shows what your note lanes play as sheet music, and makes files of it for other musicians.
@@ -568,7 +600,6 @@ The Twinlane program can use VST3 plug-ins from other makers, and the older VST2
 - The engine has SuperCollider's own UGens and those of sc3-plugins, except HOAUGens, LadspaUGen, NovaDiskIO, PitchDetection, NCAnalysisUGens, AYUGens, BetablockerUGens and StkInst. Other extensions made of UGens do not load. Quarks and classes do. Buffer.read opens WAV and AIFF.
 - In a host, the first beat of a clip can be a few hundredths of a second late when playback starts. The standalone waits 0.2 seconds instead, so it is on time.
 - The standalone plays in stereo. Live 5.1 needs a host that offers six channels.
-- Audio clips follow tempo like tape, so pitch moves with speed. There is no time-stretch yet.
 - As a VST3 it follows the host's tempo and position. Some hosts, Ableton Live included, do not send audio input to instruments; record the track itself or the standalone there.
 - Track knobs are not yet exposed as host parameters.
 

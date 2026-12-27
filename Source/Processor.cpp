@@ -85,7 +85,7 @@ void Processor::publish()
 {
     if (! model.has (ui.track)) { ui.track = model.layout.front(); engine.midiTrack = ui.track; ui.sub = 0; } // it was deleted, or undo took it away
     if (! plugins.vst) offlineShelf() = [this] (const Song& s, double r) { return plugins.copies (s, r); }; /* in a DAW there can be several of us: the one in use exports */
-    plugins.sync (model); auto s = std::make_shared<const Song> (model);
+    settleTwins (model); plugins.sync (model); auto s = std::make_shared<const Song> (model);
     padsDirty = true; feedLibrary(); engine.setSong (s); routeKeyboards();
     { const juce::ScopedLock sl (stateLock); published = s; }
     sendChangeMessage();
@@ -117,7 +117,7 @@ void Processor::editInstrument (int i, const std::function<void (Instrument&)>& 
 }
 void Processor::replaceSong (std::shared_ptr<Song> s)
 { ++songsOpened; if (plugins.enabled) { model = plugins.withStates (model); plugins.forget(); }
-    engine.stop(); setHushed (false); codeTried = false; wanted.clear(); for (int c = 0; c < kCodeChannels; ++c) for (int r = 0; r < kCodeRows; ++r) if (code.cells[(size_t) c][(size_t) r] != CodeBridge::stopped) code.stop (c, r);
+    engine.stop(); setHushed (false); codeTried = false; wanted.clear(); for (int c = 0; c < kCodeChannels; ++c) for (int r = 0; r < kCodeRows; ++r) if (code.cells[(size_t) c][(size_t) r] != CodeBridge::stopped) code.stop (c, r); if (std::find (code.loose.begin(), code.loose.end(), true) != code.loose.end() && code.state == CodeBridge::ready) { code.loose.fill (false); code.eval ("CmdPeriod.run"); } // also what a clip started by itself
     engine.seqPos = 0; engine.editPattern = 0; ui.line = 0; openKeys (-1, -1); engine.blocks->clear(); for (auto& m : made) m = {}; Shared::all().forget(); for (auto& t : termCores) t = nullptr;
     edit ([&] (Song& m) { m = *s; });
 }
@@ -177,7 +177,7 @@ void Processor::prepareTakes()
         {
             ++armed;
             const auto& tr = model.tracks[(size_t) t];
-            const double lane = longest / std::min (1.0, tr.ratio (model.bpm) * tempoScale (std::min (0.5f, tr.params[pTempo])));
+            const double lane = longest / std::min (1.0, tr.twinOwn ? tr.twinPart() : tr.ratio (model.bpm) * tempoScale (std::min (0.5f, tr.params[pTempo])));
             frames = std::max (frames, tr.sync ? longest : lane);
         }
     if (armed == 0) return;
@@ -779,6 +779,7 @@ void Processor::bounce (int t)
     d->rate = rate(); d->name = model.tracks[(size_t) t].name + " bounce"; d->audio = std::move (b.audio); d->buildPeaks();
     Clip c; c.sample = d; c.length = d->length(); c.warp = b.warp;
     c.samplesPerLine = (double) d->length() / pattern().lines;
+    if (const auto& tr = model.tracks[(size_t) t]; tr.twinOwn) { c.warp = nullptr; c.samplesPerLine = samplesPerLine (model, rate()) / tr.twinPart(); } // on a clock of its own it plays at the speed it was made
     edit ([&] (Song& s)
     {
         auto p = std::make_shared<Pattern> (*s.patterns[(size_t) pi]);

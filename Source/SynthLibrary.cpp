@@ -35,6 +35,25 @@ std::vector<LibSynth>& synthStore()
     return all;
 }
 int librarySynth (const String& name) { const auto& l = synthLibrary(); for (size_t i = 0; i < l.size(); ++i) if (l[i].name == name && ! l[i].hidden) return (int) i; return -1; }
+String libraryCode (const String& name)
+{
+    static const juce::var all = [] { juce::MemoryInputStream in (BinaryData::code_zip, (size_t) BinaryData::code_zipSize, false); juce::ZipFile zip (in); std::unique_ptr<juce::InputStream> s (zip.createStreamForEntry (0)); return s ? juce::JSON::parse (s->readEntireStreamAsString()) : juce::var(); }(); return all[juce::Identifier (name)].toString();
+}
+const char* const kOwnInstrument =
+    "// my instrument\n// The first part is the sound: change it as you like. The second plays it.\n"
+    "SynthDef(\\mine, { |out, freq = 220, amp = 0.1, gate = 1, pan = 0, cutoff = 2000|\n"
+    "\tvar env = EnvGen.kr(Env.adsr(0.01, 0.2, 0.6, 0.3), gate, doneAction: 2);\n"
+    "\tvar sig = Saw.ar(freq * [1, 1.005]).sum;\n"
+    "\tsig = RLPF.ar(sig, cutoff, 0.4) * env;\n"
+    "\tOut.ar(out, Pan2.ar(sig, pan, amp));\n"
+    "}).add;\n\n"
+    "Pbind(\\instrument, \\mine, \\scale, Scale.minor, \\octave, 4,\n\t\\degree, Pseq([0, 2, 4, 7, 4, 2], inf),\n\t\\dur, 0.5, \\cutoff, Pwhite(600, 4000), \\amp, 0.2)\n";
+String libraryBlock (int k)
+{
+    const auto& s = synthLibrary()[(size_t) k]; const auto code = libraryCode (s.name); if (code.isEmpty()) return {}; const bool plain = s.name.containsOnly ("abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789_"), low = s.bank.containsIgnoreCase ("bass"), hits = s.bank.containsIgnoreCase ("drum");
+    String t; t << "// " << s.label.toLowerCase() << "\n" << (s.credit.isNotEmpty() ? "// by " + s.credit + "\n" : String()) << code << ".add;\n\nPbind(\\instrument, " << (plain ? "\\" + s.name : "'" + s.name + "'") << ",\n\t";
+    if (! hits) t << "\\scale, Scale.minor, \\octave, " << (low ? 3 : 5) << ", \\degree, Pseq([0, 2, 4, 7, 4, 2], inf),\n\t"; if (s.note >= 0) t << "\\note, Pfunc({ |e| e.use({ ~midinote.value }) }),\n\t"; return t << "\\dur, " << (hits ? 1 : 0.5) << ", \\amp, " << String (juce::jlimit (0.02, 4.0, std::round (s.gain * 0.4 * 100) / 100), 2) << ")\n";
+}
 InstPtr makeLibrary (int k)
 {
     const auto& s = synthLibrary()[(size_t) k]; auto p = std::make_shared<LibPatch>(); p->name = s.name; p->index = k; for (auto& q : s.params) p->v.push_back (q.knob (q.reset));

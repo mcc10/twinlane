@@ -42,7 +42,7 @@
 #if defined(__GNUC__) || defined(__clang__)
 # define FST_DEPRECATE_UNKNOWN(x) x __attribute__ ((deprecated))
 #elif defined(_MSC_VER)
-# define FST_DEPRECATE __declspec(deprecated)
+# define FST_DEPRECATE_UNKNOWN(x) x /* Twinlane: was missing for this compiler */
 #else
 # define FST_DEPRECATE_UNKNOWN(x) x
 #endif
@@ -89,7 +89,7 @@
 
 #define VSTCALLBACK
 
-#if defined(_WIN32) && defined(__x86_64__)
+#if defined(_WIN64) /* Twinlane: was __x86_64__, which Microsoft's compiler does not define */
 typedef long long t_fstPtrInt; /* pointer sized int */
 #else
 typedef long t_fstPtrInt; /* pointer sized int */

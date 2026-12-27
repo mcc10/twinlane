@@ -17,5 +17,5 @@ int exportFiles (const Song&, const juce::File& folder, double rate, const Expor
 InstPtr makeInstrument (SamplePtr);
 std::shared_ptr<Song> starterSong (bool withDemoPattern);
 const juce::StringArray& demoNames(); std::shared_ptr<Song> demoSong (int); // see Demos.cpp
-std::vector<int> findTransients (const SampleData&);
+std::vector<int> findTransients (const SampleData&, size_t most = 64);
 } // namespace tl

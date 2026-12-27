@@ -107,7 +107,8 @@ PluginHost::PluginHost()
 {
     formats.addFormat (new juce::VST3PluginFormat()); formats.addFormat (new juce::VSTPluginFormat()); if (auto x = juce::parseXML (file ("plugins.xml"))) { list.recreateFromXml (*x); folders.addTokens (x->getStringAttribute ("folders"), "|", ""); folders.removeEmptyStrings(); juce::StringArray f; f.addTokens (x->getStringAttribute ("failed"), "|", ""); for (auto& q : f) if (q.isNotEmpty()) failed.insert (q); }
 }
-PluginHost::~PluginHost() { scanner.reset(); windows.clear(); live.clear(); masterReference.clear(); }
+static bool leaving = false; // the program is closing
+PluginHost::~PluginHost() { leaving = true; scanner.reset(); windows.clear(); live.clear(); masterReference.clear(); }
 std::shared_ptr<PluginBox> PluginHost::box (int id) { const auto i = live.find (id); return i == live.end() ? nullptr : i->second; }
 std::shared_ptr<PluginHost::Live> PluginHost::create (const PluginRef& ref, const String& state, double r, bool isLive, String& error)
 {
@@ -120,7 +121,9 @@ std::shared_ptr<PluginHost::Live> PluginHost::create (const PluginRef& ref, cons
     if (! File (d.fileOrIdentifier).exists()) { bool moved = false; for (auto& k : list.getTypes()) if (k.uniqueId == d.uniqueId && k.name == d.name && File (k.fileOrIdentifier).exists()) { d = k; moved = true; break; } if (! moved) { error = "Not installed on this computer"; return nullptr; } } // the same plug-in, somewhere else
     const auto mark = file ("opening.txt"); static bool looked = false; if (! looked) { looked = true; if (mark.existsAsFile()) { blocked.insert (mark.loadFileAsString().trim()); mark.deleteFile(); } } if (blocked.count (d.fileOrIdentifier)) { error = "It closed Twinlane last time, so it was not opened"; return nullptr; }
     mark.replaceWithText (d.fileOrIdentifier); auto p = formats.createPluginInstance (d, r, PluginBox::kBlock, error); if (p == nullptr) { mark.deleteFile(); if (error.isEmpty()) error = "It could not be opened"; return nullptr; }
-    auto l = std::make_shared<Live>(); l->plug = std::move (p); l->plug->setNonRealtime (! isLive); if (state.isNotEmpty()) { juce::MemoryBlock m; if (m.fromBase64Encoding (state)) l->plug->setStateInformation (m.getData(), (int) m.getSize()); } l->start (r); l->plug->addListener (l.get()); mark.deleteFile(); return l;
+    // JUCE does not call off a message that a plug-in has sent about itself when the plug-in goes. So it stays a moment longer, until such messages have been read.
+    std::shared_ptr<Live> l (new Live(), [] (Live* x) { if (! leaving && juce::MessageManager::existsAndIsCurrentThread() && x->plug) { x->plug->removeListener (x); juce::Timer::callAfterDelay (600, [x] { delete x; }); } else delete x; });
+    l->plug = std::move (p); l->plug->setNonRealtime (! isLive); if (state.isNotEmpty()) { juce::MemoryBlock m; if (m.fromBase64Encoding (state)) l->plug->setStateInformation (m.getData(), (int) m.getSize()); } l->start (r); l->plug->addListener (l.get()); mark.deleteFile(); return l;
 }
 void PluginHost::sync (Song& s)
 {
