@@ -101,18 +101,18 @@ DrumGizmoLoad loadDrumGizmo (const DrumGizmoKit& k, int layers, const std::funct
     return r;
 }
 
-std::vector<FoundKit> findDrumGizmo (const std::vector<File>& folders, const std::function<bool()>& stop)
+std::vector<FoundKit> findDrumGizmo (const std::vector<File>& folders, const std::function<bool()>& stop, const std::function<void (const FoundKit&)>& each)
 {
     std::vector<FoundKit> r; std::set<String> seen; int looked = 0;
     std::function<void (const File&, int)> walk = [&] (const File& d, int depth)
     {
-        if (stop() || depth > 6 || looked > 60000 || ! seen.insert (d.getFullPathName()).second) return; ++looked;
+        if (stop() || depth > 6 || looked > 60000 || ! seen.insert (d.getFullPathName()).second) return; ++looked; const auto before = r.size();
         for (const auto& e : juce::RangedDirectoryIterator (d, false, "*.xml", File::findFiles))
         {
             const auto f = e.getFile(); if (stop() || r.size() >= 200) return; juce::FileInputStream in (f); if (! in.openedOk()) continue; char head[1500] {}; const int n = in.read (head, sizeof (head) - 1); const String s = String::fromUTF8 (head, std::max (0, n)); if (! s.contains ("<drumkit")) continue;
-            String name = s.fromFirstOccurrenceOf ("<title>", false, false).upToFirstOccurrenceOf ("</title>", false, false).trim(); if (name.isEmpty()) name = s.fromFirstOccurrenceOf ("<drumkit", false, false).upToFirstOccurrenceOf (">", false, false).fromFirstOccurrenceOf (" name=\"", false, false).upToFirstOccurrenceOf ("\"", false, false).trim(); const auto file = f.getFileNameWithoutExtension(); r.push_back ({ name.isEmpty() || name == file ? file : name + "  (" + file + ")", f });
+            String name = s.fromFirstOccurrenceOf ("<title>", false, false).upToFirstOccurrenceOf ("</title>", false, false).trim(); if (name.isEmpty()) name = s.fromFirstOccurrenceOf ("<drumkit", false, false).upToFirstOccurrenceOf (">", false, false).fromFirstOccurrenceOf (" name=\"", false, false).upToFirstOccurrenceOf ("\"", false, false).trim(); const auto file = f.getFileNameWithoutExtension(); r.push_back ({ name.isEmpty() || name == file ? file : name + "  (" + file + ")", f }); if (each) each (r.back());
         }
-        for (const auto& e : juce::RangedDirectoryIterator (d, false, "*", File::findDirectories)) { const auto f = e.getFile(); const auto n = f.getFileName().toLowerCase(); if (f.isSymbolicLink() || e.isHidden() || n.startsWith (".") || n.startsWith ("$") || n == "appdata" || n == "node_modules" || n == "samples" || n == "windows") continue; walk (f, depth + 1); }
+        for (const auto& e : juce::RangedDirectoryIterator (d, false, "*", File::findDirectories)) { const auto f = e.getFile(); const auto n = f.getFileName().toLowerCase(); if (f.isSymbolicLink() || e.isHidden() || n.startsWith (".") || n.startsWith ("$") || n == "appdata" || n == "node_modules" || (n == "samples" && r.size() > before) /* a kit's own sounds */ || n == "windows") continue; walk (f, depth + 1); }
     };
     for (auto& f : folders) if (f.isDirectory()) walk (f, 0); std::sort (r.begin(), r.end(), [] (auto& a, auto& b) { return a.name.compareNatural (b.name) < 0; }); return r;
 }

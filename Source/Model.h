@@ -363,6 +363,7 @@ inline const char* eqKindName (int k) { static const char* const n[] = { "Bell",
 constexpr int kGroups = 8;
 constexpr int kPaths = 3, kReturns = 4;   // chain numbers: 0 main, 1 path B, 2 path C, 3..6 returns 1-4, 7.. groups
 constexpr int kGroupChain = kPaths + kReturns, kMasterChain = kGroupChain + kGroups;
+constexpr int kPadChain = 1000, kPadBuses = 24; inline int padChain (int slot, int pad) { return kPadChain + slot * 64 + pad; } // a drum pad's own effects; so many pads at once may have some
 struct FxSlot
 {
     int type = 0, id = 0; bool on = true;
@@ -377,7 +378,7 @@ using FxChain = std::vector<FxSlot>;
 struct ReturnBus { FxChain fx; float level = 0.8f; bool mute = false; };
 // Tracks in a group are mixed together, run through the group's own effects, then its fader.
 struct Group { bool used = false, mute = false, solo = false, folded = false; juce::String name; int colour = 0; float level = 0.8f; FxChain fx; };
-inline juce::String chainName (int c) { return c == kMasterChain ? juce::String ("Master") : c >= kGroupChain ? juce::String ("Group") : c == 0 ? "Main" : c == 1 ? "Path B" : c == 2 ? "Path C" : "Return " + juce::String (c - 2); }
+inline juce::String chainName (int c) { return c >= kPadChain ? "Pad " + juce::String::charToString ((juce::juce_wchar) ('A' + (c - kPadChain) % 64 / 16)) + juce::String ((c - kPadChain) % 16 + 1) : c == kMasterChain ? juce::String ("Master") : c >= kGroupChain ? juce::String ("Group") : c == 0 ? "Main" : c == 1 ? "Path B" : c == 2 ? "Path C" : "Return " + juce::String (c - 2); }
 
 // What an audio lane does with a clip that runs past the end of its pattern.
 enum Overflow { ovStay, ovWrap, ovSend }; // cut it off; bring it round to the start; send it on
@@ -570,9 +571,10 @@ struct Song
         return any && ! tr.solo && ! (g && g->solo);
     }
 
-    FxChain& chain (int track, int c) { return c < kPaths ? tracks[(size_t) track].fx[(size_t) c] : c == kMasterChain ? master.fx : c >= kGroupChain ? groups[(size_t) (c - kGroupChain)].fx : returns[(size_t) (c - kPaths)].fx; }
-    const FxChain& chain (int track, int c) const { return const_cast<Song*> (this)->chain (track, c); }
-    template <typename F> void eachChain (F&& f) { for (int t = 0; t < kTracks; ++t) for (int c = 0; c < kPaths; ++c) f (t, c, chain (t, c)); for (int c = 0; c < kReturns; ++c) f (-1, c + kPaths, returns[(size_t) c].fx); for (int c = 0; c < kGroups; ++c) f (-1, c + kGroupChain, groups[(size_t) c].fx); f (-1, kMasterChain, master.fx); }
+    std::map<int, FxChain> padFx; // by padChain, for the pads that have effects
+    FxChain& chain (int track, int c) { return c >= kPadChain ? padFx[c] : c < kPaths ? tracks[(size_t) track].fx[(size_t) c] : c == kMasterChain ? master.fx : c >= kGroupChain ? groups[(size_t) (c - kGroupChain)].fx : returns[(size_t) (c - kPaths)].fx; }
+    const FxChain& chain (int track, int c) const { if (c >= kPadChain) { static const FxChain none; const auto i = padFx.find (c); return i == padFx.end() ? none : i->second; } return const_cast<Song*> (this)->chain (track, c); }
+    template <typename F> void eachChain (F&& f) { for (int t = 0; t < kTracks; ++t) for (int c = 0; c < kPaths; ++c) f (t, c, chain (t, c)); for (int c = 0; c < kReturns; ++c) f (-1, c + kPaths, returns[(size_t) c].fx); for (int c = 0; c < kGroups; ++c) f (-1, c + kGroupChain, groups[(size_t) c].fx); f (-1, kMasterChain, master.fx);  for (auto& [c, x] : padFx) f (-1, c, x); }
     template <typename F> void eachChain (F&& f) const { const_cast<Song*> (this)->eachChain ([&] (int t, int c, FxChain& x) { f (t, c, std::as_const (x)); }); }
     FxSlot* slot (int id) { FxSlot* r = nullptr; eachChain ([&] (int, int, FxChain& x) { for (auto& s : x) if (id >= s.id && id < s.id + fxIds (s.type)) r = &s; }); return r; }
     const FxSlot* slot (int id) const { return const_cast<Song*> (this)->slot (id); }

@@ -19,7 +19,7 @@ struct KitShelf : private juce::Thread
 {
     KitShelf() : juce::Thread ("kits") {} ~KitShelf() override { stop = true; *alive = false; stopThread (8000); }
     void look(); void load (juce::File kit, int layers, std::function<void (tl::DrumGizmoLoad)> done);
-    std::vector<tl::FoundKit> found; bool looked = false, looking = false; std::atomic<float> progress { -1 }; std::atomic<bool> stop { false }; // progress: -1 when nothing is loading
+    std::vector<tl::FoundKit> found; bool looked = false, looking = false; std::atomic<float> progress { -1 }; std::atomic<bool> stop { false }, loadWaits { false }; bool again = false; // progress: -1 when nothing is loading
 private:
     void run() override; std::vector<std::function<void()>> jobs; juce::CriticalSection lock; std::shared_ptr<bool> alive = std::make_shared<bool> (true);
 };
@@ -87,6 +87,7 @@ public:
     void claimKeyboard (const juce::String& name, int track, int inst); // that device then always plays this track
     // The controller's pads: padCodes[pad] is channel * 128 + note, or -1. 2048 more means on any channel.
     std::array<int, tl::kPads> padCodes; juce::String padsFrom; void loadPadMap(); void setPadCode (int pad, int code); void clearPadMap(); void sharePadMap(); juce::String boardName (int i) const { return i >= 0 && i < (int) boards.size() ? boards[(size_t) i].name : juce::String(); }
+    void openKeys (int rack, int inst); // a pad's sound across all the pads, until another instrument is chosen
     void claimPads (int inst);                   // a new drum rack takes the pad controller, if there is one and it is free
 
     // ---- SuperCollider ----
@@ -141,7 +142,7 @@ public:
     void setStateInformation (const void*, int) override;
 
 private:
-    struct Keyboard : juce::MidiInputCallback { juce::String id, name; std::atomic<int> track { -1 }, inst { -1 }; std::atomic<bool> mapped { true }; std::atomic<int> note { -1 }; std::atomic<juce::uint32> at { 0 }; juce::MidiMessageCollector collector; juce::MidiBuffer buffer; void handleIncomingMidiMessage (juce::MidiInput*, const juce::MidiMessage& m) override { if (m.isNoteOn()) { note = m.getNoteNumber(); at = juce::Time::getMillisecondCounter(); } collector.addMessageToQueue (m); } };
+    struct Keyboard : juce::MidiInputCallback { juce::String id, name; std::atomic<int> track { -1 }, inst { -1 }; std::atomic<bool> mapped { true }, pads { false }; std::atomic<int> note { -1 }; std::atomic<juce::uint32> at { 0 }; juce::MidiMessageCollector collector; juce::MidiBuffer buffer; void handleIncomingMidiMessage (juce::MidiInput*, const juce::MidiMessage& m) override { if (m.isNoteOn()) { note = m.getNoteNumber(); at = juce::Time::getMillisecondCounter(); } collector.addMessageToQueue (m); } };
     std::array<Keyboard, 8> boards; bool boardsOn = false; std::unique_ptr<juce::AudioDeviceManager> ownMidi; std::atomic<juce::uint32> hostMidiAt { 0 }; std::atomic<int> hostNote { -1 }; juce::MidiDeviceListConnection plugged; void findKeyboards(); void routeKeyboards(); juce::AudioDeviceManager* devices() const;
     void timerCallback() override;
     void publish();

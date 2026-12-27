@@ -27,20 +27,20 @@ RackView::RackView (Processor& pr, std::function<void (int)> a) : p (pr), automa
     level.onTouch = [this] (bool d) { p.touch (p.ui.track, busKey(), d); }; level.onChange = [this] (float v) { p.setParam (p.ui.track, busKey(), v); }; level.onMenu = [this] { automate (busKey()); };
     addAndMakeVisible (port); port.setViewedComponent (&strip, false); port.setScrollBarsShown (true, false); port.setScrollBarThickness (9);
 }
-float& RackView::busLevel (Song& s) const { return sel == kMasterChain ? s.master.level : sel >= kGroupChain ? s.groups[(size_t) (sel - kGroupChain)].level : s.returns[(size_t) (sel - kPaths)].level; }
-bool& RackView::busMute (Song& s) const { return sel == kMasterChain ? s.master.mute : sel >= kGroupChain ? s.groups[(size_t) (sel - kGroupChain)].mute : s.returns[(size_t) (sel - kPaths)].mute; }
+float& RackView::busLevel (Song& s) const { return isPad() ? s.master.level : sel == kMasterChain ? s.master.level : sel >= kGroupChain ? s.groups[(size_t) (sel - kGroupChain)].level : s.returns[(size_t) (sel - kPaths)].level; }
+bool& RackView::busMute (Song& s) const { return isPad() ? s.master.mute : sel == kMasterChain ? s.master.mute : sel >= kGroupChain ? s.groups[(size_t) (sel - kGroupChain)].mute : s.returns[(size_t) (sel - kPaths)].mute; }
 void RackView::paint (juce::Graphics& g)
 {
     g.fillAll (col::panel); g.setColour (col::bg); g.fillRect (port.getBounds());
     { // whose effects these are
         const auto& s = p.song(); const int t = p.ui.track, grp = s.tracks[(size_t) t].group; auto tint = grp >= 0 ? PatternView::groupColour (s.groups[(size_t) grp].colour) : col::play; String name = String (s.posOf (t) + 1) + "  " + s.tracks[(size_t) t].name, what = sel == 0 ? "main chain" : chainName (sel);
-        if (sel == kMasterChain) { name = "Master"; what = "everything"; tint = col::play; } else if (sel >= kGroupChain) { name = grp >= 0 ? s.groups[(size_t) grp].name : String ("Group"); what = "the whole group"; } else if (sel >= kPaths) { name = chainName (sel); what = "shared by every track"; tint = col::inst; }
+        if (isPad()) { const int slot = (sel - kPadChain) / 64, k = (sel - kPadChain) % 64; const auto& is = s.instruments; const auto* i = slot < (int) is.size() ? is[(size_t) slot].get() : nullptr; name = chainName (sel) + (i && i->rack && i->rack->pads[(size_t) k].name.isNotEmpty() ? "  " + i->rack->pads[(size_t) k].name : String()); what = "this pad only"; tint = col::inst; } else if (sel == kMasterChain) { name = "Master"; what = "everything"; tint = col::play; } else if (sel >= kGroupChain) { name = grp >= 0 ? s.groups[(size_t) grp].name : String ("Group"); what = "the whole group"; } else if (sel >= kPaths) { name = chainName (sel); what = "shared by every track"; tint = col::inst; }
         const auto ch = chain(); int on = 0; for (auto& x : ch) on += x.on; what << (ch.empty() ? String (",  empty") : ",  " + String (on) + " of " + String (ch.size()) + " on"); g.setColour (tint.withAlpha (0.22f)); g.fillRect (who); g.setColour (tint); g.fillRect (who.withWidth (5)); auto r = who.withTrimmedLeft (14).withTrimmedRight (10); g.setFont (sans (13)); g.setColour (col::text.withAlpha (0.75f)); g.drawText (what, r, juce::Justification::centredRight); g.setFont (sans (17, true)); g.setColour (col::text); g.drawText (name, r.withTrimmedRight (juce::GlyphArrangement::getStringWidthInt (sans (13), what) + 10), juce::Justification::centredLeft);
     }
     if (chain().empty())
     {
         g.setColour (col::dim); g.setFont (sans (14));
-        g.drawFittedText (sel == kMasterChain ? String ("Effects here work on everything. Press Add effect.") : sel == 0 ? "No effects on this track yet. Press Add effect." : sel >= kGroupChain ? "Effects here work on the whole group. Press Add effect." : sel < kPaths ? "Add effects here, then put a Send to " + chainName (sel) + " in the Main chain." : "Add effects here, then put a Send to " + chainName (sel) + " on any track.", port.getBounds().reduced (20), juce::Justification::centred, 4);
+        g.drawFittedText (isPad() ? String ("Effects for this pad alone. After them its sound goes to its Out. Press Add effect.") : sel == kMasterChain ? String ("Effects here work on everything. Press Add effect.") : sel == 0 ? "No effects on this track yet. Press Add effect." : sel >= kGroupChain ? "Effects here work on the whole group. Press Add effect." : sel < kPaths ? "Add effects here, then put a Send to " + chainName (sel) + " in the Main chain." : "Add effects here, then put a Send to " + chainName (sel) + " on any track.", port.getBounds().reduced (20), juce::Justification::centred, 4);
     }
     if (dropAt >= 0)
     {
@@ -53,7 +53,7 @@ void RackView::resized()
     auto r = getLocalBounds().reduced (8, 4); who = r.removeFromTop (30); r.removeFromTop (5); auto a = r.removeFromTop (24), b = r.removeFromTop (27).withTrimmedTop (3);
     const int w = (a.getWidth() - 12) / 5; for (int c : { 0, 1, 2, (int) kGroupChain, (int) kGroupChain + 1 }) { tabs[c]->setBounds (a.removeFromLeft (w)); a.removeFromLeft (3); }
     const int w2 = (b.getWidth() - 9) / 4; for (int c = kPaths; c < kGroupChain; ++c) { tabs[c]->setBounds (b.removeFromLeft (w2)); b.removeFromLeft (3); }
-    r.removeFromTop (6); auto top = r.removeFromTop (sel >= kPaths ? kRow : 26); add.setBounds (top.removeFromLeft (96).withHeight (26)); top.removeFromLeft (4); bypass.setBounds (top.removeFromLeft (84).withHeight (26)); if (sel >= kPaths) { top.removeFromLeft (8); mute.setBounds (top.removeFromRight (54).withHeight (26)); top.removeFromRight (8); level.setBounds (top); }
+    r.removeFromTop (6); auto top = r.removeFromTop (hasLevel() ? kRow : 26); add.setBounds (top.removeFromLeft (96).withHeight (26)); top.removeFromLeft (4); bypass.setBounds (top.removeFromLeft (84).withHeight (26)); if (hasLevel()) { top.removeFromLeft (8); mute.setBounds (top.removeFromRight (54).withHeight (26)); top.removeFromRight (8); level.setBounds (top); }
     r.removeFromTop (6); port.setBounds (r); if (finder != nullptr) { finder->setBounds (r.withTop (add.getY())); finder->toFront (false); }
     int y = 0; const int cw = r.getWidth() - 10; for (auto& c : cards) { const int h = c->height(); c->setBounds (0, y, cw, h); y += h + 6; }
     strip.setSize (cw, std::max (y, 1));
@@ -67,12 +67,12 @@ void RackView::mouseDown (const juce::MouseEvent& e) // the name at the top: go 
 void RackView::refresh()
 {
     repaint (who);
-    const int grp = p.song().tracks[(size_t) p.ui.track].group; if (p.ui.master) sel = kMasterChain; else if (sel >= kGroupChain) { sel = grp < 0 || sel == kMasterChain ? 0 : kGroupChain + grp; } tabs[kGroupChain]->setVisible (grp >= 0);
+    const int grp = p.song().tracks[(size_t) p.ui.track].group; if (p.ui.master) sel = kMasterChain; else if (isPad()) { const int slot = (sel - kPadChain) / 64; const auto& is = p.song().instruments; if (slot >= (int) is.size() || ! is[(size_t) slot] || ! is[(size_t) slot]->rack) sel = 0; } else if (sel >= kGroupChain) { sel = grp < 0 || sel == kMasterChain ? 0 : kGroupChain + grp; } tabs[kGroupChain]->setVisible (grp >= 0);
     String now; now << p.ui.track << "/" << sel << ":"; for (auto& x : chain()) { now << x.id << "." << x.type << " "; if (x.plugin) for (auto& k : x.plugin->knobs) now << k.id << ","; }
     if (sel >= kPaths) now = now.fromFirstOccurrenceOf ("/", false, false); // returns are the same from every track
     for (int c = 0; c < tabs.size(); ++c) { if (c == kGroupChain && grp < 0) continue; const int real = c == kGroupChain ? kGroupChain + grp : c == kGroupChain + 1 ? (int) kMasterChain : c; tabs[c]->setToggleState (real == sel, juce::dontSendNotification); const auto n = p.song().chain (p.ui.track, real).size(); tabs[c]->setButtonText ((c == kGroupChain ? p.song().groups[(size_t) grp].name : chainName (real)) + (n > 0 ? " *" : "")); }
-    mute.setVisible (sel >= kPaths); level.setVisible (sel >= kPaths);
-    if (sel >= kPaths) { auto& s = const_cast<Song&> (p.song()); mute.setToggleState (busMute (s), juce::dontSendNotification); if (! level.held) { float x = busLevel (s); const bool moved = p.shown (busKey(), x); level.set (x, moved); } }
+    mute.setVisible (hasLevel()); level.setVisible (hasLevel());
+    if (hasLevel()) { auto& s = const_cast<Song&> (p.song()); mute.setToggleState (busMute (s), juce::dontSendNotification); if (! level.held) { float x = busLevel (s); const bool moved = p.shown (busKey(), x); level.set (x, moved); } }
     if (now != built)
     {
         built = now; cards.clear();

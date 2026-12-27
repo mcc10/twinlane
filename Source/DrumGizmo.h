@@ -16,5 +16,5 @@ bool readDrumGizmo (const juce::File& kitXml, DrumGizmoKit&, juce::String& probl
 struct DrumGizmoLoad { InstPtr inst; juce::String report; };
 DrumGizmoLoad loadDrumGizmo (const DrumGizmoKit&, int layers, const std::function<bool (float)>& progress); // the sound; any thread. progress returns false to stop
 struct FoundKit { juce::String name; juce::File file; };
-std::vector<FoundKit> findDrumGizmo (const std::vector<juce::File>& folders, const std::function<bool()>& stop); // any thread
+std::vector<FoundKit> findDrumGizmo (const std::vector<juce::File>& folders, const std::function<bool()>& stop, const std::function<void (const FoundKit&)>& each = {}); // any thread; each: told of every kit at once
 } // namespace tl

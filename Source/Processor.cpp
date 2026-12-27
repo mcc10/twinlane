@@ -29,7 +29,7 @@ void Processor::loadPadMap()
     else if (kept = juce::StringArray::fromTokens (settings().getValue ("padNotes"), ",", ""); kept.size() == kPads) for (int i = 0; i < kPads; ++i) if (const int n = kept[i].getIntValue(); n >= 0 && n < 128) padCodes[(size_t) i] = 2048 + n; // learned with 0.9
     sharePadMap();
 }
-void Processor::sharePadMap() { for (auto& b : boards) b.mapped = padsFrom.isEmpty() || b.name == padsFrom; for (auto& x : engine.padMap) x = -1; for (int i = 0; i < kPads; ++i) if (const int c = padCodes[(size_t) i]; c >= 2048) { for (int ch = 0; ch < 16; ++ch) engine.padMap[(size_t) (ch * 128 + c % 128)] = i; } for (int i = 0; i < kPads; ++i) if (const int c = padCodes[(size_t) i]; c >= 0 && c < 2048) engine.padMap[(size_t) c] = i; }
+void Processor::sharePadMap() { for (auto& b : boards) b.mapped = padsFrom.isEmpty() || b.name == padsFrom; for (auto& x : engine.padMap) x = -1; engine.unmatched = std::all_of (padCodes.begin(), padCodes.end(), [] (int c) { return c < 0; }); for (int i = 0; i < kPads; ++i) if (const int c = padCodes[(size_t) i]; c >= 2048) { for (int ch = 0; ch < 16; ++ch) engine.padMap[(size_t) (ch * 128 + c % 128)] = i; } for (int i = 0; i < kPads; ++i) if (const int c = padCodes[(size_t) i]; c >= 0 && c < 2048) engine.padMap[(size_t) c] = i; }
 static void keepPadMap (const std::array<int, kPads>& c, const juce::String& from) { juce::StringArray a; for (int x : c) a.add (juce::String (x)); settings().setValue ("padMap", a.joinIntoString (",")); settings().setValue ("padMapFrom", from); }
 void Processor::setPadCode (int pad, int code) { for (auto& x : padCodes) if (x == code || (x >= 2048 && x % 128 == code % 128)) x = -1; padCodes[(size_t) pad] = code; sharePadMap(); keepPadMap (padCodes, padsFrom); }
 void Processor::clearPadMap() { padCodes.fill (-1); padsFrom = {}; sharePadMap(); keepPadMap (padCodes, padsFrom); }
@@ -108,7 +108,8 @@ void Processor::replaceSong (std::shared_ptr<Song> s)
 }
 
 void Processor::selectTrack (int t) { if (! model.has (t)) return; ui.master = false; ui.groupOpen = false; ui.track = t; engine.midiTrack = ui.track; sendChangeMessage(); }
-void Processor::selectInstrument (int i) { ui.inst = juce::jlimit (0, kMaxInst - 1, i); engine.currentInst = ui.inst; sendChangeMessage(); }
+void Processor::selectInstrument (int i) { ui.inst = juce::jlimit (0, kMaxInst - 1, i); engine.currentInst = ui.inst; const auto* x = ui.inst < (int) model.instruments.size() ? model.instruments[(size_t) ui.inst].get() : nullptr; if (engine.keysInst != ui.inst) openKeys (x ? x->fromRack : -1, x && x->fromRack >= 0 ? ui.inst : -1); sendChangeMessage(); }
+void Processor::openKeys (int rack, int inst) { engine.keysRack = inst >= 0 ? rack : -1; engine.keysInst = inst; routeKeyboards(); }
 
 int Processor::addInstrument (InstPtr p)
 {
@@ -202,7 +203,7 @@ void Processor::findKeyboards()
 }
 void Processor::routeKeyboards()
 {
-    for (auto& b : boards) { int t = -1, k = -1; if (const auto* x = b.name.isNotEmpty() ? model.boardOf (b.name) : nullptr; x && model.has (x->track) && (x->inst < 0 || (x->inst < (int) model.instruments.size() && model.instruments[(size_t) x->inst]))) { t = x->track; k = x->inst; } b.inst = k; b.track = t; }
+    for (auto& b : boards) { int t = -1, k = -1; if (const auto* x = b.name.isNotEmpty() ? model.boardOf (b.name) : nullptr; x && model.has (x->track) && (x->inst < 0 || (x->inst < (int) model.instruments.size() && model.instruments[(size_t) x->inst]))) { t = x->track; k = x->inst; } b.pads = b.name.containsIgnoreCase ("MPD") || b.name.containsIgnoreCase ("LPD8") || (t >= 0 && k >= 0 && k == engine.keysRack); if (t >= 0 && k >= 0 && k == engine.keysRack && engine.keysInst >= 0) k = engine.keysInst; b.inst = k; b.track = t; }
 }
 // What the last note from outside was, and where it went.
 juce::String Processor::midiText()
@@ -246,16 +247,21 @@ void KitShelf::look()
     if (looking) return; looked = looking = true; std::vector<juce::File> at; using F = juce::File; const juce::File mine (settings().getValue ("dgFolder")); if (mine.isDirectory()) at.push_back (mine);
     for (auto k : { F::userDocumentsDirectory, F::userMusicDirectory, F::userDesktopDirectory }) at.push_back (F::getSpecialLocation (k)); at.push_back (F::getSpecialLocation (F::userHomeDirectory).getChildFile ("Downloads"));
     juce::Array<F> roots; F::findFileSystemRoots (roots); for (auto& r : roots) if (r.isDirectory()) for (const auto& e : juce::RangedDirectoryIterator (r, false, "*", F::findDirectories)) { const auto n = e.getFile().getFileName().toLowerCase(); for (auto* w : { "drum", "kit", "vst", "sample", "audio", "music" }) if (n.contains (w)) { at.push_back (e.getFile()); break; } }
-    auto job = [this, at, ok = alive] { auto r = findDrumGizmo (at, [this] { return threadShouldExit(); }); juce::MessageManager::callAsync ([this, ok, r] { if (! *ok) return; found = r; looking = false; }); };
+    if (found.empty()) for (auto& l : juce::StringArray::fromLines (settings().getValue ("dgKits"))) if (const F file (l.fromFirstOccurrenceOf ("|", false, false)); l.contains ("|") && file.existsAsFile()) found.push_back ({ l.upToFirstOccurrenceOf ("|", false, false), file }); // the ones from last time are there at once
+    auto job = [this, at, ok = alive]
+    {
+        auto one = [this, ok] (const FoundKit& k) { juce::MessageManager::callAsync ([this, ok, k] { if (*ok && std::none_of (found.begin(), found.end(), [&] (auto& x) { return x.file == k.file; })) found.push_back (k); }); };
+        auto r = findDrumGizmo (at, [this] { return threadShouldExit() || loadWaits; }, one); const bool cut = loadWaits; juce::MessageManager::callAsync ([this, ok, r, cut] { if (! *ok) return; looking = false; if (cut) { again = true; return; } found = r; juce::StringArray l; for (auto& k : r) l.add (k.name + "|" + k.file.getFullPathName()); settings().setValue ("dgKits", l.joinIntoString ("\n")); });
+    };
     { const juce::ScopedLock sl (lock); jobs.push_back (job); } if (! isThreadRunning()) startThread(); notify();
 }
 void KitShelf::load (juce::File f, int layers, std::function<void (DrumGizmoLoad)> done)
 {
-    if (progress >= 0) return; progress = 0; stop = false;
+    if (progress >= 0) return; progress = 0; stop = false; loadWaits = true; // a search that is going on makes way
     auto job = [this, f, layers, done, ok = alive]
     {
-        DrumGizmoKit k; DrumGizmoLoad r; if (readDrumGizmo (f, k, r.report)) r = loadDrumGizmo (k, layers, [this] (float x) { progress = x; return ! stop && ! threadShouldExit(); }); if (! r.inst && r.report.isEmpty()) r.report = "Stopped."; const bool stopped = stop;
-        juce::MessageManager::callAsync ([this, ok, r, done, stopped] { if (! *ok) return; progress = -1; if (! stopped) done (r); });
+        loadWaits = false; DrumGizmoKit k; DrumGizmoLoad r; if (readDrumGizmo (f, k, r.report)) r = loadDrumGizmo (k, layers, [this] (float x) { progress = x; return ! stop && ! threadShouldExit(); }); if (! r.inst && r.report.isEmpty()) r.report = "Stopped."; const bool stopped = stop;
+        juce::MessageManager::callAsync ([this, ok, r, done, stopped] { if (! *ok) return; progress = -1; if (! stopped) done (r); if (std::exchange (again, false)) look(); });
     };
     { const juce::ScopedLock sl (lock); jobs.insert (jobs.begin(), job); } if (! isThreadRunning()) startThread(); notify();
 }
@@ -609,7 +615,7 @@ void Processor::writeAutomation()
 
 void Processor::timerCallback()
 {
-    tidyColumns();
+    tidyColumns(); engine.keysBase = 12 * ui.octave;
     NoteEvent n;
     while (engine.popNote (n)) recordNote (n);
     if (! engine.recording) chordKeys.clear();
@@ -786,7 +792,7 @@ void Processor::processBlock (juce::AudioBuffer<float>& buffer, juce::MidiBuffer
         if (auto* ph = getPlayHead())
             if (auto p = ph->getPosition(); p && p->getBpm() && p->getPpqPosition())
                 h = { *p->getBpm() > 1, p->getIsPlaying(), *p->getBpm(), *p->getPpqPosition() };
-    engine.numPlayers = boardsOn ? (int) boards.size() : 0; for (int i = 0; i < engine.numPlayers; ++i) { auto& b = boards[(size_t) i]; b.buffer.clear(); b.collector.removeNextBlockOfMessages (b.buffer, n); engine.mapPads (b.buffer, b.inst, i, b.mapped); engine.players[(size_t) i] = { &b.buffer, b.track, b.inst }; }
+    engine.numPlayers = boardsOn ? (int) boards.size() : 0; for (int i = 0; i < engine.numPlayers; ++i) { auto& b = boards[(size_t) i]; b.buffer.clear(); b.collector.removeNextBlockOfMessages (b.buffer, n); engine.mapPads (b.buffer, b.inst, i, b.mapped, b.pads); engine.players[(size_t) i] = { &b.buffer, b.track, b.inst }; }
     engine.process (out, in, midi, h);
     midi.clear();
 }

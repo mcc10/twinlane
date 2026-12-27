@@ -46,7 +46,7 @@ bool usesLibrary (const Song& s) { for (auto& i : s.instruments) { if (i && i->l
 std::shared_ptr<LibraryHost> LibraryHost::create (double rate)
 {
     std::shared_ptr<LibraryHost> h (new LibraryHost (rate)); auto* me = h.get(); h->loaded.assign (synthLibrary().size(), 0);
-    h->server = ScServer::create (rate, 2, kTracks * 2, [me] (const char* d, int n) { if (n >= 16 && std::memcmp (d, "/synced", 8) == 0) me->synced = (int) juce::ByteOrder::bigEndianInt (d + 12); }, {});
+    h->server = ScServer::create (rate, 2, (kTracks + kPadBuses) * 2, [me] (const char* d, int n) { if (n >= 16 && std::memcmp (d, "/synced", 8) == 0) me->synced = (int) juce::ByteOrder::bigEndianInt (d + 12); }, {});
     return h->server ? h : nullptr;
 }
 LibraryHost::LibraryHost (double r) : rate (r) {}

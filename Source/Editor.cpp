@@ -1418,6 +1418,7 @@ Editor::Editor (Processor& pr) : AudioProcessorEditor (pr), p (pr), view (pr), s
     chain.onReturnKey = [this] { if (setChain (chain.getText())) grabKeyboardFocus(); }; chain.onEscapeKey = [this] { chain.setText (chainText(), false); grabKeyboardFocus(); }; chain.onFocusLost = [this] { if (! setChain (chain.getText())) chain.setText (chainText(), false); };
     view.onGroupAdd = [this] { rack.addMenu(); };
     addChildComponent (mixer); view.onMixer = [this] { showMixer (true); }; mixer.onAutomate = [this] (int k) { view.automationMenu (p.ui.track, k); };
+    sampler.onPadFx() = [this] (int c) { p.ui.master = false; rack.showChain (c); showTab (tEffects); };
     mixer.onEffects = [this] (int c)
     {
         p.ui.master = c == kMasterChain; if (c >= kGroupChain && c < kMasterChain) for (int t : p.song().layout) if (p.song().tracks[(size_t) t].group == c - kGroupChain) { p.selectTrack (t); break; }

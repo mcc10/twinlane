@@ -5,6 +5,8 @@
 #define PD_INTERNAL 1 // it is part of this program, not a DLL beside it
 extern "C" {
 #include "z_libpd.h"
+#include "g_canvas.h"
+extern t_class* text_class; int obj_ninlets (const t_object*); int obj_noutlets (const t_object*); int obj_issignalinlet (const t_object*, int); int obj_issignaloutlet (const t_object*, int);
 }
 
 // Pure Data inside Twinlane. Every patch has a copy of Pd to itself, so names in one never reach another.
@@ -74,6 +76,13 @@ struct PdCore : PatchCore
     {
         if (pd == nullptr) return; const std::shared_lock lock (instances()); libpd_set_instance (pd); const int c = status & 15; switch (status & 0xf0) { case 0x90: libpd_noteon (c, a, b); break; case 0x80: libpd_noteon (c, a, 0); break; case 0xa0: libpd_polyaftertouch (c, a, b); break; case 0xb0: libpd_controlchange (c, a, b); break; case 0xc0: libpd_programchange (c, a); break; case 0xd0: libpd_aftertouch (c, a); break; case 0xe0: libpd_pitchbend (c, a + b * 128 - 8192); break; default: break; }
     }
+    t_glist* canvasAt (const std::vector<int>& path) const { auto* c = static_cast<t_glist*> (patch); for (int k : path) { auto* g = c != nullptr ? c->gl_list : nullptr; while (g != nullptr && k-- > 0) g = g->g_next; c = g != nullptr && pd_class (&g->g_pd) == canvas_class ? reinterpret_cast<t_glist*> (g) : nullptr; } return c; }
+    std::vector<Ports> ports (const std::vector<int>& path) const override
+    {
+        std::vector<Ports> v; if (pd == nullptr || patch == nullptr) return v; const std::shared_lock lock (instances()); libpd_set_instance (pd); auto* c = canvasAt (path); if (c == nullptr) return v;
+        for (auto* g = c->gl_list; g != nullptr; g = g->g_next) { Ports q; if (auto* o = pd_checkobject (&g->g_pd)) { const bool plain = pd_class (&g->g_pd) == text_class; q.ok = ! (plain && o->te_type == T_OBJECT); if (! plain) { q.in = obj_ninlets (o); q.out = obj_noutlets (o); for (int i = 0; i < std::min (q.in, 32); ++i) if (obj_issignalinlet (o, i)) q.sigIn |= 1u << i; for (int i = 0; i < std::min (q.out, 32); ++i) if (obj_issignaloutlet (o, i)) q.sigOut |= 1u << i; } } v.push_back (q); } return v;
+    }
+    void poke (const std::vector<int>& path, int box, bool bang, float v) override { if (pd == nullptr || patch == nullptr) return; const std::shared_lock lock (instances()); libpd_set_instance (pd); auto* c = canvasAt (path); auto* g = c != nullptr ? c->gl_list : nullptr; while (g != nullptr && box-- > 0) g = g->g_next; if (g != nullptr && pd_checkobject (&g->g_pd) != nullptr) { if (bang) pd_bang (&g->g_pd); else pd_float (&g->g_pd, v); } }
     void set (int k, float v) override { if (pd == nullptr || k >= (int) names.size()) return; const std::shared_lock lock (instances()); libpd_set_instance (pd); libpd_float (names[(size_t) k].c_str(), v); }
     void time (double bpm, double beat, bool playing) override
     {

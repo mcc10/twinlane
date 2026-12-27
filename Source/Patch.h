@@ -14,6 +14,8 @@ struct PatchCore
 {
     virtual ~PatchCore() = default;
     virtual void run (float* l, float* r, int n) = 0; virtual void midi (int status, int a, int b) = 0; virtual void set (int knob, float value) = 0; virtual void time (double bpm, double beat, bool playing) = 0; virtual juce::String printed() const { return {}; } // what it wrote, when its language writes
+    // What an editor of boxes asks: the ways in and out of every box of a canvas (path: which subpatch, from the top), and playing one by hand.
+    struct Ports { int in = 0, out = 0; juce::uint32 sigIn = 0, sigOut = 0; bool ok = true; }; virtual std::vector<Ports> ports (const std::vector<int>&) const { return {}; } virtual void poke (const std::vector<int>&, int /*box*/, bool /*bang*/, float) {}
     bool broken = false; /* it cannot run at all */ juce::String problem; std::vector<PatchKnob> knobs; // problem: what is wrong with it; it may still run
 };
 struct PatchLanguage
@@ -42,6 +44,7 @@ public:
     const PatchLanguage& language() const { return *lang; } juce::String text() const { return source; } juce::File file() const { return home; } bool older() const { return trouble.isNotEmpty(); } /* what is written has a mistake, and what worked before it still plays */ juce::String problem() const { return trouble.isNotEmpty() ? trouble : core ? core->problem : juce::String ("Nothing is loaded"); } int knobCount() const { return used; }
     void load (const juce::String& newText, const juce::String& newName, const juce::File& from, bool keepKnobs); bool saveAs (const juce::File&); bool reload(); // reload: from its file
     juce::File workingCopy();                                             // for its own editor: the file it has, or a new one among the user's
+    std::vector<PatchCore::Ports> ports (const std::vector<int>& path) const { return core ? core->ports (path) : std::vector<PatchCore::Ports>(); } void poke (const std::vector<int>& path, int box, bool bang, float v) { const juce::ScopedLock sl (getCallbackLock()); if (core) core->poke (path, box, bang, v); } void moved (const juce::String& t) { source = t; } // moved: the same patch, drawn differently
     juce::String trouble; double madeAt = 0; bool checkFile();                                                     // true: the file was saved by its own editor and has been read again
     std::atomic<bool> knobsChanged { false }, another { false }; /* another: a different patch, so its knobs come in its own order */ int version = 0; juce::String title; // version counts loads, for the window
 

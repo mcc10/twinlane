@@ -33,7 +33,7 @@ struct Graph
     std::array<std::array<std::vector<Node>, kPaths>, kTracks> lanes;
     std::vector<std::shared_ptr<PluginBox>> plugs; bool anyPlug = false;                    // by instrument
     struct Line { std::vector<float> l, r; int at = 0; }; std::array<std::shared_ptr<Line>, kTracks> lines; int latency = 0; // tracks without slow plug-ins wait for those with them
-    std::array<std::vector<Node>, kReturns> returns; std::array<std::vector<Node>, kGroups> groups; std::vector<Node> master;
+    struct PadBus { int slot = 0, pad = 0; std::vector<Node> nodes; }; std::vector<PadBus> pads; std::array<std::vector<Node>, kReturns> returns; std::array<std::vector<Node>, kGroups> groups; std::vector<Node> master;
     std::array<std::vector<std::vector<Arrival>>, kTracks> incoming; // by lane and pattern
     std::array<std::vector<char>, kTracks> speedy;                   // by lane and pattern: some step changes the speed
     std::vector<std::shared_ptr<const SynthPlan>> synths; // by instrument number; null for samples
@@ -81,7 +81,7 @@ struct PluginBox
     virtual void midi (int offset, int status, int a, int b) = 0;      // for the next block
     virtual void run (float* l, float* r, double bpm, double beat, bool playing) = 0; // an effect changes them, an instrument fills them
     virtual void set (int knob, float v) = 0; virtual int latency() const = 0;
-    int track = -1; std::array<std::atomic<float>, kPlugKnobs> sent {}; // sent: what each knob was last set to, by us or by its own window
+    int track = -1; int bus = 0; /* not 0: the lane of a drum pad with effects of its own */ std::array<std::atomic<float>, kPlugKnobs> sent {}; // sent: what each knob was last set to, by us or by its own window
 };
 struct PluginShelf { virtual ~PluginShelf() = default; virtual std::shared_ptr<PluginBox> box (int id) = 0; }; // message thread
 
@@ -100,7 +100,8 @@ public:
     // Which pad of a rack each key of the controller plays: by channel * 128 + note, -1 for none. It belongs to the controller, not to a rack,
     // so a rack's patterns stay as they are when it changes.
     std::array<std::atomic<int>, 2048> padMap; std::atomic<int> rawHit { -1 }, rawCount { 0 }, rawFrom { -1 }; juce::MidiBuffer padScratch;
-    void mapPads (juce::MidiBuffer& hardware, int inst, int from, bool mapped); // audio thread, before process
+    std::atomic<bool> unmatched { true }; /* nobody has matched the pads of a controller yet: they count from 36 up, as pads do from the shop */ std::atomic<int> keysInst { -1 }, keysRack { -1 }, keysBase { 48 }; /* a pad's Keys: this instrument is played across the pads of that rack, a semitone each, from this note up */
+    void mapPads (juce::MidiBuffer& hardware, int inst, int from, bool mapped, bool pads = false); // audio thread, before process. pads: it is a pad controller
     struct Player { const juce::MidiBuffer* midi = nullptr; int track = -1, inst = -1; }; std::array<Player, 8> players; int numPlayers = 0; // track -1: the selected one
     std::array<std::atomic<juce::uint32>, kPads> padLit {}; std::atomic<int> heardNote { -1 }, heardCount { 0 }, litSlot { -1 }; // for the rack's lights and for learning pads
 
@@ -255,7 +256,7 @@ private:
     bool hostWasPlaying = false;
     double clickPhase = 0, clickEnv = 0, clickFreq = 1000;
     PluginShelf* shelf = nullptr; bool hosting = false; int lastLatency = 0; std::array<std::shared_ptr<Graph::Line>, kTracks> delayLines_; void libOff (int offset, LibVoice&); void libKill (int offset, LibVoice&); void runPlugins();
-    std::shared_ptr<SynthHost> synthHost, nextHost; bool hasNextHost = false; unsigned hostBlock = 0; int hostPos = 0, libId = 1 << 24; juce::AudioBuffer<float> hostOut { kTracks * 2, SynthHost::kBlock }; int hostAt (int offset) const { return std::min (SynthHost::kBlock - 1, hostPos + offset); }
+    std::shared_ptr<SynthHost> synthHost, nextHost; bool hasNextHost = false; unsigned hostBlock = 0; int hostPos = 0, libId = 1 << 24; std::array<int, kMaxInst * kPads> padOwner {}; juce::AudioBuffer<float> padWork { 2, 64 }; int padBusOf (int slot, int pad) const { for (size_t i = 0; i < graph->pads.size(); ++i) if (graph->pads[i].slot == slot && graph->pads[i].pad == pad) return (int) i; return -1; } /* padOwner: the track + 1 a pad was last played on */ juce::AudioBuffer<float> hostOut { (kTracks + kPadBuses) * 2, SynthHost::kBlock }; int hostAt (int offset) const { return std::min (SynthHost::kBlock - 1, hostPos + offset); }
     void fireLib (int t, const Event&, int inst, const LibPatch&, float note, float level, float pan, int pad = -1); void renderLibs (int t, const PatternTrack&, float* l, float* r, int n, double line, double linc); void letLibsGo (TrackState&, bool now); float libValue (const Instrument&, int inst, int param, const PatternTrack*, double line) const;
     std::shared_ptr<CodeSource> code, nextCode; bool hasNextCode = false; CodeClock codeClock; int codePos = 0, lead = 0; double masterLines = 0; float masterGain = -1, masterCode = -1;
     void renderMaster (juce::AudioBuffer<float>& out, int pos, int n); void mixCode (int channel, float& gain, float to, float* l, float* r, int n, float* tapeL = nullptr, float* tapeR = nullptr);

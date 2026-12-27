@@ -80,6 +80,7 @@ void Engine::buildGraph (Graph& g)
     for (size_t c = 0; c < kReturns; ++c) build (g.song->returns[c].fx, g.returns[c]);
     for (size_t c = 0; c < kGroups; ++c) build (g.song->groups[c].fx, g.groups[c]);
     build (g.song->master.fx, g.master);
+    for (auto& [c, x] : g.song->padFx) { const int slot = (c - kPadChain) / 64, pad = (c - kPadChain) % 64; if (x.empty() || g.pads.size() >= (size_t) kPadBuses || slot >= (int) g.song->instruments.size() || ! g.song->instruments[(size_t) slot] || ! g.song->instruments[(size_t) slot]->rack) continue; g.pads.push_back ({ slot, pad, {} }); build (x, g.pads.back().nodes); }
     for (int t = 0; t < kTracks; ++t) { auto& to = g.incoming[(size_t) t]; if (const auto& tr = g.song->tracks[(size_t) t]; tr.overflow != ovStay && (tr.overflow == ovWrap || tr.sendTo > 0)) for (int k = 0; k < (int) g.song->patterns.size(); ++k) to.push_back (arrivals (*g.song, t, k)); }
     for (int t : g.song->layout) for (auto& p : g.song->patterns) g.speedy[(size_t) t].push_back (p->tracks[(size_t) t].hasSpeed());
     std::vector<std::shared_ptr<const SynthPlan>> kept;
@@ -414,7 +415,7 @@ void Engine::process (juce::AudioBuffer<float>& out, const juce::AudioBuffer<flo
     while (pos < n)
     {
         int seg = n - pos;
-        if (hosting) { if (hostPos == 0) { ++hostBlock; if (! synthHost) hostOut.clear(); float* o[kTracks * 2] {}; for (int t : song->layout) for (int c = 0; c < 2; ++c) o[t * 2 + c] = hostOut.getWritePointer (t * 2 + c); if (synthHost) synthHost->run (o); if (graph->anyPlug) runPlugins(); } seg = std::min (seg, SynthHost::kBlock - hostPos); }
+        if (hosting) { if (hostPos == 0) { ++hostBlock; if (! synthHost) hostOut.clear(); float* o[(kTracks + kPadBuses) * 2] {}; for (int t : song->layout) for (int c = 0; c < 2; ++c) o[t * 2 + c] = hostOut.getWritePointer (t * 2 + c); for (int t = kTracks; t < kTracks + (int) graph->pads.size(); ++t) for (int c = 0; c < 2; ++c) o[t * 2 + c] = hostOut.getWritePointer (t * 2 + c); if (synthHost) synthHost->run (o); if (graph->anyPlug) runPlugins(); } seg = std::min (seg, SynthHost::kBlock - hostPos); }
         if (code) { if (codePos == 0) runCode(); seg = std::min (seg, CodeSource::kBlock - codePos); }
         if (lead > 0) seg = std::min (seg, lead);
         double endsAt = -1; // samples until the master pattern ends, if it ends in this segment
@@ -630,6 +631,7 @@ void Engine::fire (TrackState& ts, const Event& e, float startParam)
     if (e.type == 3)
     {
         const auto& ip = song->instruments[(size_t) e.inst]; if (! ip || ! ip->rack) return; const auto& p = ip->rack->pads[(size_t) e.note]; const int t = (int) (&ts - tracks.data());
+        const int own = padBusOf (e.inst, e.note); if (own >= 0) padOwner[(size_t) (e.inst * kPads + e.note)] = t + 1;
         if (p.synthOn())
         {
             const float level = p.level / 0.8f * (float) std::max (1, e.vol) / 127.0f, note = 60 + p.pitch + e.step.bend, pan = juce::jlimit (-1.0f, 1.0f, p.pan + e.step.pan);
@@ -664,7 +666,7 @@ void Engine::fire (TrackState& ts, const Event& e, float startParam)
         if (! hosting || ii >= (int) graph->plugs.size() || ! graph->plugs[(size_t) ii]) return; auto& b = *graph->plugs[(size_t) ii]; const int note = juce::jlimit (0, 127, e.note + juce::roundToInt (e.step.bend)), at = hostAt (e.offset);
         for (auto& x : tracks) for (auto& v : x.libs) if (v.active && v.held && v.synth < 0 && v.inst == ii && v.plugNote == note) libOff (at, v); // the same key twice: let go first
         LibVoice* v = &ts.libs[0]; for (auto& c : ts.libs) { if (! c.active) { v = &c; break; } if (c.age < v->age) v = &c; } if (v->active) libKill (at, *v);
-        *v = {}; v->inst = ii; v->col = e.col; v->note = e.note; v->plugNote = note; v->synth = -1; v->active = v->held = true; v->age = clock + e.offset; v->life = e.step.len; v->rack = viaRack; v->pad = viaPad; b.track = (int) (&ts - tracks.data()); b.midi (at, 0x90, note, juce::jlimit (1, 127, e.vol < 0 ? 100 : e.vol)); return;
+        *v = {}; v->inst = ii; v->col = e.col; v->note = e.note; v->plugNote = note; v->synth = -1; v->active = v->held = true; v->age = clock + e.offset; v->life = e.step.len; v->rack = viaRack; v->pad = viaPad; b.track = (int) (&ts - tracks.data()); b.bus = viaPad >= 0 ? padBusOf (viaRack, viaPad) + 1 : 0; b.midi (at, 0x90, note, juce::jlimit (1, 127, e.vol < 0 ? 100 : e.vol)); return;
     }
     if (ip && ip->lib) { fireLib ((int) (&ts - tracks.data()), e, ii, *ip->lib, (float) e.note + e.step.bend, ip->gain * (e.vol < 0 ? 0.8f : (float) e.vol / 127.0f), e.step.pan); return; }
     if (! ip) return; const SampleData* data = ip->sample.get(); int root = ip->root; bool deep = false;
@@ -745,7 +747,7 @@ void Engine::runPlugins()
         if (run) for (int t : song->layout) if (const auto& cs = pat->tracks[(size_t) t].curves; cs.hasSynth()) for (int k = 0; k < kPlugKnobs; ++k) { const int key = synKey ((int) i, k / 6, k % 6); if (const auto& c = cs[key]; ! c.empty() && ! held (key)) v[(size_t) k] = evalCurve (c, std::fmod (tracks[(size_t) t].local, (double) pat->lines)); }
         tick = 1 << 20; for (int k = 0; k < kPlugKnobs; k += 6) { const int m = std::min (6, kPlugKnobs - k); applyLfo (-1, synKey ((int) i, k / 6, 0), m, v.data() + k); }
         for (int k = 0; k < (int) std::min<size_t> (kPlugKnobs, in.plugin->knobs.size()); ++k) if (std::abs (v[(size_t) k] - b->sent[(size_t) k].load()) > 1.0e-5f) { b->sent[(size_t) k] = v[(size_t) k]; b->set (k, v[(size_t) k]); }
-        float l[PluginBox::kBlock] {}, r[PluginBox::kBlock] {}; b->run (l, r, song->bpm, absLines / song->lpb, run); const int t = song->has (b->track) ? b->track : song->layout.front(); const float g = in.gain / 0.8f;
+        float l[PluginBox::kBlock] {}, r[PluginBox::kBlock] {}; b->run (l, r, song->bpm, absLines / song->lpb, run); const int t = b->bus > 0 && b->bus <= (int) graph->pads.size() ? kTracks + b->bus - 1 : song->has (b->track) ? b->track : song->layout.front(); const float g = in.gain / 0.8f;
         if (! (juce::FloatVectorOperations::findMaximum (l, PluginBox::kBlock) < 40.0f && juce::FloatVectorOperations::findMaximum (r, PluginBox::kBlock) < 40.0f)) continue; // never pass on a runaway
         juce::FloatVectorOperations::addWithMultiply (hostOut.getWritePointer (t * 2), l, g, PluginBox::kBlock); juce::FloatVectorOperations::addWithMultiply (hostOut.getWritePointer (t * 2 + 1), r, g, PluginBox::kBlock);
     }
@@ -759,7 +761,7 @@ void Engine::fireLib (int t, const Event& e, int inst, const LibPatch& patch, fl
     if (pad >= 0) { v->col = -2; if (in.rack->pads[(size_t) pad].mode == padOneShot && v->life <= 0) v->life = 0.25 * rate * laneInc (t); } // a held synth on a one-shot pad is let go after a quarter of a second
     const auto* pt = playing ? &song->patterns[(size_t) currentPattern()]->tracks[(size_t) t] : nullptr; const double line = playing ? std::fmod (ts.local, (double) song->patterns[(size_t) currentPattern()]->lines) : -1; std::array<float, kLibParams> real {};
     for (int p = 0; p < n; ++p) { v->v[(size_t) p] = pad >= 0 ? patch.v[(size_t) p] : libValue (in, inst, p, pt, line); real[(size_t) p] = synth.params[(size_t) p].value (v->v[(size_t) p]); }
-    synthHost->on (hostAt (e.offset), t, v->id, v->synth, note, level, pan, real.data(), n);
+    const int own = pad >= 0 ? padBusOf (inst, pad) : -1; synthHost->on (hostAt (e.offset), own >= 0 ? kTracks + own : t, v->id, v->synth, note, level, pan, real.data(), n);
 }
 void Engine::renderLibs (int t, const PatternTrack& pt, float* l, float* r, int n, double line, double linc)
 {
@@ -964,13 +966,17 @@ void Engine::readLive (const juce::MidiBuffer& host, int pos, int n)
     }
 }
 
-void Engine::mapPads (juce::MidiBuffer& hw, int inst, int from, bool mapped)
+void Engine::mapPads (juce::MidiBuffer& hw, int inst, int from, bool mapped, bool pads)
 {
-    if (hw.isEmpty()) return; const int slot = inst >= 0 ? inst : currentInst.load(); const auto* rack = song && slot < (int) song->instruments.size() && song->instruments[(size_t) slot] ? song->instruments[(size_t) slot]->rack.get() : nullptr; padScratch.clear();
+    if (hw.isEmpty()) return; const int slot = inst >= 0 ? inst : currentInst.load(); const auto* rack = song && slot < (int) song->instruments.size() && song->instruments[(size_t) slot] ? song->instruments[(size_t) slot]->rack.get() : nullptr; padScratch.clear(); const int kr = keysRack; const bool keys = keysInst >= 0 && slot == keysInst; const auto* over = keys && song && kr >= 0 && kr < (int) song->instruments.size() && song->instruments[(size_t) kr] ? song->instruments[(size_t) kr]->rack.get() : nullptr;
     for (const auto m : hw)
     {
         const auto msg = m.getMessage(); if (! msg.isNoteOnOrOff()) { padScratch.addEvent (msg, m.samplePosition); continue; } const int raw = (msg.getChannel() - 1) * 128 + msg.getNoteNumber(); if (msg.isNoteOn()) { rawHit = raw; rawFrom = from; ++rawCount; }
-        const int pad = mapped && rack != nullptr ? padMap[(size_t) raw].load() : -1; auto out = msg; if (pad >= 0 && pad < kPads && rack->notes[(size_t) pad] >= 0) out.setNoteNumber (rack->notes[(size_t) pad]); padScratch.addEvent (out, m.samplePosition);
+        if (keys) // the first pad is the lowest key, and each one after it a semitone higher
+        {
+            int k = mapped ? padMap[(size_t) raw].load() : -1; const int note = msg.getNoteNumber(); if (k < 0 && pads) { k = note >= 36 && note < 36 + kPads ? note - 36 : -1; if (k < 0 && over != nullptr) k = over->padFor (note); } auto o = msg; if (k >= 0 && k < kPads) o.setNoteNumber (juce::jlimit (0, 127, keysBase.load() + k)); padScratch.addEvent (o, m.samplePosition); continue;
+        }
+        int pad = mapped && rack != nullptr ? padMap[(size_t) raw].load() : -1; auto out = msg; if (pad < 0 && pads && unmatched && rack != nullptr) pad = msg.getNoteNumber() - 36; if (pad >= 0 && pad < kPads && rack->notes[(size_t) pad] >= 0) out.setNoteNumber (rack->notes[(size_t) pad]); padScratch.addEvent (out, m.samplePosition);
     }
     hw.swapWith (padScratch);
 }
@@ -1117,6 +1123,10 @@ void Engine::renderTrack (int t, juce::AudioBuffer<float>& out, const juce::Audi
     juce::FloatVectorOperations::clear (wl, n);
     juce::FloatVectorOperations::clear (wr, n);
 
+    // Pads with effects of their own are put together apart from the track, and join it once they have been through them.
+    if (! graph->pads.empty()) { if (padWork.getNumChannels() < (int) graph->pads.size() * 2 || padWork.getNumSamples() < n) padWork.setSize (kPadBuses * 2, std::max (n, 4096), false, false, true); for (int c = 0; c < (int) graph->pads.size() * 2; ++c) padWork.clear (c, 0, n); }
+    auto busFor = [&] (const Voice& v) { if (v.pad < 0 || graph->pads.empty()) return -1; const int b = padBusOf (v.slot, v.pad); return b >= 0 && padOwner[(size_t) (v.slot * kPads + v.pad)] == t + 1 ? b : -1; };
+
     // Automation is read every 32 samples; notes stay sample-accurate inside that.
     const double span = (double) len;
     auto paramsAt = [&] (int i, float* p)
@@ -1144,18 +1154,23 @@ void Engine::renderTrack (int t, juce::AudioBuffer<float>& out, const juce::Audi
             const int to = ev < numEvents ? std::min (stopAt, events[(size_t) ev].offset) : stopAt;
             for (auto& v : ts.voices)
             {
-                if (! v.active) continue; auto& sh = v.shape; const int m = to - i; if (! sh.on) { renderVoice (v, wl + i, wr + i, m, pitch); continue; }
+                if (! v.active) continue; auto& sh = v.shape; const int m = to - i, own = busFor (v); float* vl = own >= 0 ? padWork.getWritePointer (own * 2, i) : wl + i; float* vr = own >= 0 ? padWork.getWritePointer (own * 2 + 1, i) : wr + i; if (! sh.on) { renderVoice (v, vl, vr, m, pitch); continue; }
                 float a[kChunk] {}, b[kChunk] {}; int at = 0;
                 if (sh.life > 0) { const double left = sh.life / linc; if (left <= m) { at = std::min (m, (int) std::ceil (left)); if (at > 0) renderVoice (v, a, b, at, pitch); v.stage = 3; sh.life = 0; } else sh.life -= linc * m; }
                 if (at < m && v.active) renderVoice (v, a + at, b + at, m - at, pitch);
-                applyShape (sh, a, b, wl + i, wr + i, m);
+                applyShape (sh, a, b, vl, vr, m);
             }
             if (hosting && to > i) renderLibs (t, pt, wl + i, wr + i, to - i, run ? std::fmod (ts.local + linc * i, span) : -1.0, linc);
+            if (hosting && to > i) for (size_t k = 0; k < graph->pads.size(); ++k) if (const auto& b = graph->pads[k]; padOwner[(size_t) (b.slot * kPads + b.pad)] == t + 1) { const int c = (kTracks + (int) k) * 2, at = hostPos + i; if (at + to - i > SynthHost::kBlock) continue; if (at == 0) for (int q = 0; q < 2; ++q) if (! (hostOut.getMagnitude (c + q, 0, SynthHost::kBlock) < 12.0f)) hostOut.clear (c + q, 0, SynthHost::kBlock); padWork.addFrom ((int) k * 2, i, hostOut, c, at, to - i); padWork.addFrom ((int) k * 2 + 1, i, hostOut, c + 1, at, to - i); }
             if (to > i) renderSynths (t, pt, in, pos + i, wl + i, wr + i, to - i, run ? std::fmod (ts.local + linc * i, span) : -1.0, linc, (p[pPitch] - 0.5f) * 4);
             i = to;
         }
     }
 
+    for (size_t k = 0; k < graph->pads.size(); ++k) if (const auto& b = graph->pads[k]; padOwner[(size_t) (b.slot * kPads + b.pad)] == t + 1)
+    {
+        float* x = padWork.getWritePointer ((int) k * 2); float* y = padWork.getWritePointer ((int) k * 2 + 1); for (int i = 0; i < n; i += kChunk) runBus (b.nodes, padChain (b.slot, b.pad), x + i, y + i, pos + i, i, std::min (kChunk, n - i), 1); juce::FloatVectorOperations::add (wl, x, n); juce::FloatVectorOperations::add (wr, y, n);
+    }
     const float* il = in.getNumChannels() > 0 ? in.getReadPointer (0, pos) : nullptr;
     const float* ir = in.getNumChannels() > 1 ? in.getReadPointer (1, pos) : il;
 

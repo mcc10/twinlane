@@ -232,6 +232,10 @@ So an MPD226 can stay on the drums while an MPK Mini plays the synth you are wor
 
 An MPD226 shows up in Windows as four MIDI ports: the pads and knobs, a second set for controls assigned to USB B, the MIDI socket on its back, and one for remote control. They are not the pad banks, which are only different notes. Twinlane treats the four as one controller.
 
+**fx** beside a pad's Out opens effects for that pad alone: built-in ones, Portals and VST3. After them the sound goes where Out points. Up to 24 pads can have their own. They do not work on pads that play your own SuperCollider code.
+
+**Keys** plays a pad's sound across the keyboard and across the pads: the first pad is the lowest key, each one after it a semitone higher, and Octave at the top moves them all. Going back to the rack makes them drums again.
+
 A new drum rack takes a connected MPD by itself. In a host this is up to the host, which sends all MIDI together.
 
 ## Effects
@@ -429,10 +433,12 @@ Right-click a trigger lane for "Type pattern as text" (`x..xX.or`), bounce to au
 **File > Export WAV mix and tracks** asks which tracks, the whole song or some patterns, and whether a track's grid and twinlane go in one file or two. It can leave out the effects and write MIDI files of the same parts. Live code is not included: record it into a twinlane first.
 
 ## Pure Data, and Portal
-Pure Data's engine is inside Twinlane, so patches play without installing anything. To edit them, install Pd from https://puredata.info (free).
+Pure Data's engine is inside Twinlane, so patches play without installing anything. You can edit them here; Pd itself is only needed if you would rather work in it (https://puredata.info, free).
 
 - **Instruments:** Sound > New > Pure Data instrument. **Effects:** **Add effect**, then type its name. It is a **Portal** there, next to the built-in effects, ready-made stacks and VST3 plug-ins, in any chain.
 - The window lists 51 examples and **My patches**. Pick one and it loads. **Back** returns to the one before. **Save as new** keeps yours; folders you make there become groups in the list.
+- **Change it right there.** Double-click an empty spot for a new box and type its name; suggestions say what each object does. Double-click a box to change it. Drag from the bottom edge of one box to the top of another to join them, and do it again to take the cord away. **Delete** removes what is selected, **Ctrl+Z** undoes, Ctrl+C, V and D copy, paste and duplicate, Ctrl+wheel zooms. With a box selected, **+ Object** joins the new one to it. A box in red has a name Pd does not know. You hear every change at once.
+- Ctrl+click a message to send it, Ctrl+drag a number to change it. Double-click a `pd` box to go inside it, Esc to come back.
 - **Open in Pd** makes a copy of your own if it is an example. Each time you save in Pd, the patch changes in Twinlane.
 - **Knobs:** put `tl-knob cutoff 50 8000 800 log Hz` in a patch: name, lowest, highest, start. Add `log` for frequencies and times, `int` for whole numbers. `tl-knob~` gives a smooth signal. Sliders, number boxes, toggles and radios with a receive name become knobs too. The first 15 can be automated and moved by an LFO.
 - **Notes** arrive at `notein`, sound leaves at `dac~`, and an effect gets its sound from `adc~`. The song's clock is at `r tl-bpm`, `r tl-beat` and `r tl-playing`; `tl-clock 4` counts sixteenths.

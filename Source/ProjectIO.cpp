@@ -230,7 +230,7 @@ std::shared_ptr<Song> loadSong (juce::InputStream& in)
         }
         else if (v.hasType ("FX"))
         {
-            const int t = v["t"], c = juce::jlimit (0, kMasterChain, (int) v["c"]);
+            const int t = v["t"], raw = v["c"], c = raw >= kPadChain && raw < padChain (kMaxInst, 0) ? raw : juce::jlimit (0, (int) kMasterChain, raw);
             FxSlot x; x.type = v["type"]; if (x.type < 0 || x.type >= kFxTypes || (c < kPaths && (t < 0 || t >= kTracks))) continue; // from a newer version: skip it
             x.id = juce::jmax (1, (int) v["id"]); x.on = v["on"]; x.target = juce::jlimit (1, kPaths + kReturns - 1, (int) v["to"]);
             for (int k = 0; k < fxIds (x.type) * 8; ++k) x.v[(size_t) k] = juce::jlimit (0.0f, 1.0f, (float) v[Identifier ("v" + String (k))]);
