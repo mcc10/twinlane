@@ -1,4 +1,5 @@
 #include "Processor.h"
+#include "Blocks.h"
 #include "Patch.h"
 #include "ScPatch.h"
 #include "SynthLibrary.h"
@@ -116,7 +117,7 @@ void Processor::editInstrument (int i, const std::function<void (Instrument&)>& 
 void Processor::replaceSong (std::shared_ptr<Song> s)
 { ++songsOpened; if (plugins.enabled) { model = plugins.withStates (model); plugins.forget(); }
     engine.stop(); setHushed (false); codeTried = false; wanted.clear(); for (int c = 0; c < kCodeChannels; ++c) for (int r = 0; r < kCodeRows; ++r) if (code.cells[(size_t) c][(size_t) r] != CodeBridge::stopped) code.stop (c, r);
-    engine.seqPos = 0; engine.editPattern = 0; ui.line = 0; openKeys (-1, -1);
+    engine.seqPos = 0; engine.editPattern = 0; ui.line = 0; openKeys (-1, -1); engine.blocks->clear(); for (auto& m : made) m = {};
     edit ([&] (Song& m) { m = *s; });
 }
 
@@ -868,25 +869,27 @@ void Processor::feedPads()
 int Processor::unallowed() const { int n = 0; eachPadCode (model, [&] (int, int, const Pad& p) { n += ! allowed (p.code); }); for (int c = 0; c < kCodeChannels; ++c) if (c == kMaster || model.has (c)) for (int r = 0; r < kCodeRows; ++r) n += (model.codeOf (c).runs (r) || (c != kMaster && r < kClips && model.codeOf (c).text[(size_t) r].isNotEmpty() && stepped (c, r))) && ! allowed (model.codeOf (c).text[(size_t) r]); return n; }
 void Processor::startCode() { codeTried = true; code.start (rate()); }
 void Processor::setCodeText (int c, int r, const juce::String& t) { if (model.codeOf (c).text[(size_t) r] != t) edit ([&] (Song& s) { s.codeOf (c).text[(size_t) r] = t; }); }
+void Processor::setBlockLanguage (int c, int r, const juce::String& k) { edit ([&] (Song& s) { s.codeOf (c).lang[(size_t) r] = k; }); }
+void Processor::nameBlock (int c, int r, const juce::String& n) { edit ([&] (Song& s) { s.codeOf (c).names[(size_t) r] = n; }); }
 // Blocks of code: added to a channel's stack, taken out, and put elsewhere in it or in another channel's. Steps in the code lane that start one go along.
-int Processor::addBlock (int c, bool effect, int at, const juce::String& text)
+int Processor::addBlock (int c, bool effect, int at, const juce::String& text, const juce::String& lang, const juce::String& name)
 {
-    const int r = model.codeOf (c).freeRow (effect); if (r < 0) return -1; edit ([&] (Song& s) { auto& x = s.codeOf (c); x.order = x.blocks(); x.order.insert (x.order.begin() + juce::jlimit (0, (int) x.order.size(), at < 0 ? (int) x.order.size() : at), r); x.text[(size_t) r] = text; }); return r;
+    const int r = model.codeOf (c).freeRow (effect); if (r < 0) return -1; edit ([&] (Song& s) { auto& x = s.codeOf (c); x.order = x.blocks(); x.order.insert (x.order.begin() + juce::jlimit (0, (int) x.order.size(), at < 0 ? (int) x.order.size() : at), r); x.text[(size_t) r] = text; x.lang[(size_t) r] = lang; x.names[(size_t) r] = name; }); return r;
 }
 void Processor::removeBlock (int c, int r)
 {
     if (model.codeOf (c).runs (r)) stopCode (c, r); edit ([&] (Song& s)
     {
-        auto& x = s.codeOf (c); x.order = x.blocks(); std::erase (x.order, r); x.text[(size_t) r] = {}; if (x.order.empty()) x.order.push_back (0); if (isFxRow (r) || c == kMaster) return;
+        auto& x = s.codeOf (c); x.order = x.blocks(); std::erase (x.order, r); x.text[(size_t) r] = {}; x.lang[(size_t) r] = {}; x.names[(size_t) r] = {}; if (x.order.empty()) x.order.push_back (0); if (isFxRow (r) || c == kMaster) return;
         for (auto& ref : s.patterns) { bool used = false; for (auto& q : ref->tracks[(size_t) c].code) used |= q.clip == r; if (! used) continue; auto p = std::make_shared<Pattern> (*ref); std::erase_if (p->tracks[(size_t) c].code, [r] (auto& q) { return q.clip == r; }); ref = p; }
     });
 }
 int Processor::moveBlock (int c, int r, int c2, int at, bool copy) // at: before which block of the new stack. Returns its number there, or -1 when that stack is full
 {
-    if (copy) return addBlock (c2, isFxRow (r), at, model.codeOf (c).text[(size_t) r]);
+    if (copy) { const auto& x = model.codeOf (c); return addBlock (c2, isFxRow (r), at, juce::String (x.text[(size_t) r]), juce::String (x.lang[(size_t) r]), juce::String (x.names[(size_t) r])); }
     if (c == c2) { edit ([&] (Song& s) { auto& x = s.codeOf (c); auto v = x.blocks(); const auto i = std::find (v.begin(), v.end(), r); if (i == v.end()) return; const int was = (int) (i - v.begin()); v.erase (i); v.insert (v.begin() + juce::jlimit (0, (int) v.size(), at > was ? at - 1 : at), r); x.order = v; }); return r; }
     const int to = model.codeOf (c2).freeRow (isFxRow (r)); if (to < 0) return -1; const bool on = model.codeOf (c).runs (r); if (on) stopCode (c, r);
-    edit ([&] (Song& s) { auto& a = s.codeOf (c); auto& b = s.codeOf (c2); a.order = a.blocks(); b.order = b.blocks(); std::erase (a.order, r); if (a.order.empty()) a.order.push_back (0); b.order.insert (b.order.begin() + juce::jlimit (0, (int) b.order.size(), at), to); std::swap (a.text[(size_t) r], b.text[(size_t) to]); if (! isFxRow (r)) moveClipSteps (s.patterns, c, r, c2, to); });
+    edit ([&] (Song& s) { auto& a = s.codeOf (c); auto& b = s.codeOf (c2); a.order = a.blocks(); b.order = b.blocks(); std::erase (a.order, r); if (a.order.empty()) a.order.push_back (0); b.order.insert (b.order.begin() + juce::jlimit (0, (int) b.order.size(), at), to); a.take (r, b, to); if (! isFxRow (r)) moveClipSteps (s.patterns, c, r, c2, to); });
     if (on) launchCode (c2, to); return to;
 }
 void Processor::launchCode (int c, int r)
@@ -894,6 +897,7 @@ void Processor::launchCode (int c, int r)
     const auto text = model.codeOf (c).text[(size_t) r]; if (! text.containsNonWhitespaceChars()) return stopCode (c, r);
     allow (text); setHushed (false);
     edit ([&] (Song& s) { auto& x = s.codeOf (c); if (isFxRow (r)) x.setFx (r, true); else x.playing = r; }, false);
+    if (const auto& x = model.codeOf (c); x.native (r)) { playBlock (c, r); return; } if (! isFxRow (r)) engine.blocks->stopClips (c, code.quantBars);
     if (code.state == CodeBridge::ready) { code.run (c, r, text); return; }
     if (r < kClips) for (int k = 0; k < kClips; ++k) wanted.erase ({ c, k });
     wanted.insert ({ c, r }); startCode();
@@ -901,6 +905,7 @@ void Processor::launchCode (int c, int r)
 void Processor::stopCode (int c, int r)
 {
     wanted.erase ({ c, r }); if (isFxRow (r) || model.codeOf (c).playing == r) edit ([&] (Song& s) { auto& x = s.codeOf (c); if (isFxRow (r)) x.setFx (r, false); else x.playing = -1; }, false);
+    if (model.codeOf (c).native (r) || made[(size_t) BlockRack::at (c, r)].on) { engine.blocks->stop (c, r); made[(size_t) BlockRack::at (c, r)] = {}; code.cells[(size_t) c][(size_t) r] = CodeBridge::stopped; sendChangeMessage(); if (model.codeOf (c).native (r)) return; }
     if (! isFxRow (r) && code.loose[(size_t) c] && code.state == CodeBridge::ready) // sounds it started itself: stop everything, then bring back what should go on
     {
         code.loose.fill (false); code.eval ("CmdPeriod.run"); std::vector<std::pair<int, int>> others; for (int k = 0; k < kCodeChannels; ++k) for (int q = 0; q < kCodeRows; ++q) if ((k != c || isFxRow (q)) && code.cells[(size_t) k][(size_t) q] == CodeBridge::playing) others.push_back ({ k, q });
@@ -940,7 +945,7 @@ void Processor::codeReady()
 {
     codeInsts = model.instruments; code.sendSamples (model); const bool now = engine.playing;
     for (int c = 0; c < kCodeChannels; ++c) if (c == kMaster || model.has (c)) for (int r = 0; r < kCodeRows; ++r)
-        if (const auto& x = model.codeOf (c); x.runs (r)) { if (allowed (x.text[(size_t) r])) code.run (c, r, x.text[(size_t) r], ! isFxRow (r) && ! now && wanted.count ({ c, r }) == 0); else code.cells[(size_t) c][(size_t) r] = CodeBridge::waiting; }
+        if (const auto& x = model.codeOf (c); x.runs (r) && ! x.native (r)) { if (allowed (x.text[(size_t) r])) code.run (c, r, x.text[(size_t) r], ! isFxRow (r) && ! now && wanted.count ({ c, r }) == 0); else code.cells[(size_t) c][(size_t) r] = CodeBridge::waiting; }
     wanted.clear(); sendChangeMessage();
 }
 bool Processor::stepped (int t, int clip) const { for (auto& p : model.patterns) for (auto& c : p->tracks[(size_t) t].code) if (c.clip == clip) return true; return false; }
@@ -948,21 +953,61 @@ bool Processor::stepped (int t, int clip) const { for (auto& p : model.patterns)
 void Processor::cueCode()
 {
     engine.codeBusy = code.state == CodeBridge::ready && code.patterns; applyHush();
-    if (code.state != CodeBridge::ready) { code.readied.clear(); return; }
-    for (int t : model.layout) for (int r = 0; r < kClips; ++r) if (const auto& text = model.codeOf (t).text[(size_t) r]; text.containsNonWhitespaceChars() && allowed (text) && stepped (t, r)) code.makeReady (t, r, text);
+    const bool sc = code.state == CodeBridge::ready; if (! sc) { code.readied.clear(); if (! anyNative()) return; }
+    if (sc) for (int t : model.layout) for (int r = 0; r < kClips; ++r) if (const auto& text = model.codeOf (t).text[(size_t) r]; text.containsNonWhitespaceChars() && ! model.codeOf (t).native (r) && allowed (text) && stepped (t, r)) code.makeReady (t, r, text);
     const auto at = engine.whereNow();
-    if (at.epoch != cuedEpoch) { cuedEpoch = at.epoch; if (! at.running) { for (int t = 0; t < kCodeChannels; ++t) for (int r = 0; r < kClips; ++r) if (auto& c = code.cells[(size_t) t][(size_t) r]; c == CodeBridge::playing) c = model.codeOf (t).runs (r) ? CodeBridge::armed : CodeBridge::stopped; sendChangeMessage(); } std::fill (std::begin (cued), std::end (cued), -1.0e9); }
-    for (auto& c : cuesAhead (model, at, 0.45)) if (c.line > cued[c.track] + 0.3) { cued[c.track] = c.line; if (c.clip < 0 || allowed (model.codeOf (c.track).text[(size_t) c.clip])) code.cue (at.epoch, c.track, c.clip, c.line / model.lpb); }
+    if (at.epoch != cuedEpoch) { cuedEpoch = at.epoch; if (! at.running) { for (int t = 0; t < kCodeChannels; ++t) for (int r = 0; r < kClips; ++r) if (auto& c = code.cells[(size_t) t][(size_t) r]; c == CodeBridge::playing && ! model.codeOf (t).native (r)) c = model.codeOf (t).runs (r) ? CodeBridge::armed : CodeBridge::stopped; sendChangeMessage(); } std::fill (std::begin (cued), std::end (cued), -1.0e9); }
+    for (auto& c : cuesAhead (model, at, 0.45)) if (c.line > cued[c.track] + 0.3) { cued[c.track] = c.line; if (c.clip >= 0 && ! allowed (model.codeOf (c.track).text[(size_t) c.clip])) continue; const double beat = c.line / model.lpb; const bool own = c.clip >= 0 && model.codeOf (c.track).native (c.clip); if (own) engine.blocks->launchAt (c.track, c.clip, beat); else for (int r = 0; r < kClips; ++r) if (engine.blocks->state (c.track, r) == BlockRack::playing) engine.blocks->stop (c.track, r, beat); if (sc) code.cue (at.epoch, c.track, own ? -1 : c.clip, beat); }
+}
+// ---- blocks in Pure Data, Csound and ChucK. Their engines are built in, so they need no other program and are ready at once.
+bool Processor::anyNative() const { auto has = [] (const CodeCells& x) { for (int r = 0; r < kCodeRows; ++r) if (x.native (r) && x.text[(size_t) r].containsNonWhitespaceChars()) return true; return false; }; if (has (model.codeOf (kMaster))) return true; for (int t : model.layout) if (has (model.codeOf (t))) return true; return false; }
+std::shared_ptr<PatchCore> Processor::buildBlock (int c, int r, juce::String& error)
+{
+    const auto& x = model.codeOf (c); const auto* l = patchLanguage (x.lang[(size_t) r]); if (l == nullptr) { error = "This version of Twinlane does not have that language"; return nullptr; } auto p = l->makeBlock ? l->makeBlock (x.text[(size_t) r], rate()) : l->make (l->block ? l->block (x.text[(size_t) r]) : x.text[(size_t) r], juce::File(), rate()); if (p->broken) { error = p->problem; return nullptr; }
+    if (! l->makeBlock) for (size_t i = 0; i < p->knobs.size(); ++i) p->set ((int) i, p->knobs[i].start); if (l->holds && ! isFxRow (r) && l->holds (x.text[(size_t) r])) p->midi (0x90, 48, 100); if (const auto said = p->printed(); said.isNotEmpty()) code.note (said); if (p->problem.isNotEmpty()) code.note (x.name (r) + ": " + p->problem); return p;
+}
+void Processor::playBlock (int c, int r)
+{
+    auto& m = made[(size_t) BlockRack::at (c, r)]; const auto& x = model.codeOf (c); engine.useBlocks (true); orderBlocks (c); juce::String e; auto p = buildBlock (c, r, e); m.text = x.text[(size_t) r]; m.lang = x.lang[(size_t) r]; m.error = e; m.tried = false; if (p == nullptr) { code.note ("ERROR in " + x.name (r) + ": " + e); sendChangeMessage(); return; }
+    m.on = true; m.told = false; m.heard = 0; m.core = p; engine.blocks->wanted (c, r, x.runs (r)); engine.blocks->launch (c, r, p, code.quantBars); sendChangeMessage();
+}
+void Processor::orderBlocks (int c) // the native effects that stand above SuperCollider's come before them, unless a SuperCollider instrument is there for them to change
+{
+    const auto& x = model.codeOf (c); std::vector<int> fx; int before = 0; bool sc = false; for (int r = 0; r < kClips; ++r) sc |= ! x.native (r) && x.text[(size_t) r].isNotEmpty(); for (int r : x.blocks()) if (isFxRow (r)) { if (x.native (r)) { fx.push_back (r); if (! sc) before = (int) fx.size(); } else if (x.text[(size_t) r].isNotEmpty()) sc = true; } engine.blocks->order (c, fx, before); engine.blocks->route (c, codeGoesTo (c));
+}
+void Processor::blockTick()
+{
+    engine.blocks->tidy(); const bool any = anyNative(); bool used = false; for (auto& m : made) used |= m.on; if (! any && ! used) { engine.useBlocks (false); return; } engine.useBlocks (true); engine.blocks->hushed = hushed || rate() != blockRate;
+    if (blockRate != rate()) { engine.blocks->clear(); for (auto& m : made) { const bool was = m.on; m = {}; m.again = was; } blockRate = rate(); }
+    bool changed = false, notice = false; for (int c = 0; c < kCodeChannels; ++c)
+    {
+        const bool here = c == kMaster || model.has (c); if (here) orderBlocks (c); const auto& x = model.codeOf (here ? c : kMaster); for (int r = 0; r < kCodeRows; ++r)
+        {
+            auto& m = made[(size_t) BlockRack::at (c, r)]; auto& cell = code.cells[(size_t) c][(size_t) r]; const bool mine = here && x.native (r) && x.text[(size_t) r].containsNonWhitespaceChars(); if (! mine) { if (m.on || m.error.isNotEmpty()) { engine.blocks->stop (c, r); m = {}; cell = CodeBridge::stopped; changed = true; } continue; }
+            const bool runs = x.runs (r), ok = allowed (x.text[(size_t) r]); engine.blocks->wanted (c, r, runs); const auto& text = x.text[(size_t) r]; int now = engine.blocks->state (c, r);
+            if (runs && ! ok) now = CodeBridge::waiting;
+            else if (ok)
+            {
+                if (runs && ! m.on && m.error.isEmpty()) { if (isFxRow (r) || engine.playing || std::exchange (m.again, false)) { playBlock (c, r); continue; } m.on = true; m.text = text; } // a song that was just opened, or undo
+                if (! runs && m.on && ! (r < kClips && c != kMaster && stepped (c, r))) { engine.blocks->stop (c, r); m = {}; }
+                if (const bool steps = r < kClips && c != kMaster && stepped (c, r); notice |= steps, r < kClips && (runs || steps) && (! engine.blocks->hasSpare (c, r) || m.spareOf != text) && ! (m.tried && m.spareOf == text)) { juce::String e; m.spareOf = text; m.tried = true; if (auto p = buildBlock (c, r, e)) { m.tried = false; m.on = true; m.error = {}; engine.blocks->keepSpare (c, r, p); } else { m.error = e; code.note ("ERROR in " + x.name (r) + ": " + e); } } // ready for Play, or for its step
+                if (m.error.isNotEmpty()) now = CodeBridge::broken; else if (runs && now == BlockRack::stopped && ! engine.playing) now = CodeBridge::armed;
+            }
+            if (now == BlockRack::playing && cell != CodeBridge::playing && r < kClips && code.state == CodeBridge::ready) for (int k = 0; k < kClips; ++k) if (! x.native (k) && code.cells[(size_t) c][(size_t) k] == CodeBridge::playing) code.stop (c, k); // one instrument at a time
+            if (m.core) { if (const auto t = m.core->printed(); t.length() > m.heard) { code.note (t.substring (m.heard)); m.heard = t.length(); } if (m.core->problem.isNotEmpty() && ! m.told) { m.told = true; code.note (x.name (r) + ": " + m.core->problem); } } if (cell != now) { cell = now; changed = true; }
+        }
+    }
+    engine.blockLead = notice; if (changed) sendChangeMessage();
 }
 void Processor::codeTick()
 {
     if (! code.onReady) { code.onReady = [this] { codeReady(); }; code.onChange = [this] { sendChangeMessage(); }; }
     code.poll(); engine.dropCode(); feedSynths(); feedPads(); if (plugins.poll (model)) publish(); keepRecovery();
     if (code.state == CodeBridge::ready || code.state == CodeBridge::starting) { if (code.rate != rate()) { code.shutdown(); startCode(); } } // the server is built for one sample rate
-    else if (! codeTried && code.state == CodeBridge::off) { bool any = false; for (int c = 0; c < kCodeChannels; ++c) if (c == kMaster || model.has (c)) for (int r = 0; r < kCodeRows; ++r) any |= (model.codeOf (c).runs (r) || (c != kMaster && r < kClips && stepped (c, r))) && allowed (model.codeOf (c).text[(size_t) r]); if (any) startCode(); }
+    else if (! codeTried && code.state == CodeBridge::off) { bool any = false; for (int c = 0; c < kCodeChannels; ++c) if (c == kMaster || model.has (c)) for (int r = 0; r < kCodeRows; ++r) any |= ! model.codeOf (c).native (r) && (model.codeOf (c).runs (r) || (c != kMaster && r < kClips && stepped (c, r))) && allowed (model.codeOf (c).text[(size_t) r]); if (any) startCode(); }
     if (code.state == CodeBridge::ready && codeInsts != model.instruments) { codeInsts = model.instruments; code.sendSamples (model); }
     if (code.state == CodeBridge::ready) { for (int c = 0; c < kCodeChannels; ++c) if (c == kMaster || model.has (c)) { code.route (c, codeGoesTo (c)); code.setOrder (c, model.codeOf (c).blocks()); } } else for (int c = 0; c < kCodeChannels; ++c) code.routed[(size_t) c] = c;
-    cueCode();
+    blockTick(); cueCode();
 }
 
 juce::AudioProcessorEditor* Processor::createEditor() { return new Editor (*this); }

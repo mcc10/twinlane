@@ -24,7 +24,7 @@ list(LENGTH PIANO NOTES)
 if(NOT NOTES EQUAL 30)
   message(FATAL_ERROR "The Piano folder should hold 30 samples, and has ${NOTES}")
 endif()
-file(GLOB PATCHES CONFIGURE_DEPENDS ${CMAKE_CURRENT_SOURCE_DIR}/PureData/lib/*.pd ${CMAKE_CURRENT_SOURCE_DIR}/PureData/examples/*.pd ${CMAKE_CURRENT_SOURCE_DIR}/Csound/examples/*.csd ${CMAKE_CURRENT_SOURCE_DIR}/ChucK/examples/*.ck)
+file(GLOB PATCHES CONFIGURE_DEPENDS ${CMAKE_CURRENT_SOURCE_DIR}/PureData/lib/*.pd ${CMAKE_CURRENT_SOURCE_DIR}/PureData/examples/*.pd ${CMAKE_CURRENT_SOURCE_DIR}/Csound/examples/*.csd ${CMAKE_CURRENT_SOURCE_DIR}/ChucK/examples/*.ck ${CMAKE_CURRENT_SOURCE_DIR}/ChucK/blocks/*.ck ${CMAKE_CURRENT_SOURCE_DIR}/Csound/blocks/*.orc)
 juce_add_binary_data(TwinlaneData SOURCES ${PATCHES} Csound/csound-manual.zip Csound/csound-sounds.zip PureData/pd-manual.zip SuperCollider/twinlane.scd SuperCollider/TwinlaneRoute.sc SuperCollider/workstation.scd SuperCollider/library/library.zip SuperCollider/library/plugins.zip SuperCollider/patches/scpatches.zip SuperCollider/patches/tl_copy.scsyndef ${PIANO})
 set_target_properties(TwinlaneData PROPERTIES POSITION_INDEPENDENT_CODE ON)
 
@@ -41,7 +41,7 @@ juce_add_plugin(Twinlane
   EDITOR_WANTS_KEYBOARD_FOCUS TRUE
   COPY_PLUGIN_AFTER_BUILD FALSE)
 
-target_sources(Twinlane PRIVATE Source/Engine.cpp Source/Effects.cpp Source/Tune.cpp Source/Limiter.cpp Source/Synth.cpp Source/SynthText.cpp Source/ProjectIO.cpp Source/Demos.cpp Source/Score.cpp Source/Lfo.cpp Source/Processor.cpp Source/Editor.cpp Source/Rack.cpp Source/SynthView.cpp Source/Browser.cpp Source/Code.cpp Source/CodeView.cpp Source/Scopes.cpp Source/Kits.cpp Source/DrumGizmo.cpp Source/Pads.cpp Source/SongBar.cpp Source/SynthLibrary.cpp Source/UserSynths.cpp Source/Help.cpp Source/LibraryView.cpp Source/HelpView.cpp Source/Plugins.cpp Source/PluginView.cpp Source/Patch.cpp Source/PdPatch.cpp Source/PdDoc.cpp Source/CsPatch.cpp Source/ScPatch.cpp Source/CkPatch.cpp Source/Manual.cpp Source/PatchView.cpp Source/PdEdit.cpp Source/RecorderView.cpp Source/ScoreView.cpp Source/LfoView.cpp Source/SampleEdit.cpp Source/SampleView.cpp Source/Terminal.cpp Source/KeysView.cpp Source/KeysHelp.cpp Source/MixerView.cpp Source/ExportView.cpp)
+target_sources(Twinlane PRIVATE Source/Engine.cpp Source/Blocks.cpp Source/Effects.cpp Source/Tune.cpp Source/Limiter.cpp Source/Synth.cpp Source/SynthText.cpp Source/ProjectIO.cpp Source/Demos.cpp Source/Score.cpp Source/Lfo.cpp Source/Processor.cpp Source/Editor.cpp Source/Rack.cpp Source/SynthView.cpp Source/Browser.cpp Source/Code.cpp Source/CodeView.cpp Source/Scopes.cpp Source/Kits.cpp Source/DrumGizmo.cpp Source/Pads.cpp Source/SongBar.cpp Source/SynthLibrary.cpp Source/UserSynths.cpp Source/Help.cpp Source/LibraryView.cpp Source/HelpView.cpp Source/Plugins.cpp Source/PluginView.cpp Source/Patch.cpp Source/PdPatch.cpp Source/PdDoc.cpp Source/CsPatch.cpp Source/ScPatch.cpp Source/CkPatch.cpp Source/Manual.cpp Source/PatchView.cpp Source/PdEdit.cpp Source/RecorderView.cpp Source/ScoreView.cpp Source/LfoView.cpp Source/SampleEdit.cpp Source/SampleView.cpp Source/Terminal.cpp Source/KeysView.cpp Source/KeysHelp.cpp Source/MixerView.cpp Source/ExportView.cpp)
 target_compile_definitions(Twinlane PUBLIC
   JUCE_WEB_BROWSER=0 JUCE_USE_MP3AUDIOFORMAT=1 JUCE_USE_CURL=0 JUCE_VST3_CAN_REPLACE_VST2=0 JUCE_PLUGINHOST_VST3=1 JUCE_DISPLAY_SPLASH_SCREEN=0)
 target_link_libraries(Twinlane
@@ -52,7 +52,7 @@ option(TWINLANE_LTO "Optimise the whole program at the end. Slow to build" ON)
 option(TWINLANE_TESTS "Build the engine tests" OFF)
 if(TWINLANE_TESTS)
   juce_add_console_app(TwinlaneTests)
-  target_sources(TwinlaneTests PRIVATE Tests/EngineTests.cpp Tests/CrashReport.cpp Source/SampleEdit.cpp Source/Engine.cpp Source/Effects.cpp Source/Tune.cpp Source/Limiter.cpp Source/Synth.cpp Source/SynthText.cpp Source/ProjectIO.cpp Source/Demos.cpp Source/Score.cpp Source/Lfo.cpp Source/Code.cpp Source/Kits.cpp Source/DrumGizmo.cpp Source/SynthLibrary.cpp Source/UserSynths.cpp Source/Help.cpp Source/Patch.cpp Source/PdPatch.cpp Source/PdDoc.cpp Source/CsPatch.cpp Source/ScPatch.cpp Source/CkPatch.cpp Source/Manual.cpp)
+  target_sources(TwinlaneTests PRIVATE Tests/EngineTests.cpp Tests/CrashReport.cpp Source/SampleEdit.cpp Source/Engine.cpp Source/Blocks.cpp Source/Effects.cpp Source/Tune.cpp Source/Limiter.cpp Source/Synth.cpp Source/SynthText.cpp Source/ProjectIO.cpp Source/Demos.cpp Source/Score.cpp Source/Lfo.cpp Source/Code.cpp Source/Kits.cpp Source/DrumGizmo.cpp Source/SynthLibrary.cpp Source/UserSynths.cpp Source/Help.cpp Source/Patch.cpp Source/PdPatch.cpp Source/PdDoc.cpp Source/CsPatch.cpp Source/ScPatch.cpp Source/CkPatch.cpp Source/Manual.cpp)
   if (MSVC)
     target_compile_options (TwinlaneTests PRIVATE /Zi)
     target_link_options (TwinlaneTests PRIVATE /DEBUG)

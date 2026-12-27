@@ -346,17 +346,19 @@ private:
 };
 
 // The clip launcher: every channel is a column of code clips with an FX cell, and the master has one too.
+struct PdPane;
 class CodeView : public juce::Component, private juce::ScrollBar::Listener
 {
 public:
-    explicit CodeView (Processor&); void paint (juce::Graphics&) override; void resized() override; void refresh(); void open (int channel, int row = -1); void store(); void tick();
+    explicit CodeView (Processor&); ~CodeView() override; void paint (juce::Graphics&) override; void resized() override; void refresh(); void open (int channel, int row = -1); void store(); void tick();
     void mouseDown (const juce::MouseEvent&) override; void mouseWheelMove (const juce::MouseEvent&, const juce::MouseWheelDetails&) override;
     std::function<void()> onClose;
 private:
     struct Hit { juce::Rectangle<int> r; int channel, row, action, at = -1; }; enum { pick, launch, halt, scene, muted, stopAll, tape, tapeAll, outTo, addTo, remove }; // at: its place in the stack
     void mouseDrag (const juce::MouseEvent&) override; void mouseUp (const juce::MouseEvent&) override; int dragCh = -1, dragRow = -1, overCh = -1, overAt = -1, scrollY = 0, rowsShown = 5; float wheel = 0; int tallest() const, rowsWanted() const; void addMenu (int channel, int at), blockMenu (int channel, int row, int at); bool dragging = false; juce::Point<int> dragAt; void outMenu (int channel);
     int channelAt (int i) const; void help(); void samples();
-    Processor& p; CodeBox box; LogBox log; std::vector<Hit> hits; int ch = 0, row = 0, scrollX = 0; juce::Rectangle<int> grid; bool loaded = false; juce::ScrollBar bar { false }; int widest() const; void scrollBarMoved (juce::ScrollBar*, double v) override { scrollX = juce::roundToInt (v); repaint(); }
+    CodeBox scBox, csBox { CodeBox::cs }, ckBox { CodeBox::ck }; CodeBox* box = &scBox; std::unique_ptr<tl::PatchPlug> pd; std::unique_ptr<PdPane> pane; juce::String patchText; int shown = 0; /* the language: SuperCollider, Csound, ChucK, Pure Data */ bool native() const; void showBlock(), focus();
+    Processor& p; LogBox log; std::vector<Hit> hits; int ch = 0, row = 0, scrollX = 0; juce::Rectangle<int> grid; bool loaded = false; juce::ScrollBar bar { false }; int widest() const; void scrollBarMoved (juce::ScrollBar*, double v) override { scrollX = juce::roundToInt (v); repaint(); }
     Btn run { "Run  (Ctrl+Enter)", col::code }, stop { "Stop" }, when { "" }, after { "" }, power { "" }, examples { "Examples" }, close { "Back to the grid" };
 };
 

@@ -2,6 +2,7 @@
 #include "DrumGizmo.h"
 #include <juce_audio_utils/juce_audio_utils.h>
 #include "Code.h"
+#include "Patch.h"
 #include "Engine.h"
 #include "Plugins.h"
 #include "ProjectIO.h"
@@ -94,10 +95,13 @@ public:
     // ---- SuperCollider ----
     void launchCode (int channel, int row);      // runs what is in the cell; also gives a file's code permission
     void stopCode (int channel, int row);
+    // Blocks in other languages: what each was made from, and what became of it.
+    struct MadeBlock { juce::String text, lang, error, spareOf; bool on = false, tried = false, again = false, told = false; int heard = 0; std::shared_ptr<tl::PatchCore> core; }; std::array<MadeBlock, (size_t) (tl::kCodeChannels * tl::kCodeRows)> made; double blockRate = 0; bool anyNative() const; std::shared_ptr<tl::PatchCore> buildBlock (int channel, int row, juce::String& error); void playBlock (int channel, int row), orderBlocks (int channel), blockTick();
     void startCode();                            // starts SuperCollider if it is not running
     bool allowed (const juce::String& code) const; void allow (const juce::String& code); void feedPads(); bool padsDirty = true; int padState = -1;
     int codeGoesTo (int channel) const { const int t = model.codeOf (channel).to; return t == tl::kMaster || (t >= 0 && model.has (t)) ? t : channel; } // the channel this strip's clips play through
-    int addBlock (int channel, bool effect, int at = -1, const juce::String& text = {}); void removeBlock (int channel, int row); int moveBlock (int channel, int row, int toChannel, int at, bool copy);
+    int addBlock (int channel, bool effect, int at = -1, const juce::String& text = {}, const juce::String& lang = {}, const juce::String& name = {}); void removeBlock (int channel, int row); int moveBlock (int channel, int row, int toChannel, int at, bool copy);
+    void setBlockLanguage (int channel, int row, const juce::String& key), nameBlock (int channel, int row, const juce::String&);
     void setCodeText (int channel, int row, const juce::String&);
     bool codeRecording (int channel) const { return channel == kMasterTake ? rec.state != recIdle && rec.mix : engine.armed[(size_t) channel] && model.tracks[(size_t) channel].recordCode; }
     static constexpr int kMasterTake = tl::kMaster;

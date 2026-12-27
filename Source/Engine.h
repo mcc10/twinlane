@@ -85,10 +85,11 @@ struct PluginBox
 };
 struct PluginShelf { virtual ~PluginShelf() = default; virtual std::shared_ptr<PluginBox> box (int id) = 0; }; // message thread
 
+class BlockRack;
 class Engine
 {
 public:
-    Engine();
+    Engine(); ~Engine();
     void prepare (double rate, int block);
     void setShelf (PluginShelf* s) { shelf = s; }  // message thread; before setSong
     int latencyOf (const Song&) { const juce::ScopedLock bl (buildLock); return lastLatency; } // message thread: of the song last set
@@ -128,7 +129,7 @@ public:
     int readCapture (std::vector<float>& l, std::vector<float>& r); // message thread; returns frames read
 
     void setHost (std::shared_ptr<SynthHost>);         // the same for the library synths
-    void setCode (std::shared_ptr<CodeSource>);        // message thread; null turns it off
+    std::unique_ptr<BlockRack> blocks; std::atomic<bool> blockLead { false }; /* steps start some of them, so they need notice */ void useBlocks (bool); /* blocks in other languages than SuperCollider */ void setCode (std::shared_ptr<CodeSource>);        // message thread; null turns it off
     static constexpr double kCodeLead = 0.2;           // seconds of notice that code gets before the song starts
 
     void audition (SamplePtr, bool again = false);                         // message thread; null stops it
@@ -258,7 +259,7 @@ private:
     PluginShelf* shelf = nullptr; bool hosting = false; int lastLatency = 0; std::array<std::shared_ptr<Graph::Line>, kTracks> delayLines_; void libOff (int offset, LibVoice&); void libKill (int offset, LibVoice&); void runPlugins();
     std::shared_ptr<SynthHost> synthHost, nextHost; bool hasNextHost = false; unsigned hostBlock = 0; int hostPos = 0, libId = 1 << 24; std::array<int, kMaxInst * kPads> padOwner {}; juce::AudioBuffer<float> padWork { 2, 64 }; int padBusOf (int slot, int pad) const { for (size_t i = 0; i < graph->pads.size(); ++i) if (graph->pads[i].slot == slot && graph->pads[i].pad == pad) return (int) i; return -1; } /* padOwner: the track + 1 a pad was last played on */ juce::AudioBuffer<float> hostOut { (kTracks + kPadBuses) * 2, SynthHost::kBlock }; int hostAt (int offset) const { return std::min (SynthHost::kBlock - 1, hostPos + offset); }
     void fireLib (int t, const Event&, int inst, const LibPatch&, float note, float level, float pan, int pad = -1); void renderLibs (int t, const PatternTrack&, float* l, float* r, int n, double line, double linc); void letLibsGo (TrackState&, bool now); float libValue (const Instrument&, int inst, int param, const PatternTrack*, double line) const;
-    std::shared_ptr<CodeSource> code, nextCode; bool hasNextCode = false; CodeClock codeClock; int codePos = 0, lead = 0; double masterLines = 0; float masterGain = -1, masterCode = -1;
+    std::shared_ptr<CodeSource> code, nextCode; bool hasNextCode = false, blocksOn = false; std::shared_ptr<CodeSource> codeSet; CodeClock codeClock; int codePos = 0, lead = 0; double masterLines = 0; float masterGain = -1, masterCode = -1;
     void renderMaster (juce::AudioBuffer<float>& out, int pos, int n); void mixCode (int channel, float& gain, float to, float* l, float* r, int n, float* tapeL = nullptr, float* tapeR = nullptr);
     juce::AudioBuffer<float> codeIn { kCodeChannels * 2, CodeSource::kBlock }, codeWas { kCodeChannels * 2, CodeSource::kBlock }, codeOut { kCodeChannels * 2, CodeSource::kBlock }, codeLive { 2, CodeSource::kBlock }, codeLiveWas { 2, CodeSource::kBlock };
     juce::AudioBuffer<float> work;

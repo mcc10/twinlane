@@ -1,4 +1,5 @@
 #include "Patch.h"
+#include "BinaryData.h"
 namespace tl
 {
 using juce::String; using juce::File;
@@ -26,6 +27,11 @@ juce::PopupMenu patchMenu (const PatchLanguage& l, bool ins, std::function<void 
     juce::PopupMenu mine; const auto root = patchFolder (l); std::map<String, juce::PopupMenu> folders; for (auto& f : ownPatches (l)) { const bool i = l.isInstrument (f.loadFileAsString()); if (i != ins) continue; const auto dir = f.getParentDirectory(); auto go = [q, chosen, f, ins] { chosen (PatchPlug::describe (*q, f.getFileNameWithoutExtension(), f.getFullPathName(), ins)); }; if (dir == root || dir.getFileName() == f.getFileNameWithoutExtension()) mine.addItem (f.getFileNameWithoutExtension(), go); else folders[dir.getRelativePathFrom (root)].addItem (f.getFileNameWithoutExtension(), go); }
     for (auto& [n, sub] : folders) mine.addSubMenu (n, sub); m.addSubMenu ("My patches", mine, mine.getNumItems() > 0);
     m.addItem ("Open a file...", [q, chosen, ins] { chooser() = std::make_unique<juce::FileChooser> ("A " + q->name + " patch", patchFolder (*q), "*." + q->extension.replace (";", ";*.")); chooser()->launchAsync (juce::FileBrowserComponent::openMode | juce::FileBrowserComponent::canSelectFiles, [q, chosen, ins] (const juce::FileChooser& c) { if (const auto f = c.getResult(); f.existsAsFile()) chosen (PatchPlug::describe (*q, f.getFileNameWithoutExtension(), f.getFullPathName(), ins)); }); }); return m;
+}
+std::vector<BlockExample> blockFiles (const char* end, const std::vector<PatchExample>& patches, const String& comment)
+{
+    std::vector<BlockExample> v; for (int i = 0; i < BinaryData::namedResourceListSize; ++i) { const String n (BinaryData::originalFilenames[i]); if (! n.startsWith ("block ") || ! n.endsWith (end)) continue; int size = 0; const char* d = BinaryData::getNamedResource (BinaryData::namedResourceList[i], size); v.push_back ({ n.substring (6).upToLastOccurrenceOf (".", false, false), String::fromUTF8 (d, size).replace ("\r", ""), false }); }
+    for (auto& e : patches) if (! e.instrument || e.group == "Generative" || e.group == "Machines" || e.group == "Pads") v.push_back ({ e.name, comment.isNotEmpty() ? comment + " " + e.name.toLowerCase() + "\n" + e.text : e.text, ! e.instrument }); return v;
 }
 File patchFolder (const PatchLanguage& l) { return File::getSpecialLocation (File::userDocumentsDirectory).getChildFile ("Twinlane").getChildFile (l.name + " patches"); }
 

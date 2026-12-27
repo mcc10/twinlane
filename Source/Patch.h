@@ -8,6 +8,7 @@ namespace tl
 {
 struct PatchKnob { juce::String id, name, unit; float lo = 0, hi = 1, start = 0; int steps = 0; bool log = false; juce::StringArray choices; /* the names of the steps, if they have any */ float value (float knob) const, knob (float value) const; };
 struct PatchExample { juce::String name, group, about, text; bool instrument = false; }; // built in
+struct BlockExample { juce::String name, text; bool effect = false; };
 
 // One running copy of a patch in its language's engine. Made on the message thread, run on the audio thread.
 struct PatchCore
@@ -23,7 +24,7 @@ struct PatchLanguage
     juce::String key, name, extension, program, site, empty; juce::String blankEffect; /* what a new effect begins with; empty is for an instrument */ juce::String blank (bool instrument) const { return instrument || blankEffect.isEmpty() ? empty : blankEffect; } // program: what edits it; site: where to get that
     std::function<std::shared_ptr<PatchCore> (const juce::String& text, const juce::File& home, double rate)> make; // home: the folder the patch came from, for what lies beside it
     std::function<std::vector<PatchExample>()> examples; std::function<juce::String (const juce::String& text, const juce::File& folder)> gather; // gather: adds the other files the patch is made of, so that a song holds all of it
-    std::function<bool (const juce::String& text)> isInstrument;
+    std::function<bool (const juce::String& text)> isInstrument; std::function<juce::String (const juce::String& text)> block; std::function<std::vector<BlockExample>()> blocks; std::function<std::shared_ptr<PatchCore> (const juce::String& text, double rate)> makeBlock; /* if it differs: not a sample of it may have run yet */ std::function<bool (const juce::String& text)> holds; /* it plays notes, so as a block it is given one to hold */ juce::String blankBlock; // as a block of code in a channel: what to add to it before it is read, and what to start from
     // For a language that compiles elsewhere, and later: ask for it, is the answer there, and what was compiled, to keep in songs.
     std::function<void (const juce::String& text, bool again)> compile; std::function<bool (const juce::String& text)> known; std::function<juce::MemoryBlock (const juce::String& text)> compiled; std::function<void (const juce::String& text, const juce::MemoryBlock&)> learn;
 };
@@ -33,6 +34,7 @@ juce::File patchFolder (const PatchLanguage&);              // the user's own
 struct PatchFile { juce::String name, text; }; std::vector<PatchFile> patchFiles (const juce::String& bundle); juce::String bundle (const std::vector<PatchFile>&); // the first has no name
 std::vector<juce::File> ownPatches (const PatchLanguage&);
 juce::PopupMenu patchMenu (const PatchLanguage&, bool instruments, std::function<void (juce::PluginDescription)> chosen);
+std::vector<BlockExample> blockFiles (const char* end, const std::vector<PatchExample>&, const juce::String& comment); // those that come with the program, and the patches that suit: effects, and instruments that play by themselves
 PatchLanguage pdLanguage(), csLanguage(), scLanguage(), ckLanguage(); juce::File pdLibrary(); // the folder with tl-knob, for Pd itself
 
 class PatchPlug : public juce::AudioPluginInstance

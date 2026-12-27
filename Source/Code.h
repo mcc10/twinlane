@@ -43,6 +43,7 @@ public:
     void sendPad (int slot, int pad, const juce::String& code); // makes a pad's code ready to be hit
     std::map<std::pair<int, int>, juce::String> padCode, padErrors; // what each pad was last given; and what was wrong with it
     void sendSamples (const Song&);     // each sample instrument, by name, for \type, \sample
+    void note (const juce::String& s) { line (s); } // puts it in the log
     void poll();                        // call often: collects what the language said
 
     State state = off; juce::String version, problem;

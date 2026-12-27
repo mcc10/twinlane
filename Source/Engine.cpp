@@ -1,5 +1,6 @@
 #include "SynthLibrary.h"
 #include "Engine.h"
+#include "Blocks.h"
 
 namespace tl
 {
@@ -15,7 +16,8 @@ static inline float hermite (const float* d, int len, double pos)
 
 static bool runsOver (const Clip&, int len);
 
-Engine::Engine() { for (auto& x : padMap) x = -1; padScratch.ensureSize (8192); setSong (std::make_shared<Song>()); std::swap (graph, pending); hasPending = false; song = graph->song; prepare (44100, 512); }
+Engine::~Engine() = default;
+Engine::Engine() : blocks (std::make_unique<BlockRack>()) { for (auto& x : padMap) x = -1; padScratch.ensureSize (8192); setSong (std::make_shared<Song>()); std::swap (graph, pending); hasPending = false; song = graph->song; prepare (44100, 512); }
 
 void Engine::prepare (double newRate, int block)
 {
@@ -129,8 +131,10 @@ void Engine::setHost (std::shared_ptr<SynthHost> h)
 {
     std::shared_ptr<SynthHost> old; { const juce::SpinLock::ScopedLockType sl (swapLock); old = std::move (nextHost); nextHost = std::move (h); hasNextHost = true; }
 }
+void Engine::useBlocks (bool on) { if (on == blocksOn) return; blocksOn = on; if (! codeSet) { auto none = std::shared_ptr<CodeSource>(); setCode (none); } }
 void Engine::setCode (std::shared_ptr<CodeSource> c)
 {
+    codeSet = c; if (! c && blocksOn) c = std::make_shared<QuietCode>();
     std::shared_ptr<CodeSource> old;
     { const juce::SpinLock::ScopedLockType sl (swapLock); old = std::move (nextCode); nextCode = std::move (c); hasNextCode = true; }
 }
@@ -311,7 +315,7 @@ void Engine::runCode()
     codeClock.used[kMaster] = true; codeClock.beat[kMaster] = masterLines / song->lpb; codeClock.perSecond[kMaster] = inc * rate / song->lpb;
     for (int c = kMaster * 2; c < kMaster * 2 + 2; ++c) { in[c] = codeWas.getReadPointer (c); out[c] = codeOut.getWritePointer (c); }
     const float* live[] { codeLiveWas.getReadPointer (0), codeLiveWas.getReadPointer (1) }; 
-    numCodeHits = std::min (numCodeHits, CodeSource::kMaxHits / 2); std::array<CodeSource::PadHit, CodeSource::kMaxHits> hits; const int got = code->run (in, out, live, codeClock, hits.data()); for (int i = 0; i < got && numCodeHits < CodeSource::kMaxHits; ++i) codeHits[(size_t) numCodeHits++] = hits[(size_t) i];
+    numCodeHits = std::min (numCodeHits, CodeSource::kMaxHits / 2); std::array<CodeSource::PadHit, CodeSource::kMaxHits> hits; const float* through[kCodeChannels * 2]; std::copy_n (in, kCodeChannels * 2, through); blocks->begin (codeClock, through, live, rate); const int got = code->run (through, out, live, codeClock, hits.data()); blocks->finish (in, out); for (int i = 0; i < got && numCodeHits < CodeSource::kMaxHits; ++i) codeHits[(size_t) numCodeHits++] = hits[(size_t) i];
 }
 
 void Engine::stopNow()
@@ -376,7 +380,7 @@ void Engine::process (juce::AudioBuffer<float>& out, const juce::AudioBuffer<flo
             for (int i = 0; i < seq && i < (int) song->order.size(); ++i) before += song->patterns[(size_t) song->order[(size_t) i]]->lines;
             locate (before + startLine, 0);
         }
-        lead = wantsLead ? (int) (kCodeLead * rate) : 0;
+        lead = wantsLead ? codeSet || blockLead ? (int) (kCodeLead * rate) : 2 * CodeSource::kBlock : 0; // blocks in the built-in languages are ready at once
         if (code && codeBusy) { const double bar = song->lpb * 4.0, soonest = masterLines + kCodeLead * rate * inc; lead = (int) std::lround ((std::ceil ((soonest - free) / bar) * bar + free - masterLines) / inc); }
         playing = lead == 0; // code needs a moment's notice to be on time for the first beat
         if (code) startCode (true);

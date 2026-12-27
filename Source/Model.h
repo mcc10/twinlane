@@ -390,13 +390,15 @@ constexpr int kClips = 12, kFxBlocks = 8, kFxRow = kClips, kCodeRows = kClips + 
 struct CodeCells
 {
     std::array<juce::String, kCodeRows> text; int playing = -1; std::array<bool, kFxBlocks> fx {}; int to = -1; /* the channel its instruments play through; -1 = its own */ // playing, fx: what runs whenever the song plays
+    std::array<juce::String, kCodeRows> lang, names; bool native (int row) const { return lang[(size_t) row].isNotEmpty(); } // lang: empty for SuperCollider, else a PatchLanguage's key. names: for those whose text has no place for one
+    void take (int row, CodeCells& from, int its) { std::swap (text[(size_t) row], from.text[(size_t) its]); std::swap (lang[(size_t) row], from.lang[(size_t) its]); std::swap (names[(size_t) row], from.names[(size_t) its]); }
     std::vector<int> order { 0, kFxRow };         // the blocks from top to bottom. Use blocks() to read it: that also has any that were only given text
     bool any() const { for (auto& t : text) if (t.containsNonWhitespaceChars()) return true; return false; }
     bool runs (int row) const { return isFxRow (row) ? fx[(size_t) (row - kFxRow)] : row == playing; } void setFx (int row, bool on) { fx[(size_t) (row - kFxRow)] = on; }
     bool running() const { if (playing >= 0) return true; for (bool f : fx) if (f) return true; return false; }
     std::vector<int> blocks() const { auto v = order; size_t at = 0; while (at < v.size() && ! isFxRow (v[at])) ++at; for (int r = 0; r < kCodeRows; ++r) if (text[(size_t) r].isNotEmpty() && std::find (v.begin(), v.end(), r) == v.end()) { if (isFxRow (r)) v.push_back (r); else v.insert (v.begin() + (long) at++, r); } return v; }
     int freeRow (bool effect) const { const auto v = blocks(); for (int r = effect ? kFxRow : 0; r < (effect ? kCodeRows : kClips); ++r) if (std::find (v.begin(), v.end(), r) == v.end()) return r; return -1; }
-    juce::String name (int row) const { const auto l = text[(size_t) row].trimStart().upToFirstOccurrenceOf ("\n", false, false).trim(); return l.startsWith ("//") ? l.substring (2).trim() : l.isEmpty() ? juce::String ("-") : l.substring (0, 18); }
+    juce::String name (int row) const { if (names[(size_t) row].isNotEmpty()) return names[(size_t) row]; const auto l = text[(size_t) row].trimStart().upToFirstOccurrenceOf ("\n", false, false).trim(); return l.startsWith ("//") ? l.substring (2).trim() : l.startsWithChar (';') ? l.substring (1).trim() : l.isEmpty() ? juce::String ("-") : l.substring (0, 18); }
 };
 
 struct Track
