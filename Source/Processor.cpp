@@ -645,7 +645,7 @@ void Processor::timerCallback()
     for (auto& [who, h] : touches)
             if (const auto [t, p] = who; h.down && h.ccUntil != 0 && ms > h.ccUntil) { h.ccUntil = 0; touch (t, p, false); }
     writeAutomation();
-    commitTakes();
+    commitTakes(); writeNotes();
     pollRecorder();
     codeTick();
 }
@@ -673,9 +673,34 @@ void Processor::commitTakes()
                 p->tracks[(size_t) k->track].overlay (c);
                 s.patterns[(size_t) k->pattern] = p;
             });
+            if (const auto& tr = model.tracks[(size_t) k->track]; tr.recordsNotes()) findNotes ({ d }, -1);
         }
         k->state = Take::idle;
     }
+}
+
+void Processor::recordGuitar (int t, bool on) { edit ([=] (Song& s) { auto& x = s.tracks[(size_t) t]; x.recordNotes = on; if (on) { x.recordOwnOutput = x.recordCode = false; x.audio = true; } }); setArmed (t, on); }
+// The audio goes in at once, and its notes follow as soon as they have been found.
+bool Processor::findNotes (std::vector<SamplePtr> sounds, int inst)
+{
+    const auto mercy = GuitarEar::findMercy (plugins.known()); auto say = [this] (const juce::String& s) { earSays = s; earSaid = juce::Time::getMillisecondCounter(); sendChangeMessage(); };
+    if (mercy == juce::File()) { say ("To find the notes of a guitar, Twinlane needs the plug-in Mercy Suite"); return false; }
+    for (auto& s : sounds) { HeardTake t; t.sound = s; t.inst = inst >= 0 ? inst : engine.currentInst.load(); t.asked = inst >= 0; ear.listen (std::move (t), mercy); }
+    sendChangeMessage(); return true;
+}
+void Processor::writeNotes()
+{
+    HeardTake t; if (! ear.collect (t)) return; auto say = [this] (const juce::String& s) { earSays = s; earSaid = juce::Time::getMillisecondCounter(); sendChangeMessage(); };
+    if (t.problem.isNotEmpty()) return say ("Finding notes: " + t.problem); if (t.notes.empty()) { if (t.asked || earSays.isEmpty() || juce::Time::getMillisecondCounter() - earSaid > 8000) say ("No notes were heard in that recording"); return; } // a silent end of a take says nothing over the notes before it
+    // Wherever the recording is by now. If it was recorded over or deleted, its notes are not wanted either.
+    auto s = model; int total = 0;
+    for (auto& p : s.patterns) for (int k : s.layout)
+    {
+        auto& clips = p->tracks[(size_t) k].clips; if (std::none_of (clips.begin(), clips.end(), [&] (auto& c) { return c.sample == t.sound; })) continue;
+        auto n = std::make_shared<Pattern> (*p); const auto w = writeHeard (n->tracks[(size_t) k], n->lines, t); if (w.notes == 0) continue;
+        p = n; total += w.notes; auto& cols = s.tracks[(size_t) k].cols; cols = std::max (cols, w.cols);
+    }
+    if (total == 0) return; edit ([&] (Song& x) { x.patterns = s.patterns; x.tracks = s.tracks; }); say (juce::String (total) + (total == 1 ? " note" : " notes") + " written from the guitar");
 }
 
 void Processor::recordNote (const NoteEvent& n)

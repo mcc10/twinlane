@@ -4,6 +4,7 @@
 #include <atomic>
 #include <map>
 #include <set>
+struct AppTest;
 
 // VST3 plug-ins inside Twinlane: finding them, running them, their windows, and keeping their state in the song.
 // Everything here belongs to the message thread, except what Live does in run(), midi() and set().
@@ -30,10 +31,11 @@ public:
     juce::StringArray params (int id) const; int lastTouched (int id) const; // the parameters by name, and the one moved last
     std::shared_ptr<const PluginRef> assign (int id, const PluginRef&, int param, float& value) const; juce::String text (int id, int knob, float v) const;
 
-    std::vector<juce::PluginDescription> found (bool instruments) const; juce::PopupMenu menu (bool instruments, std::function<void (juce::PluginDescription)> chosen); void scan (bool everything); juce::String scanning() const; std::function<void()> onScanned;
+    juce::Array<juce::PluginDescription> known() const { return list.getTypes(); } std::vector<juce::PluginDescription> found (bool instruments) const; juce::PopupMenu menu (bool instruments, std::function<void (juce::PluginDescription)> chosen); void scan (bool everything); juce::String scanning() const; std::function<void()> onScanned;
     static bool scanInThisProcess (const juce::StringArray& commandLine); // the helper process: looks at one file, writes what it is, and is gone
     struct Live; struct Window; struct Scanner;
 private:
+    friend struct ::AppTest;
     std::shared_ptr<Live> create (const PluginRef&, const juce::String& state, double rate, bool live, juce::String& error); void saveList(); juce::File file (const char* name) const;
     juce::AudioPluginFormatManager formats; juce::KnownPluginList list; std::map<int, std::shared_ptr<Live>> live; std::map<int, juce::String> parked, problems; std::set<juce::String> blocked; std::map<int, std::unique_ptr<Window>> windows; std::unique_ptr<Scanner> scanner; std::unique_ptr<juce::FileChooser> chooser; std::set<juce::String> failed; juce::StringArray folders;
     JUCE_DECLARE_WEAK_REFERENCEABLE (PluginHost)

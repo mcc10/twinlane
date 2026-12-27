@@ -336,7 +336,7 @@ public:
 private:
     void keyboardMenu();
     Processor& p; PatternView& view; std::array<Knob, tl::kParams> knobs; Knob level, codeLevel; juce::TextEditor name;
-    Btn twinTime { "" }, twinShift { "Shifts with track", col::audio }; Btn clock { "" }, sync { "Restart with master" }, mute { "Mute", col::rec }, solo { "Solo" }, arm { "Rec: twinlane", col::rec }, src { "Rec: input", col::rec }, mon { "Hear input" }, toNotes { "Rec: notes", col::rec }, keyb { "" }, trig { "Play: notes", col::inst }, twin { "Play: twinlane", col::audio }, stay { "Stay", col::audio }, wrap { "Wrap", col::audio }, send { "Send", col::audio }, to { "" };
+    Btn twinTime { "" }, twinShift { "Shifts with track", col::audio }; Btn clock { "" }, sync { "Restart with master" }, mute { "Mute", col::rec }, solo { "Solo" }, arm { "Rec: twinlane", col::rec }, src { "Rec: input", col::rec }, both { "Rec: in+notes", col::rec }, mon { "Hear input" }, toNotes { "Rec: notes", col::rec }, keyb { "" }, trig { "Play: notes", col::inst }, twin { "Play: twinlane", col::audio }, stay { "Stay", col::audio }, wrap { "Wrap", col::audio }, send { "Send", col::audio }, to { "" };
     std::vector<std::pair<juce::String, int>> labels; juce::Component inner; juce::Viewport port;
 };
 

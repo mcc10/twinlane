@@ -3,6 +3,7 @@
 #include "Code.h"
 #include "Patch.h"
 #include "Engine.h"
+#include "Guitar.h"
 #include "Plugins.h"
 #include "ProjectIO.h"
 #include "SynthLibrary.h"
@@ -24,6 +25,7 @@ public:
     // ---- song editing (message thread) ----
     const tl::Song& song() const { return model; }
     void edit (const std::function<void (tl::Song&)>&, bool undoable = true); void removeColumn (int track, int column, bool undoable), tidyColumns(); std::array<tl::ColumnCount, tl::kTracks> hadNotes {}; std::array<std::array<bool, tl::kCols>, tl::kTracks> emptied {}; const void* tidied = nullptr; int tidiedSong = -1; std::pair<int, int> wiped { -1, -1 }; /* columns whose last note went close by themselves */
+    void recordGuitar (int track, bool on); bool findNotes (std::vector<tl::SamplePtr>, int inst); int listening() const { return ear.waiting(); } juce::String earSays; juce::uint32 earSaid = 0; // the notes of a recorded guitar, into the grid beside it. False: it needs Mercy Suite
     void editPattern (const std::function<void (tl::Pattern&)>&, bool undoable = true);
     void editTrack (int track, const std::function<void (tl::PatternTrack&, int lines)>&, bool undoable = true);
     void editInstrument (int index, const std::function<void (tl::Instrument&)>&, bool undoable = true);
@@ -142,7 +144,7 @@ private:
     std::array<Keyboard, 8> boards; bool boardsOn = false; std::unique_ptr<juce::AudioDeviceManager> ownMidi; std::atomic<juce::uint32> hostMidiAt { 0 }; std::atomic<int> hostNote { -1 }; juce::MidiDeviceListConnection plugged; void findKeyboards(); void routeKeyboards(); juce::AudioDeviceManager* devices() const;
     void timerCallback() override;
     void publish();
-    void commitTakes(); void pollRecorder(); void finishRecording(); void eraseCurves (tl::Song&, const std::function<bool (int)>&);
+    void commitTakes(); void writeNotes(); void pollRecorder(); void finishRecording(); void eraseCurves (tl::Song&, const std::function<bool (int)>&);
     void recordNote (const tl::NoteEvent&); void stepNote (const tl::NoteEvent&); void addColumn (int track); std::set<int> chordKeys; // the notes of a chord still held
     void writeAutomation(); void codeReady(); void codeTick(); std::set<std::pair<int, int>> wanted; bool codeTried = false; std::vector<tl::InstPtr> codeInsts;
     void feedLibrary(); std::shared_ptr<tl::LibraryHost> library;
@@ -152,6 +154,7 @@ private:
     tl::Song model;
     std::vector<tl::Song> undos, redos;
     juce::CriticalSection stateLock; tl::SongPtr published;
+    tl::GuitarEar ear;
     struct Touch { bool down = false; double line = -1; juce::uint32 ccUntil = 0; };
     std::map<std::pair<int, int>, Touch> touches; // by track and automation number
     juce::AudioBuffer<float> inputCopy;

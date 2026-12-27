@@ -449,6 +449,8 @@ struct Track
     int group = -1;
     bool recordOwnOutput = false;   // audio lane records: false = input, true = this track's triggers
     bool recordCode = false;        // or only its SuperCollider code
+    bool recordNotes = false;       // with the input: also write down the notes of the guitar in it (see Guitar.h)
+    bool recordsNotes() const { return recordNotes && ! recordOwnOutput && ! recordCode; }
     struct Part { int as = 0, tuning = 0; juce::String strings; } part; // how it is written in sheet music (see Score.h); strings: a tuning of your own
     std::array<FxChain, kPaths + 1> fx; // the last one is for its notes (kNoteChain)
     double ratio (double masterBpm) const { return ownBpm ? bpm / masterBpm : (double) num / den; }

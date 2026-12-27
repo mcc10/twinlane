@@ -514,11 +514,24 @@ Press **Record** on the Sound tab.
   - **notes**: what you play on keys or pads is written in the note lane.
   - **twin**: the sound of the track is recorded in its twinlane as audio, whatever plays it: you, its notes or its code.
   - **input**: your audio input is recorded in its twinlane.
+  - **in+notes**: the same, and the notes of the guitar in it are written in the grid. See below.
 - Each loop is a new audio take, and Undo steps back through takes.
 - A pad that is sent to another track is recorded as audio on that track.
 - Moving any setting while it records writes automation. Alt+click it for its lane, MIDI learn, or to clear it.
 
 **hear in** lets you hear the input. It is off by default to avoid feedback.
+
+### A guitar, and its notes
+
+With **> in+notes** on a track's header (or **Rec: in+notes** on the Channel tab), playing your guitar records two things on one track: the sound in the twinlane, and the notes you played in the grid.
+
+- It needs [Mercy Suite](https://github.com/LuckyCanary/mercy-suite), a free plug-in that listens for the notes of a guitar, chords too. Twinlane finds it among your VST3 plug-ins. It listens in a process of its own, so nothing it does can stop the song.
+- The notes come when a take ends: when you stop, and at the end of every loop. The line at the bottom says when it is listening, and how many notes it wrote.
+- Each note is where you played it, not moved to the step, with how hard you picked it and how long it rang. Strings that ring together get a column each.
+- They are for the instrument that is selected, and take the place of the notes that were under the recording. Undo brings those back.
+- What it hears is your guitar as it comes in, before the effects, so any sound you play through is fine. Tune up first.
+- **Notes from a recording you already have:** right-click it in the twinlane > **Write its notes in the grid (guitar)**.
+- To hear only the guitar or only the notes, use **Play: twinlane** and **Play: notes** on the Channel tab.
 
 ## Keys
 
@@ -653,11 +666,11 @@ The Twinlane program can use VST3 plug-ins from other makers, and the older VST2
 
 ## Roadmap
 
-1. Time-stretch for twinlanes, and pitch tracking so a guitar can play the synth.
+1. Time-stretch for twinlanes, and pitch tracking so a guitar can play the synth as you play.
 
 ## Code
 
-`Model.h` song data, `Engine` audio thread, `Effects` lane effects, `Synth` the modular synth, `SynthText` its text form, `Kits` the piano and starter drums, `ProjectIO` files and export, `Processor` plugin and recording, `Code` the link to SuperCollider and `SuperCollider/` its built-in engine and start-up script, `Editor`, `SynthView`, `Rack`, `Pads`, `Browser`, `CodeView` and `Scopes` interface, `Tests` timing tests (`-DTWINLANE_TESTS=ON`; `--code` plays real SuperCollider code).
+`Model.h` song data, `Guitar` the notes of a recorded guitar, `Engine` audio thread, `Effects` lane effects, `Synth` the modular synth, `SynthText` its text form, `Kits` the piano and starter drums, `ProjectIO` files and export, `Processor` plugin and recording, `Code` the link to SuperCollider and `SuperCollider/` its built-in engine and start-up script, `Editor`, `SynthView`, `Rack`, `Pads`, `Browser`, `CodeView` and `Scopes` interface, `Tests` timing tests (`-DTWINLANE_TESTS=ON`; `--code` plays real SuperCollider code).
 
 JUCE is AGPLv3 or commercial, and SuperCollider's engine is GPLv3 or later. If you give the built program to anyone else, it has to come with its source under those terms. libsndfile, also built in, is LGPL.
 
