@@ -1031,7 +1031,7 @@ bool PatternView::key (const juce::KeyPress& k)
 }
 
 // ---------------------------------------------------------------- sampler
-SamplerView::SamplerView (Processor& pr, std::function<void (int)> automate) : p (pr), synth (pr, automate), library (pr, automate), plugin (pr, automate), pads (pr), keys (pr), recorder (pr, pads), files (pr, [this] (SamplePtr q) { pads.put (pads.sel, q); })
+SamplerView::SamplerView (Processor& pr, std::function<void (int)> automate) : p (pr), synth (pr, automate), library (pr, automate), plugin (pr, automate), pads (pr), keys (pr), recorder (pr, pads), files (pr, [this] (SamplePtr q) { pads.put (pads.sel, q); }, true)
 {
     onAutomate = automate;
     for (auto* b : { &fromB, &toB, &waitB, &inB }) addAndMakeVisible (b);
@@ -1107,7 +1107,11 @@ void SamplerView::newMenu (bool replace)
     m.addSubMenu ("SuperCollider synth library", LibraryView::menu (p, [place] (int k) { place (makeLibrary (k)); }));
     m.addItem ("Modular synth...", [this, slot, &from] { synth.presetMenu (from, slot); }); m.addItem ("Drum rack with the starter kit", [drums] { drums (true); }); m.addItem ("Drum rack, empty", [drums] { drums (false); }); m.addItem ("Piano", [place] { place (makePiano()); }); m.showMenuAsync (PopupMenu::Options().withTargetComponent (from));
 }
-void SamplerView::loadBeside (SamplePtr s) { const auto* i = inst(); if (i && i->rack) return pads.put (pads.sel, s); const int k = i && (i->synth || i->zones || i->lib || i->plugin) ? p.emptySlot (-1) : p.ui.inst; if (k >= 0) loadInto (k, s); }
+void SamplerView::loadBeside (SamplePtr s, bool replace)
+{
+    const auto* i = inst(); if (i && i->rack) { int k = pads.sel; if (! replace && i->rack->pads[(size_t) k].sounds()) { k = 0; while (k < kPads && i->rack->pads[(size_t) k].sounds()) ++k; if (k == kPads) return tell ("Every pad is taken", "Turn on Replace to put it in place of the selected pad."); pads.sel = k; } pads.put (k, s); return pads.showSelected(); }
+    if (replace && i) return p.replaceInstrument (p.ui.inst, makeInstrument (s)); const int k = p.emptySlot (p.ui.inst); if (k < 0) return tell ("No empty slot", "Remove an instrument first, or turn on Replace."); loadInto (k, s);
+}
 void SamplerView::tick()
 {
     if (std::exchange (p.rec.silent, false)) tell ("That recording is silent", "Nothing came in. Check the input under Options > Audio/MIDI Settings, and try the Input button beside Record: 1+2, 1 or 2.");
@@ -1310,7 +1314,7 @@ void SamplerView::load()
         for (auto& f : c.getResults())
         {
             auto s = loadAudioFile (f); if (! s) { tell ("Could not load", f.getFileName()); continue; }
-            if (std::exchange (first, false)) loadBeside (s); // the first replaces the selected sample, the rest fill empty slots
+            if (std::exchange (first, false)) loadBeside (s); // each in an empty slot; Replace beside it is for the selected one
             else p.addInstrument (makeInstrument (s));
         }
     });
@@ -1478,7 +1482,7 @@ void StepView::paint (juce::Graphics& g)
 
 // ---------------------------------------------------------------- main window
 Editor::Editor (Processor& pr) : AudioProcessorEditor (pr), p (pr), view (pr), sampler (pr, [this] (int key) { view.automationMenu (p.ui.track, key); }), rack (pr, [this] (int key) { view.automationMenu (p.ui.track, key); }),
-      browser (pr, [this] (SamplePtr s) { sampler.loadBeside (s); showTab (tSound); }), lfo (pr), channel (pr, view), steps (pr), lanes (pr, view), clips (pr, view), mixer (pr), code (pr), song (pr, false)
+      browser (pr, [this] (SamplePtr s) { sampler.loadBeside (s, BrowserView::replaces()); showTab (tSound); }), lfo (pr), channel (pr, view), steps (pr), lanes (pr, view), clips (pr, view), mixer (pr), code (pr), song (pr, false)
 {
     setLookAndFeel (&look); juce::LookAndFeel::setDefaultLookAndFeel (&look);
     for (auto* c : std::initializer_list<juce::Component*> { &file, &windows, &startB, &playB, &recB, &mode, &follow, &quant, &chordB, &click, &undoB, &commandsB, &addPat, &dupPat, &delPat, &song, &allPat, &bpm, &lpb, &pat, &lines, &oct, &step, &chain, &view, &sampler, &rack, &browser, &channel, &steps, &offB, &codeB }) addAndMakeVisible (c);
@@ -1518,9 +1522,9 @@ Editor::Editor (Processor& pr) : AudioProcessorEditor (pr), p (pr), view (pr), s
     setWantsKeyboardFocus (true); setResizable (true, true); setResizeLimits (1100, 640, 3840, 2160);
     { auto area = juce::Rectangle<int> (1400, 900); if (auto* d = juce::Desktop::getInstance().getDisplays().getPrimaryDisplay()) area = d->userArea; setSize (std::min (1440, area.getWidth() - 40), std::min (900, area.getHeight() - 70)); }
     refresh(); startTimerHz (30); if (std::exchange (p.crashed, false)) juce::MessageManager::callAsync ([] { tell ("Twinlane closed unexpectedly last time", "Your song was kept. Open it with File > Open recovered song."); });
-    juce::MessageManager::callAsync ([s = SafePointer<Editor> (this)] { if (s) { s->p.configureStandalone(); if (auto* w = s->findParentComponentOfClass<juce::DocumentWindow>(); w && s->p.wrapperType == juce::AudioProcessor::wrapperType_Standalone) w->setName ("TWN-LN " + juce::StringArray::fromTokens (JucePlugin_VersionString, ".", "")[1].paddedLeft ('0', 2)); if (s->isShowing()) s->grabKeyboardFocus(); } });
+    juce::MessageManager::callAsync ([s = SafePointer<Editor> (this)] { if (s) { s->p.configureStandalone(); if (auto* w = s->findParentComponentOfClass<juce::DocumentWindow>(); w && s->p.wrapperType == juce::AudioProcessor::wrapperType_Standalone) if (const juce::File f (s->p.songFile); s->p.songFile.isNotEmpty() && f.existsAsFile()) s->current = f; s->titleButtons(); s->nameWindow(); if (s->isShowing()) s->grabKeyboardFocus(); } });
 }
-Editor::~Editor() { code.store(); closeWindows (p); releaseKeys (true); p.removeChangeListener (this); juce::LookAndFeel::setDefaultLookAndFeel (nullptr); setLookAndFeel (nullptr); }
+Editor::~Editor() { openEyes(); for (juce::Component* b : { (juce::Component*) &nameB, (juce::Component*) &eyeB }) if (auto* w = b->getParentComponent()) w->removeChildComponent (b); code.store(); closeWindows (p); releaseKeys (true); p.removeChangeListener (this); juce::LookAndFeel::setDefaultLookAndFeel (nullptr); setLookAndFeel (nullptr); }
 
 void Editor::showTab (int t) { tab = t; settings().setValue ("tab", t); if (coding) showCode (false); resized(); refresh(); }
 void Editor::showMixer (bool on) { if (coding) showCode (false); mixing = on; resized(); refresh(); grabKeyboardFocus(); }
@@ -1579,7 +1583,7 @@ void Editor::refresh()
     for (auto& c : p.ui.groupCurve) if (c >= 0 && ! p.keyInfo (0, c).exists) { c = -1; view.resized(); }
     bool gone = false; for (int t : p.song().layout) if (auto& c = p.ui.curve[(size_t) t]; c >= 0 && ! p.keyInfo (t, c).exists) { c = -1; gone = true; } // its effect was removed
     if (gone || p.song().layout.size() != shownTracks) { shownTracks = p.song().layout.size(); view.resized(); } view.fit();
-    if (! coding && ! mixing) lanes.refresh(); if (coding) code.refresh(); else { if (tab == tChannel) channel.refresh(); if (tab == tSound) sampler.refresh(); if (tab == tEffects) rack.refresh(); if (tab == tLfo) lfo.refresh(); { const bool c = clips.wanted() && ! p.ui.master; clips.setVisible (c); if (c) clips.refresh(); else steps.refresh(); } view.repaint(); if (mixing) mixer.repaint(); } repaint();
+    if (! coding && ! mixing) lanes.refresh(); if (coding) code.refresh(); else { if (tab == tChannel) channel.refresh(); if (tab == tSound) sampler.refresh(); browser.refresh(); if (tab == tEffects) rack.refresh(); if (tab == tLfo) lfo.refresh(); { const bool c = clips.wanted() && ! p.ui.master; clips.setVisible (c); if (c) clips.refresh(); else steps.refresh(); } view.repaint(); if (mixing) mixer.repaint(); } repaint();
 }
 void Editor::timerCallback()
 {
@@ -1600,7 +1604,7 @@ void Editor::mouseDown (const juce::MouseEvent& e)
 void Editor::windowMenu()
 {
     PopupMenu m; const auto& n = windowNames(); for (int i = 0; i < n.size(); ++i) { if (i == 4 || i == 6) m.addSeparator(); m.addItem (n[i], true, windowIsOpen (p, i), [this, i] { openWindow (p, i); }); }
-    m.showMenuAsync (PopupMenu::Options().withTargetComponent (windows));
+    m.addSeparator(); m.addItem ("Eyelid: black screen until you touch something", [this] { shutEyes (*this); }); m.showMenuAsync (PopupMenu::Options().withTargetComponent (windows));
 }
 
 int Editor::noteForKey (int code) const
@@ -1655,11 +1659,27 @@ void Editor::releaseKeys (bool all)
         if (all || ! juce::KeyPress::isKeyCurrentlyDown (it->first)) { p.keys.addMessageToQueue (juce::MidiMessage::noteOff (1, it->second).withTimeStamp (juce::Time::getMillisecondCounterHiRes() * 0.001)); it = held.erase (it); } else ++it;
 }
 
+// The open song in the title bar. It can be hidden, to listen without its name in mind.
+bool Editor::showsName() { return settings().getBoolValue ("nameInTitle", true); }
+void Editor::titleButtons() // beside Options in the title bar of the standalone
+{
+    auto* w = findParentComponentOfClass<juce::DocumentWindow>(); if (w == nullptr || p.wrapperType != juce::AudioProcessor::wrapperType_Standalone || nameB.getParentComponent() != nullptr) return; const int h = std::max (16, w->getTitleBarHeight() - 8); int x = 72; for (auto* c : w->juce::Component::getChildren()) if (auto* b = dynamic_cast<juce::TextButton*> (c); b != nullptr && b->getButtonText() == "Options") x = b->getRight() + 4;
+    w->juce::Component::addAndMakeVisible (nameB); nameB.setBounds (x, 6, 52, h); w->juce::Component::addAndMakeVisible (eyeB); eyeB.setBounds (x + 56, 6, 34, h);
+    nameB.setTooltip ("Shows the song's name in the title bar. Off, you can listen without its name in mind"); nameB.onClick = [this] { settings().setValue ("nameInTitle", ! showsName()); nameWindow(); }; eyeB.setTooltip ("Eyelid: every screen goes black, and the music plays on. Any key or the mouse opens it"); eyeB.onClick = [this] { shutEyes (*this); };
+}
+void Editor::nameWindow()
+{
+    nameB.setToggleState (showsName(), juce::dontSendNotification);
+    if (p.wrapperType != juce::AudioProcessor::wrapperType_Standalone) return; auto* w = findParentComponentOfClass<juce::DocumentWindow>(); if (w == nullptr) return; const String name = "TWN-LN " + juce::StringArray::fromTokens (JucePlugin_VersionString, ".", "")[1].paddedLeft ('0', 2);
+    w->setName (! showsName() ? name : name + "  -  " + (current != juce::File() ? current.getFileNameWithoutExtension() : String ("not saved yet")));
+}
+void Editor::setCurrent (const juce::File& f) { current = f; p.songFile = f.getFullPathName(); nameWindow(); }
+
 void Editor::fileMenu()
 {
-    PopupMenu m; m.addItem ("New", [this] { p.ui.curve.fill (-1); p.replaceSong (starterSong (false)); current = juce::File(); }); PopupMenu demos; for (int k = 0; k < demoNames().size(); ++k) demos.addItem (demoNames()[k], [this, k] { auto d = demoSong (k); for (int t : d->layout) for (auto& x : d->tracks[(size_t) t].code.text) if (x.isNotEmpty()) p.allow (x); // code that comes with Twinlane
-        p.replaceSong (d); p.engine.songMode = d->order.size() > 1; p.ui.curve.fill (-1); if (k == 0) { p.ui.curve[3] = pCutoff; for (auto& x : p.song().tracks[1].fx[0]) if (x.type == fxSend && x.target >= kPaths) p.ui.curve[1] = fxKey (x.id, kMix); } view.resized(); current = juce::File(); refresh(); }); m.addSubMenu ("Load a demo", demos);
-    m.addSeparator(); m.addItem ("Open...", [this] { openFile(); }); if (const auto f = p.recovery().getSiblingFile ("recovered.twinlane"); f.existsAsFile()) m.addItem ("Open recovered song  (" + f.getLastModificationTime().toString (true, true, false) + ")", [this, f] { juce::FileInputStream in (f); if (auto s = in.openedOk() ? loadSong (in) : nullptr) { p.replaceSong (s); current = juce::File(); } else tell ("Could not open", "The recovered song is damaged."); }); m.addItem ("Save as...", [this] { current = juce::File(); saveFile(); }); m.addSeparator();
+    PopupMenu m; m.addItem ("New", [this] { p.ui.curve.fill (-1); p.replaceSong (starterSong (false)); setCurrent (juce::File()); }); PopupMenu demos; for (int k = 0; k < demoNames().size(); ++k) demos.addItem (demoNames()[k], [this, k] { auto d = demoSong (k); for (int t : d->layout) for (auto& x : d->tracks[(size_t) t].code.text) if (x.isNotEmpty()) p.allow (x); // code that comes with Twinlane
+        p.replaceSong (d); p.engine.songMode = d->order.size() > 1; p.ui.curve.fill (-1); if (k == 0) { p.ui.curve[3] = pCutoff; for (auto& x : p.song().tracks[1].fx[0]) if (x.type == fxSend && x.target >= kPaths) p.ui.curve[1] = fxKey (x.id, kMix); } view.resized(); setCurrent (juce::File()); refresh(); }); m.addSubMenu ("Load a demo", demos);
+    m.addSeparator(); m.addItem ("Open...", [this] { openFile(); }); if (const auto f = p.recovery().getSiblingFile ("recovered.twinlane"); f.existsAsFile()) m.addItem ("Open recovered song  (" + f.getLastModificationTime().toString (true, true, false) + ")", [this, f] { juce::FileInputStream in (f); if (auto s = in.openedOk() ? loadSong (in) : nullptr) { p.replaceSong (s); setCurrent (juce::File()); } else tell ("Could not open", "The recovered song is damaged."); }); m.addItem ("Save as...", [this] { saveFile (true); }); m.addItem ("Show the song's name in the title bar", true, showsName(), [this] { settings().setValue ("nameInTitle", ! showsName()); nameWindow(); }); m.addSeparator();
     m.addItem ("Import MIDI onto this channel...", [this] { chooser = std::make_unique<juce::FileChooser> ("Import MIDI", juce::File(), "*.mid;*.midi"); chooser->launchAsync (juce::FileBrowserComponent::openMode | juce::FileBrowserComponent::canSelectFiles | juce::FileBrowserComponent::canSelectMultipleItems, [this] (const juce::FileChooser& c) { juce::StringArray f; for (auto& x : c.getResults()) f.add (x.getFullPathName()); if (! f.isEmpty()) dropMidi (p, f, p.ui.track); }); }); m.addItem ("Sheet music...", [this] { openWindow (p, scoreWindow); }); { PopupMenu q; q.addItem ("One file for each track", [this] { exportTo (true); }); q.addItem ("Everything in one file", [this] { exportTo (true, midiTogether); }); q.addItem ("Only the selected tracks, a file each", [this] { exportTo (true, midiPerTrack, true); }); m.addSubMenu ("Export MIDI", q); } m.addItem ("Export WAV mix and tracks...", [this] { showExport (p); }); m.addSeparator();
     m.addItem ("Redo", [this] { p.redo(); }); m.addItem ("Stop all sound", [this] { p.engine.panic(); p.code.eval ("CmdPeriod.run"); }); m.showMenuAsync (PopupMenu::Options().withTargetComponent (file));
 }
@@ -1669,19 +1689,19 @@ void Editor::openFile()
     chooser->launchAsync (juce::FileBrowserComponent::openMode | juce::FileBrowserComponent::canSelectFiles, [this] (const juce::FileChooser& c)
     {
         const auto f = c.getResult(); if (! f.existsAsFile()) return; juce::FileInputStream in (f); auto s = in.openedOk() ? loadSong (in) : nullptr;
-        if (s) { p.replaceSong (s); current = f; } else tell ("Could not open", f.getFileName() + " is not a Twinlane project.");
+        if (s) { p.replaceSong (s); setCurrent (f); } else tell ("Could not open", f.getFileName() + " is not a Twinlane project.");
     });
 }
-void Editor::saveFile()
+void Editor::saveFile (bool as)
 {
     auto write = [this] (juce::File f)
     {
         f = f.withFileExtension ("twinlane"); juce::TemporaryFile tmp (f); bool ok = false; // a failed save never damages the old file
         if (auto os = tmp.getFile().createOutputStream()) { saveSong (p.songToSave(), *os); os->flush(); ok = os->getStatus().wasOk(); }
-        if (ok && tmp.overwriteTargetFileWithTemporary()) current = f; else tell ("Not saved", "Could not write " + f.getFullPathName());
+        if (ok && tmp.overwriteTargetFileWithTemporary()) setCurrent (f); else tell ("Not saved", "Could not write " + f.getFullPathName());
     };
-    if (current != juce::File()) return write (current);
-    chooser = std::make_unique<juce::FileChooser> ("Save project", juce::File(), "*.twinlane");
+    if (current != juce::File() && ! as) return write (current);
+    chooser = std::make_unique<juce::FileChooser> ("Save project", current, "*.twinlane");
     chooser->launchAsync (juce::FileBrowserComponent::saveMode | juce::FileBrowserComponent::canSelectFiles | juce::FileBrowserComponent::warnAboutOverwriting, [write] (const juce::FileChooser& c) { if (c.getResult() != juce::File()) write (c.getResult()); });
 }
 void Editor::exportTo (bool midi, int how, bool picked)

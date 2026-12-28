@@ -883,14 +883,15 @@ void Processor::getStateInformation (juce::MemoryBlock& mb)
 {
     SongPtr s;
     { const juce::ScopedLock sl (stateLock); s = published; }
-    juce::MemoryOutputStream out (mb, false); if (plugins.enabled && juce::MessageManager::existsAndIsCurrentThread()) { saveSong (plugins.withStates (*s), out); return; }
-    saveSong (*s, out);
+    { juce::MemoryOutputStream out (mb, false); if (plugins.enabled && juce::MessageManager::existsAndIsCurrentThread()) saveSong (plugins.withStates (*s), out); else saveSong (*s, out); }
+    if (wrapperType == wrapperType_Standalone && songFile.isNotEmpty()) { const auto n = (int) songFile.getNumBytesAsUTF8(); juce::MemoryOutputStream end (mb, true); end.write (songFile.toRawUTF8(), (size_t) n); end.writeInt (n); end.writeInt (kFileMark); } // the session that comes back knows its file. Behind the song, so that a path never gets into a file that is shared
 }
 void Processor::setStateInformation (const void* d, int n)
 {
+    juce::String from; if (n > 8 && (int) juce::ByteOrder::littleEndianInt ((const char*) d + n - 4) == kFileMark) if (const int k = (int) juce::ByteOrder::littleEndianInt ((const char*) d + n - 8); k > 0 && k < n - 8) { from = juce::String::fromUTF8 ((const char*) d + n - 8 - k, k); n -= k + 8; }
     juce::MemoryInputStream in (d, (size_t) n, false);
     auto s = loadSong (in);
-    if (! s) return;
+    if (! s) return; songFile = from;
     if (juce::MessageManager::existsAndIsCurrentThread()) { plugins.forget(); model = *s; undos.clear(); redos.clear(); codeTried = false; publish(); return; }
     { const juce::ScopedLock sl (stateLock); published = s; }
     juce::MessageManager::callAsync ([w = juce::WeakReference<Processor> (this), s] { if (w) { w->plugins.forget(); w->model = *s; w->undos.clear(); w->redos.clear(); w->codeTried = false; w->publish(); } });

@@ -320,6 +320,8 @@ WAV, AIFF, MP3, FLAC and OGG load everywhere a sample can go: slots, pads, lanes
 
 ## Changing an instrument
 
+**In the file browser**, on the Files tab, **Replace** beside the Load button switches what loading does. Off, the button says **Load**: the file goes into an empty slot, or onto an empty pad of a drum rack, and nothing is lost. On, it says **Replace 05**: the file takes the place of the selected instrument or pad, and your notes play it. Double-clicking a file follows the same switch.
+
 **Replace** on the Sound tab puts something else in the selected slot: a sample, a synth, a drum rack, a VST, or a copy of another instrument in the song. The notes in your patterns stay and play the new one. Dropping a sound file on a name in the list does the same, and so does a right-click there or on a file in the Files tab. Undo brings the old one back.
 
 **Hear** sets whether an instrument plays a note when you click it.
@@ -503,6 +505,10 @@ The **LFO** tab moves controls for you: a trance gate on a volume, a wobble on a
 ## Files
 
 Click a file to hear it, use the arrow keys to go through a folder, and double-click to load it into the selected instrument slot. Drag files onto a slot or a twinlane. Bookmark keeps a folder in Places. Browser playback skips the effects and is never recorded.
+
+**The song's name in the title bar.** The standalone shows which song is open. **Name** in the title bar, or File > **Show the song's name in the title bar**, switches it off, so that you can listen without the name in mind. The choice is kept.
+
+**Eyelid**, the closed eye beside it, makes every screen black while the music plays on. Any key, a click or the mouse opens it, and that key does nothing else. MIDI keyboards and pads do not wake it. In a DAW it is under Windows.
 
 ## Sample editor
 
