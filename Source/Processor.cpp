@@ -18,7 +18,8 @@ juce::AudioProcessor::BusesProperties Processor::allBuses() // a DAW also gets e
 Processor::Processor()
     : AudioProcessor (allBuses())
 {
-    ui.curve.fill (-1); ui.groupCurve.fill (-1); if (const auto f = settings().getValue ("sclang"); f.isNotEmpty()) CodeBridge::chosenLanguage() = juce::File (f);
+    code.onGrid = [this] (const juce::String& to, const std::vector<CodeBridge::GridNote>& n) { notesFromCode (to, n); };
+    ui.curve.fill (-1); ui.groupCurve.fill (-1); { const auto r = guitarRules(); engine.pickKeys = (int) keyMask (r.key, r.scale); engine.pickMove = r.move; } if (const auto f = settings().getValue ("sclang"); f.isNotEmpty()) CodeBridge::chosenLanguage() = juce::File (f);
     keys.reset (44100);
     userSynthFolder() = settings().getValue ("synthFolder"); code.onDef = [this] (int id, bool ok, juce::String t) { if (! ScForge::get().heard (id, ok, t)) mySynths.heard (id, ok, t); }; loadPadMap(); model = *starterSong (false);
     plugins.enabled = true; engine.setShelf (&plugins); offlineShelf() = [this] (const Song& s, double r) { return plugins.copies (s, r); };
@@ -717,6 +718,18 @@ void Processor::commitTakes()
     }
 }
 
+tl::GuitarRules Processor::guitarRules() const { GuitarRules r; r.hand = settings().getBoolValue ("guitarHand", true); r.key = juce::jlimit (-1, 11, settings().getIntValue ("guitarKey", -1)); r.scale = settings().getIntValue ("guitarScale", 0); r.move = settings().getBoolValue ("guitarMove", false); return r; }
+void Processor::notesFromCode (const juce::String& to, const std::vector<tl::CodeBridge::GridNote>& in) // ~toGrid
+{
+    MidiPart part; part.name = to; const auto low = to.toLowerCase(); for (auto* w : { "drum", "kit", "perc", "beat", "break" }) part.drums |= low.contains (w); for (auto& n : in) if (n.at >= 0 && n.at < 4096 && n.note >= 0 && n.note < 128) part.notes.push_back ({ n.at, juce::jlimit (0.02, 64.0, n.len), juce::roundToInt (n.note), juce::jlimit (1, 127, juce::roundToInt (n.vel)) }); if (part.notes.empty()) return; int t = -1; bool fresh = false; MidiPlaced r; const int pattern = patternIndex();
+    edit ([&] (Song& s)
+    {
+        if (to.containsOnly ("0123456789") && to.getIntValue() >= 1 && to.getIntValue() <= (int) s.layout.size()) t = s.layout[(size_t) to.getIntValue() - 1]; for (int k : s.layout) if (t < 0 && s.tracks[(size_t) k].name.equalsIgnoreCase (to)) t = k; if (t < 0) { t = s.addTrack ((int) s.layout.size()); if (t < 0) return; s.tracks[(size_t) t].name = to.substring (0, 24); fresh = true; }
+        const int inst = voiceFor (s, part, t, engine.currentInst, fresh); if (inst >= 0) r = placeMidi (s, part, t, pattern, inst); s.tidyGroups();
+    });
+    if (fresh && t >= 0) { engine.armed[(size_t) t] = false; engine.monitor[(size_t) t] = false; ui.curve[(size_t) t] = -1; } earSays = t < 0 ? juce::String ("There is no room for another channel") : juce::String (r.notes) + " notes written on " + model.tracks[(size_t) t].name + " by the code" + (r.lost > 0 ? ". " + juce::String (r.lost) + " did not fit" : juce::String()); earSaid = juce::Time::getMillisecondCounter(); sendChangeMessage();
+}
+void Processor::setGuitarRules (const GuitarRules& r) { settings().setValue ("guitarHand", r.hand); settings().setValue ("guitarKey", r.key); settings().setValue ("guitarScale", r.scale); settings().setValue ("guitarMove", r.move); engine.pickKeys = (int) keyMask (r.key, r.scale); engine.pickMove = r.move; sendChangeMessage(); }
 void Processor::recordGuitar (int t, bool on) { edit ([=] (Song& s) { auto& x = s.tracks[(size_t) t]; x.recordNotes = on; if (on) { x.recordOwnOutput = x.recordCode = false; x.audio = true; } }); setArmed (t, on); }
 // The audio goes in at once, and its notes follow as soon as they have been found.
 bool Processor::findNotes (std::vector<SamplePtr> sounds, int inst, int patch)
@@ -730,6 +743,7 @@ void Processor::writeNotes()
 {
     HeardTake t; if (! ear.collect (t)) return; auto say = [this] (const juce::String& s) { earSays = s; earSaid = juce::Time::getMillisecondCounter(); sendChangeMessage(); };
     if (t.problem.isNotEmpty()) return say ("Finding notes: " + t.problem); if (t.notes.empty()) { if (t.asked || earSays.isEmpty() || juce::Time::getMillisecondCounter() - earSaid > 8000) say ("No notes were heard in that recording"); return; } // a silent end of a take says nothing over the notes before it
+    const int out = tidyGuitar (t.notes, guitarRules());
     // Wherever the recording is by now. If it was recorded over or deleted, its notes are not wanted either.
     auto s = model; int total = 0;
     for (auto& p : s.patterns) for (int k : s.layout)
@@ -738,7 +752,7 @@ void Processor::writeNotes()
         auto n = std::make_shared<Pattern> (*p); const auto w = writeHeard (n->tracks[(size_t) k], n->lines, t); if (w.notes == 0) continue;
         p = n; total += w.notes; auto& cols = s.tracks[(size_t) k].cols; cols = std::max (cols, w.cols);
     }
-    if (total == 0) return; edit ([&] (Song& x) { x.patterns = s.patterns; x.tracks = s.tracks; }); say (juce::String (total) + (total == 1 ? " note" : " notes") + " written from the guitar");
+    if (total == 0) return; edit ([&] (Song& x) { x.patterns = s.patterns; x.tracks = s.tracks; }); say (juce::String (total) + (total == 1 ? " note" : " notes") + " written from the guitar" + (out > 0 ? ". " + juce::String (out) + " left out" + (guitarRules().key >= 0 ? " by the hand and the key" : ": no hand could have played them") : juce::String()));
 }
 
 void Processor::recordNote (const NoteEvent& n)

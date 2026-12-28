@@ -101,7 +101,7 @@ void saveSong (const Song& s, juce::OutputStream& out)
     {
         ValueTree v ("TRACK");
         v.setProperty ("name", t.name, nullptr).setProperty ("num", t.num, nullptr).setProperty ("den", t.den, nullptr).setProperty ("cols", t.cols, nullptr).setProperty ("wide", t.wide, nullptr).setProperty ("twoFx", t.twoFx, nullptr).setProperty ("codeColumn", t.codeColumn, nullptr)
-         .setProperty ("mute", t.mute, nullptr).setProperty ("solo", t.solo, nullptr).setProperty ("trig", t.triggers, nullptr)
+         .setProperty ("mute", t.mute, nullptr).setProperty ("solo", t.solo, nullptr).setProperty ("trig", t.triggers, nullptr).setProperty ("codeOn", t.codeOn, nullptr)
          .setProperty ("audio", t.audio, nullptr).setProperty ("own", t.recordOwnOutput, nullptr).setProperty ("ownCode", t.recordCode, nullptr).setProperty ("ownNotes", t.recordNotes, nullptr).setProperty ("direct", t.direct, nullptr)
          .setProperty ("ownBpm", t.ownBpm, nullptr).setProperty ("bpm", t.bpm, nullptr).setProperty ("sync", t.sync, nullptr)
          .setProperty ("over", t.overflow, nullptr).setProperty ("overTo", t.sendTo, nullptr).setProperty ("overEnd", t.sendToEnd, nullptr).setProperty ("group", t.group, nullptr);
@@ -158,7 +158,7 @@ void saveSong (const Song& s, juce::OutputStream& out)
         for (int t = 0; t < kTracks; ++t)
         {
             const auto& pt = p->tracks[(size_t) t];
-            ValueTree tv ("PT");
+            ValueTree tv ("PT"); if (const int off = pt.noNotes + 2 * pt.noTwin + 4 * pt.noCode) tv.setProperty ("off", off, nullptr); if (pt.loops()) { juce::StringArray q; for (int n : pt.loop) q.add (String (n)); tv.setProperty ("loops", q.joinIntoString (" "), nullptr); }
             for (int l = 0; l < p->lines; ++l)
             {
                 for (int c = 0; c < kCols; ++c)
@@ -226,7 +226,7 @@ std::shared_ptr<Song> loadSong (juce::InputStream& in)
         {
             auto& t = s->tracks[(size_t) ti++];
             t.name = v["name"].toString(); t.num = juce::jlimit (1, 64, (int) v["num"]); t.den = juce::jlimit (1, 64, (int) v["den"]); t.cols = juce::jlimit (1, kCols, (int) v["cols"]); t.wide = v["wide"]; t.twoFx = v["twoFx"]; t.codeColumn = v["codeColumn"];
-            t.mute = v["mute"]; t.solo = v["solo"]; t.triggers = v["trig"]; t.audio = v["audio"]; t.recordOwnOutput = v["own"]; t.recordCode = v["ownCode"]; t.recordNotes = v["ownNotes"]; t.direct = v["direct"];
+            t.mute = v["mute"]; t.solo = v["solo"]; t.triggers = v["trig"]; t.audio = v["audio"]; t.codeOn = v.getProperty ("codeOn", true); t.recordOwnOutput = v["own"]; t.recordCode = v["ownCode"]; t.recordNotes = v["ownNotes"]; t.direct = v["direct"];
             t.ownBpm = v["ownBpm"]; t.bpm = juce::jlimit (5.0, 999.0, (double) v["bpm"]); t.sync = v["sync"];
             if (const auto part = v["twinPart"].toString(); part.isNotEmpty()) { t.twinOwn = true; t.twinNum = juce::jlimit (1, 64, part.upToFirstOccurrenceOf (":", false, false).getIntValue()); t.twinDen = juce::jlimit (1, 64, part.fromFirstOccurrenceOf (":", false, false).getIntValue()); }
             t.twinStay = v["twinStay"]; t.stretch = juce::jlimit (0, kStretches - 1, (int) v["stretch"]); // songs from before this play as they did, like tape
@@ -306,7 +306,7 @@ std::shared_ptr<Song> loadSong (juce::InputStream& in)
             auto p = std::make_shared<Pattern> ((int) v["lines"]);
             for (int t = 0; t < std::min (kTracks, v.getNumChildren()); ++t)
             {
-                auto& pt = p->tracks[(size_t) t];
+                auto& pt = p->tracks[(size_t) t]; { const int off = v.getChild (t)["off"]; pt.noNotes = off & 1; pt.noTwin = off & 2; pt.noCode = off & 4; const auto q = juce::StringArray::fromTokens (v.getChild (t)["loops"].toString(), " ", ""); for (int c = 0; c < std::min (kCols, q.size()); ++c) pt.loop[(size_t) c] = juce::jlimit (0, p->lines, q[c].getIntValue()); }
                 for (auto e : v.getChild (t))
                 {
                     const int l = juce::jlimit (0, p->lines - 1, (int) e["l"]);
@@ -485,7 +485,7 @@ static juce::MidiMessageSequence trackMidi (const Song& s, int t, std::vector<Pl
                     const auto fx = pt.fx[(size_t) l]; const Retrig ret (fx);
                     for (int c = 0; c < tr.cols; ++c)
                     {
-                        auto e = pt.cell (l, c);
+                        auto e = pt.played (l, c);
                         const bool re = ret.on, again = e.note == kEmpty; if (again && re) e = last[(size_t) c]; const int vol = e.vol;
                         if (e.note == kEmpty) continue;
                         const int hits = re && e.note >= 0 ? ret.hits : 1;

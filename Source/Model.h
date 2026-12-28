@@ -217,6 +217,7 @@ struct PatternTrack
     std::vector<Fx> fx;      // one per line
     std::vector<Clip> clips;
     CurveSet curves;         // by automation number
+    bool noNotes = false, noTwin = false, noCode = false; // muted in this pattern only
     std::vector<CodeStep> code; // in no order, one per line at most
     const CodeStep* codeAt (int line) const { for (auto& c : code) if (c.line == line) return &c; return nullptr; }
     void setCode (int line, int clip) { clearCode (line); code.push_back ({ line, clip }); }
@@ -224,6 +225,8 @@ struct PatternTrack
 
     Cell& cell (int line, int col) { return cells[(size_t) (line * kCols + col)]; }
     const Cell& cell (int line, int col) const { return cells[(size_t) (line * kCols + col)]; }
+    std::array<int, kCols> loop {}; // a note column may go round by itself after so many steps; 0: with the pattern
+    int source (int line, int col) const { const int n = loop[(size_t) col]; return n > 0 ? line % n : line; } const Cell& played (int line, int col) const { return cell (source (line, col), col); } bool loops() const { for (int n : loop) if (n > 0) return true; return false; }
 
     // Where a played note goes on a line: a free column, or over the same note at the same moment. 'cols' itself means the track needs one more.
     int columnFor (int line, int note, int delay, int cols) const
@@ -458,7 +461,7 @@ struct Track
     bool ownBpm = false, sync = true;
     double bpm = 120;
     std::array<float, kParams> params;
-    bool mute = false, solo = false, triggers = true, audio = true, direct = false; // direct: inside a DAW it is only on its own output, not in the mix
+    bool mute = false, solo = false, triggers = true, audio = true, codeOn = true, direct = false; // direct: inside a DAW it is only on its own output, not in the mix
     int overflow = ovStay, sendTo = 0;  // sendTo: 0 = whatever plays next in the song, n = pattern n
     bool sendToEnd = false;             // pattern n: line up with its start, or finish at its end
     int group = -1;
@@ -575,6 +578,9 @@ struct Song
     std::vector<int> layout;
     int posOf (int t) const { for (size_t i = 0; i < layout.size(); ++i) if (layout[i] == t) return (int) i; return -1; }
     bool has (int t) const { return posOf (t) >= 0; }
+    // The three lanes of a track, each with a switch for the whole song and one in every pattern.
+    enum Lane { notes, twin, code }; static bool Track::* laneSwitch (int k) { return k == notes ? &Track::triggers : k == twin ? &Track::audio : &Track::codeOn; } static bool PatternTrack::* laneMute (int k) { return k == notes ? &PatternTrack::noNotes : k == twin ? &PatternTrack::noTwin : &PatternTrack::noCode; }
+    bool plays (int t, int lane, int pattern) const { return tracks[(size_t) t].*laneSwitch (lane) && ! (pattern >= 0 && pattern < (int) patterns.size() && patterns[(size_t) pattern]->tracks[(size_t) t].*laneMute (lane)); }
     int addTrack (int position)     // returns its place, or -1 when all are taken
     {
         for (int t = 0; t < kTracks; ++t)
@@ -695,7 +701,7 @@ inline std::vector<Arrival> arrivals (const Song& s, int track, int pattern)
     }
     else if (tr.overflow == ovSend && tr.sendTo == pattern + 1)
         for (auto& p : s.patterns)
-            for (auto& c : p->tracks[(size_t) track].clips)
+            if (! p->tracks[(size_t) track].noTwin) for (auto& c : p->tracks[(size_t) track].clips)
             {
                 const double end = c.endLine(), over = end - p->lines; if (over <= 1.0e-6) continue;
                 if (tr.sendToEnd) out.push_back ({ &c, end - len, std::max (0.0, len - over), len });

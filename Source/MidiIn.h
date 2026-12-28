@@ -14,5 +14,6 @@ struct MidiPlaced { int notes = 0, lost = 0, added = 0; std::vector<int> pattern
 // none, or they repeat, it makes new patterns.
 MidiPlaced placeMidi (Song&, const MidiPart&, int track, int pattern, int inst);
 int drumsIn (const Song&, int selected);                    // the instrument in this song that should play drums, or -1
+juce::String drumShort (const Instrument&, int note);         // three letters for a drum of a rack or a drum plug-in, or nothing
 int drumPad (const Rack&, int note);                        // the pad with the drum that a General MIDI note stands for, or -1
 }

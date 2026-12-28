@@ -1,4 +1,5 @@
 #pragma once
+#include "MidiIn.h"
 #include <set>
 #include "Processor.h"
 #include "Patch.h"
@@ -78,7 +79,7 @@ public:
     void mouseWheelMove (const juce::MouseEvent&, const juce::MouseWheelDetails&) override;
     bool isInterestedInFileDrag (const juce::StringArray&) override { return true; }
     void filesDropped (const juce::StringArray&, int, int) override;
-    bool isInterestedInDragSource (const SourceDetails&) override { return true; }
+    bool isInterestedInDragSource (const SourceDetails& d) override { return ! d.description.toString().startsWith ("twinlane-"); }
     void itemDropped (const SourceDetails& d) override { filesDropped (juce::StringArray (d.description.toString()), d.localPosition.x, d.localPosition.y); }
     juce::String getTooltip() override;
     bool key (const juce::KeyPress&);
@@ -91,11 +92,11 @@ private:
     enum Zone { none, trigger, audioLane, codeLane, curveLane };
     struct Lay { int x, trig, audio, curve, w; bool folded; int code = 0; }; // code: the width of the lane that starts code clips, 0 when it is not shown
     struct Hit { juce::Rectangle<int> r; int track, action; };
-    enum Act { aMute, aSolo, aClock, aSync, aArm, aSource, aMonitor, aTrig, aAudio, aName, aCurve, aStay, aWrap, aSend, aSendTo, aShift, aSendEnd, aLess, aMore, aMenu, aAdd, aGroup, aFx, aCode, mName, mMute, mFx, mLevel, mCode, mSpaceGrid, mSpaceCode, mSpaceBoth, mTerminal, mMixer, gMenu, gFold, gMute, gSolo, gLevel, gFx, gAdd, gAuto, gDot, gSlot = gDot + 64 }; // gDot, gSlot: plus the effect's place in the chain
+    enum Act { aMute, aSolo, aClock, aSync, aArm, aSource, aMonitor, aTrig, aAudio, aCodeOn, aScope, aName, aCurve, aStay, aWrap, aSend, aSendTo, aShift, aSendEnd, aLess, aMore, aMenu, aAdd, aGroup, aFx, aCode, mName, mMute, mFx, mLevel, mCode, mSpaceGrid, mSpaceCode, mSpaceBoth, mTerminal, mMixer, gMenu, gFold, gMute, gSolo, gLevel, gFx, gAdd, gAuto, gDot, gSlot = gDot + 64 }; // gDot, gSlot: plus the effect's place in the chain
     Lay lay (int t) const; Lay groupLay (int g) const; int walk (int track, int group, Lay&) const; void groupLane (juce::Graphics&, int g, Lay); void groupCurveMenu (int g); int carrier (int g) const; int dragGroup = -1, slotDrag = -1; juce::Rectangle<int> fader; bool faderDrag = false; int dragOn = 0; int unusedSlot = 0, slotTo = -1; bool slotMoved = false; int fxRowAt (int y, int count) const { return juce::jlimit (0, count, (y - headH - 4 + 10) / 21); }
     int totalWidth() const; void freeze(); void master (juce::Graphics&); int gridRight() const { return getWidth() - masterW; } juce::String sendText (int) const; int yOf (double line) const; double lineAt (int y) const;
     Zone zoneAt (juce::Point<int>, int& track) const;
-    void header (juce::Graphics&, int t, Lay); void triggers (juce::Graphics&, int t, Lay); void audio (juce::Graphics&, int t, Lay); void codeSteps (juce::Graphics&, int t, Lay); void codeStepMenu (int t, int line), nextClip (int t, int line); std::vector<int> writtenClips (int t) const; int lastClip = 0; bool everyCode = settings().getBoolValue ("codeColumns", false); int codeTrack = -1, codeAt = -1; bool codeWas = false, codeMoved = false; bool codePicked() const; bool moveCode (int to, bool undoable); // the picked step of a code lane; codeWas: it was picked before this click
+    void header (juce::Graphics&, int t, Lay); void muteLane (int t, int lane); static bool perPattern() { return settings().getBoolValue ("mutePattern", false); } void triggers (juce::Graphics&, int t, Lay); void audio (juce::Graphics&, int t, Lay); void codeSteps (juce::Graphics&, int t, Lay); void codeStepMenu (int t, int line), nextClip (int t, int line); std::vector<int> writtenClips (int t) const; int lastClip = 0; bool everyCode = settings().getBoolValue ("codeColumns", false); int codeTrack = -1, codeAt = -1; bool codeWas = false, codeMoved = false; bool codePicked() const; bool moveCode (int to, bool undoable); // the picked step of a code lane; codeWas: it was picked before this click
     void curves (juce::Graphics&, int t, int par, juce::Rectangle<int>, int act, int who);
     void text (juce::Graphics&, const juce::String&, int x, int y, juce::Colour);
     void press (const Hit&, bool right);
@@ -129,7 +130,7 @@ private:
     std::vector<std::vector<tl::Cell>> clipCells; std::vector<std::vector<tl::Fx>> clipFx;
     int dragClip = -1, dragTrack = 0, dragZone = 0; double dragGrab = 0, dragLine = 0, lastDraw = -1; bool wheelPart = false; float wheelAcc = 0;
     int top = 0; std::array<double, tl::kTracks> heads {}; // positions held still for one repaint
-    static constexpr int rowH = 18, gutter = 40, bandH = 20, headRows = 70, masterW = 122, stride = 18, barH = 16; int headH = headRows; // taller when there are groups
+    static constexpr int rowH = 18, gutter = 40, bandH = 20, headRows = 91, masterW = 122, stride = 18, barH = 16; int headH = headRows; // taller when there are groups
 };
 
 // The patch of a modular synth, three ways: input boxes you type in, cables, or the whole patch as text.
@@ -180,7 +181,7 @@ public:
 private:
     void change (const std::function<void (tl::LibPatch&)>&, bool undoable = true); const int pad;
     const tl::LibPatch* patch() const; void step (int by); void choose (int synth); void layout();
-    Processor& p; std::function<void (int)> automate; juce::Viewport port; juce::Component inner; std::vector<std::unique_ptr<Knob>> knobs; juce::String built; Btn pick { "" }, prev { "<" }, next { ">" }, dice { "Random" }, reset { "Reset" }, code { "Code" }; Knob level; float colW = 0;
+    Processor& p; std::function<void (int)> automate; juce::Viewport port; juce::Component inner; std::vector<std::unique_ptr<Knob>> knobs; juce::String built; Btn pick { "" }, prev { "<" }, next { ">" }, dice { "Random" }, reset { "Reset" }, code { "Code" }, setA { "Set A" }, setB { "Set B" }; Knob morph; void keep (int side); std::map<juce::String, std::array<std::vector<float>, 2>> ends; Knob level; float colW = 0;
 };
 
 // A plug-in instrument: its window, and the knobs that can be automated from here.
@@ -229,7 +230,7 @@ class PadsView : public juce::Component, public juce::FileDragAndDropTarget, pub
 public:
     explicit PadsView (Processor&); void paint (juce::Graphics&) override; void resized() override; void refresh(); void tick(); void mouseDown (const juce::MouseEvent&) override; void mouseUp (const juce::MouseEvent&) override;
     bool isInterestedInFileDrag (const juce::StringArray&) override { return true; } void filesDropped (const juce::StringArray&, int, int) override; bool isInterestedInDragSource (const SourceDetails&) override { return true; }
-    void itemDropped (const SourceDetails& d) override { filesDropped (juce::StringArray (d.description.toString()), d.localPosition.x, d.localPosition.y); }
+    void itemDropped (const SourceDetails&) override; void mouseDrag (const juce::MouseEvent&) override;
     void put (int pad, tl::SamplePtr); int sel = 0; void showSelected() { bank = sel / 16; resized(); refresh(); } std::function<void()> onFiles; bool filesOpen = false; bool isMatching() const { return matching >= 0; } void play (int pad, int vel);
 private:
     const tl::Rack* rack() const; void changeRack (const std::function<void (tl::Rack&)>&, bool undoable = true); void change (const std::function<void (tl::Pad&)>&, bool undoable = true); void fill (int from, const juce::StringArray&);
@@ -283,13 +284,13 @@ public: std::function<void (int)>& onPadFx() { return pads.onFx; }
     bool isInterestedInFileDrag (const juce::StringArray&) override { return true; }
     void filesDropped (const juce::StringArray&, int, int) override;
     bool isInterestedInDragSource (const SourceDetails&) override { return true; }
-    void itemDropped (const SourceDetails& d) override { filesDropped (juce::StringArray (d.description.toString()), d.localPosition.x, d.localPosition.y); }
+    void itemDropped (const SourceDetails&) override; void itemDragMove (const SourceDetails&) override;
     void loadInto (int slot, tl::SamplePtr);
     void loadBeside (tl::SamplePtr);  // the selected slot, or a free one if a synth is there
     void tick();
 private:
     const tl::Instrument* inst() const; void load(); void sliceMenu(); void waveMenu (double at); void audition (int note);
-    Processor& p; juce::Rectangle<int> list, wave; int top = 0, drag = -1, sounding = -1; Knob sense; Btn toGridB { "Into the grid", col::play }; void slicesMenu(); void setSense (float); const std::vector<tl::Hit>& hitsOf (const tl::SamplePtr&); std::vector<tl::Hit> hits; tl::SamplePtr hitsFor; std::array<float, 128> glow {}; std::array<juce::uint8, 128> litWas {}; int litFor = -1;
+    Processor& p; juce::Rectangle<int> list, wave; int top = 0, drag = -1, sounding = -1, held = -1, before = -1; /* held: the instrument the mouse has by its name; before: the one that was open */ Knob sense; Btn toGridB { "Into the grid", col::play }; void slicesMenu(); void setSense (float); const std::vector<tl::Hit>& hitsOf (const tl::SamplePtr&); std::vector<tl::Hit> hits; tl::SamplePtr hitsFor; std::array<float, 128> glow {}; std::array<juce::uint8, 128> litWas {}; int litFor = -1;
     void newMenu (bool replace = false); void replaceFile(); Btn swapB { "Replace" }, hearB { "Hear" }; static bool hears() { return settings().getBoolValue ("hearClick", true); } SynthView synth; LibraryView library; PluginView plugin; PadsView pads; KeysView keys; bool sizing = false; RecorderView recorder; bool recOpen = false; juce::ScrollBar slotBar { true }; int shownSlot = -1; void showSlots (int from); void scrollBarMoved (juce::ScrollBar*, double at) override { showSlots (juce::roundToInt (at)); } BrowserView files; Btn boardsB { "Controllers" }, backB { "< Drum rack" }, recB { "Record", col::rec }, newB { "New" }, fromB { "" }, toB { "" }, waitB { "Wait for sound" }, inB { "" }; juce::Rectangle<int> area;
     std::array<double, 4> at4 { -1, -1, -1, -1 }; std::function<void (int)> onAutomate; Btn lfoB { "LFO: start, end, loop", col::fx }; Btn waveB { "Edit" }, loadB { "Load" }, sliceB { "Slice" }, loopB { "Loop off" }, revB { "Reverse" }, oneB { "One-shot" };
     NumberBox root { "Root", 0, 127, 1, 0 };
@@ -363,7 +364,7 @@ public:
     LaneBar (Processor&, PatternView&); void paint (juce::Graphics&) override; void resized() override; void refresh();
 private:
     void sendMenu (bool audio), send (bool audio, int pattern, int track), clear (bool audio), say (const juce::String&);
-    Processor& p; Btn notes { "Send notes to..." }, noNotes { "Clear grid" }, audio { "Send audio to..." }, noAudio { "Clear twinlane" }, textB { "Text" }, every { "Lock audio", col::audio }, noEvery { "Clear audio in all" }; PatternView& view; juce::Rectangle<int> name;
+    Processor& p; Btn genB { "Generate...", col::play }, renderB { "Render...", col::inst }, notes { "Send notes to..." }, noNotes { "Clear grid" }, audio { "Send audio to..." }, noAudio { "Clear twinlane" }, textB { "Text" }, every { "Lock audio", col::audio }, noEvery { "Clear audio in all" }; PatternView& view; juce::Rectangle<int> name;
 };
 class ClipView : public juce::Component
 {
@@ -400,10 +401,10 @@ private:
     int channelAt (int i) const; void help(); void samples();
     CodeBox scBox, csBox { CodeBox::cs }, ckBox { CodeBox::ck }; CodeBox* box = &scBox; std::unique_ptr<tl::PatchPlug> pd; std::unique_ptr<PdPane> pane; juce::String patchText; int shown = 0; /* the language: SuperCollider, Csound, ChucK, Pure Data */ bool native() const; void showBlock(), focus();
     Processor& p; LogBox log; std::vector<Hit> hits; int ch = 0, row = 0, scrollX = 0, songWas = 0; juce::Rectangle<int> grid; bool loaded = false; juce::ScrollBar bar { false }; int widest() const; void scrollBarMoved (juce::ScrollBar*, double v) override { scrollX = juce::roundToInt (v); repaint(); }
-    Btn run { "Run  (Ctrl+Enter)", col::code }, stop { "Stop" }, when { "" }, after { "" }, power { "" }, examples { "Examples" }, insts { "Guide" }, loadB { "Load" }, saveB { "Save" }, close { "Back to the grid" }; std::unique_ptr<juce::FileChooser> chooser; void loadMenu(), saveBlock(), loadFile (const juce::File&);
+    Btn run { "Run  (Ctrl+Enter)", col::code }, stop { "Stop" }, when { "" }, after { "" }, power { "" }, examples { "Examples" }, insts { "Guide" }, loadB { "Load" }, saveB { "Save" }, close { "Back to the grid" }; std::unique_ptr<juce::FileChooser> chooser; void trackerMenu (juce::PopupMenu&); void loadMenu(), saveBlock(), loadFile (const juce::File&);
 };
 
-constexpr int helpWindow = 5, scoreWindow = 6, sampleWindow = 7, keysWindow = 8, commandWindow = 9, guitarWindow = 10, textWindow = 11; juce::Component* makePatternTextView (Processor&); juce::Component* makeGuitarView (Processor&); void switchGuitar (Processor&, int track, bool on); bool isMidiFile (const juce::String& path); juce::String midiSays (const juce::File&); void dropMidi (Processor&, const juce::StringArray& files, int track); juce::Component* makeCommandsView (Processor&); juce::Component* makeKeysView(); juce::Component* makeSampleView (Processor&); juce::Component* makeTerminal (Processor&); void editSample (Processor&, int layer = 0); juce::Component* makeScoreView (Processor&); juce::Component* makeHelpView (Processor&); void showHelp (Processor&, const juce::String& word, int language = 0); std::function<void (const juce::String& word, int language)>& helpFromPatch(); /* the windows of patches do not know the program they are in */ juce::StringArray codeNames (Processor&);
+constexpr int helpWindow = 5, scoreWindow = 6, sampleWindow = 7, keysWindow = 8, commandWindow = 9, guitarWindow = 10, textWindow = 11, generateWindow = 12, inputWindow = 13; juce::Component* makeInputView (Processor&); int loudestInput (const std::vector<float>& levels); juce::PopupMenu guitarRulesMenu (Processor&); juce::Component* makeGeneratorView (Processor&); int voiceFor (tl::Song&, const tl::MidiPart&, int track, int selected, bool own); /* what plays a part: what is there, or something new */ juce::Component* makePatternTextView (Processor&); juce::Component* makeGuitarView (Processor&); void switchGuitar (Processor&, int track, bool on); bool isMidiFile (const juce::String& path); juce::String midiSays (const juce::File&); void dropMidi (Processor&, const juce::StringArray& files, int track); juce::Component* makeCommandsView (Processor&); juce::Component* makeKeysView(); juce::Component* makeSampleView (Processor&); juce::Component* makeTerminal (Processor&); void editSample (Processor&, int layer = 0); juce::Component* makeScoreView (Processor&); juce::Component* makeHelpView (Processor&); void showHelp (Processor&, const juce::String& word, int language = 0); std::function<void (const juce::String& word, int language)>& helpFromPatch(); /* the windows of patches do not know the program they are in */ juce::StringArray codeNames (Processor&);
 void showExport (Processor&); std::unique_ptr<juce::DocumentWindow>& exportWindow(); // which tracks and patterns to write as files
 juce::DocumentWindow* openWindow (Processor&, int which); // see windowNames()
 const juce::StringArray& windowNames(); void closeWindows (Processor&); bool windowIsOpen (Processor&, int which);

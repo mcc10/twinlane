@@ -37,7 +37,7 @@ struct GuitarView : juce::Component, private juce::Timer
     {
         port.setViewedComponent (&page, false); port.setScrollBarsShown (true, false); addAndMakeVisible (port);
         for (int k = 0; k < kSounds; ++k) { auto* b = sounds.add (new Btn (shortNames[k], col::inst)); b->setTooltip (about[k]); b->onClick = [this, k] { choose (k); }; page.addAndMakeVisible (b); }
-        for (auto* b : { &power, &hearB, &tune, &bypass, &back, &next, &again, &patchB, &recB }) page.addAndMakeVisible (b);
+        for (auto* b : { &power, &hearB, &findB, &rulesB, &tune, &bypass, &back, &next, &again, &patchB, &recB }) page.addAndMakeVisible (b); findB.setTooltip ("Which input your guitar is on. It can find it for you"); findB.onClick = [this] { openWindow (p, inputWindow); }; rulesB.setTooltip ("Which of the notes that it hears are written: only what a hand can play, and a key if you want one"); rulesB.onClick = [this] { guitarRulesMenu (p).showMenuAsync (juce::PopupMenu::Options().withTargetComponent (rulesB)); };
         power.onClick = [this] { switchGuitar (p, p.ui.track, ! gs().on); timerCallback(); }; hearB.onClick = [this] { auto& m = p.engine.monitor[(size_t) p.ui.track]; m = ! m; p.sendChangeMessage(); }; bypass.onClick = [this] { p.edit ([this] (Song& s) { auto& b = s.tracks[(size_t) p.ui.track].synth.bypass; b = ! b; }); };
         hearB.setTooltip ("Whether your guitar comes in on this track"); bypass.setTooltip ("Only your clean guitar, right away. Nothing is lost: press it again and the synth is back"); again.setTooltip ("Puts this sound back to how it came"); again.onClick = [this] { if (const int k = preset(); k >= 0) p.edit ([this, k] (Song& s) { s.instruments[(size_t) gs().inst] = makeSynth (kFirst + k); }); };
         patchB.setTooltip ("Every module and cable of this sound, on the Sound tab. What you change there shows here too"); patchB.onClick = [this] { p.selectInstrument (gs().inst); if (p.openSound) p.openSound(); };
@@ -133,24 +133,24 @@ struct GuitarView : juce::Component, private juce::Timer
         const float now = p.engine.guitarLevel[t].exchange (0); level = std::max (now, level * 0.8f); top = std::max (now, top * 0.97f); silentFor = now > 0.0002f ? 0 : std::min (10000, silentFor + 1); lock += 0.3f * (p.engine.guitarLock[t] - lock);
         if (tuning > 0) { if (tuning < 34) quiet = std::max (quiet, now); if (--tuning == 0) { const float db = juce::jlimit (-62.0f, -22.0f, juce::Decibels::gainToDecibels (quiet * 2.5f, -100.0f)); p.edit ([&] (Song& s) { s.tracks[t].synth.sense = 1 - (db + 62) / 40; }); } }
         auto on = [] (Btn& b, bool v) { b.setToggleState (v, juce::dontSendNotification); }; const bool ok = there(); const int now2 = preset(); on (power, gs().on); power.setButtonText (gs().on ? "On" : "Turn it on"); on (hearB, p.engine.monitor[t]); on (bypass, gs().bypass); on (recB, p.engine.armed[t] && p.song().tracks[t].recordsNotes()); for (int k = 0; k < kSounds; ++k) { on (*sounds[k], k == now2); sounds[k]->setVisible (ok); }
-        for (auto* b : { &hearB, &tune, &bypass, &back, &next, &again, &patchB, &recB }) b->setVisible (ok); tune.setEnabled (tuning == 0 && p.engine.monitor[t]); tune.setButtonText (tuning > 0 ? "Listening..." : "Set it for me"); again.setEnabled (now2 >= 0 && changed()); back.setEnabled (lesson > 0); next.setButtonText (lesson + 1 == count() ? "From the start" : "Next"); page.repaint();
+        for (auto* b : { &hearB, &tune, &bypass, &back, &next, &again, &patchB, &recB, &rulesB }) b->setVisible (ok); tune.setEnabled (tuning == 0 && p.engine.monitor[t]); tune.setButtonText (tuning > 0 ? "Listening..." : "Set it for me"); again.setEnabled (now2 >= 0 && changed()); back.setEnabled (lesson > 0); next.setButtonText (lesson + 1 == count() ? "From the start" : "Next"); page.repaint();
     }
     bool held() const { for (auto* k : knobs) if (k->held) return true; return false; }
     int rowsOf (int s) const { int n = 0; for (int w : where) n += w == s; const int across = s == sVoices ? 3 : 2; return std::max (2, (n + across - 1) / across); }
     void resized() override
     {
-        port.setBounds (getLocalBounds()); const int w = std::max (720, port.getWidth() - 12); int y = 12; power.setBounds (w - 120, y, 106, 28); y += 38;
+        port.setBounds (getLocalBounds()); const int w = std::max (720, port.getWidth() - 12); int y = 12; power.setBounds (w - 120, y, 106, 28); findB.setBounds (w - 212, y, 86, 28); y += 38;
         for (int k = 0; k < kSounds; ++k) sounds[k]->setBounds (14 + k * 92, y, 88, 28); patchB.setBounds (w - 14 - 128, y, 128, 28); again.setBounds (w - 14 - 128 - 96, y, 92, 28); y += 64; const int left = 206, mid = 200;
         for (int s = 0; s < kSteps; ++s)
         {
             const int h = std::max (96, rowsOf (s) * kRow + 14); strips[(size_t) s] = { 10, y, w - 20, h }; const int across = s == sVoices ? 3 : 2, x0 = s == sVoices ? left + 20 : left + mid + 20, cw = (w - 24 - x0) / across; int k = 0; for (int i = 0; i < knobs.size(); ++i) if (where[(size_t) i] == s) { knobs[i]->nameW = 70; knobs[i]->valueW = 90; knobs[i]->setBounds (x0 + (k % across) * cw, y + 8 + (k / across) * kRow, cw - 12, kRow - 2); ++k; }
-            const int bx = 10 + 10, by = y + h - 32; if (s == sIn) { hearB.setBounds (bx, by, 112, 25); tune.setBounds (bx + 116, by, 84, 25); } if (s == sOut) { bypass.setBounds (bx, by, 84, 25); recB.setBounds (bx + 88, by, 112, 25); } y += h + 6;
+            const int bx = 10 + 10, by = y + h - 32; if (s == sIn) { hearB.setBounds (bx, by, 112, 25); tune.setBounds (bx + 116, by, 84, 25); } if (s == sOut) { bypass.setBounds (bx, by, 84, 25); recB.setBounds (bx + 88, by, 112, 25); rulesB.setBounds (bx + 204, by, 108, 25); } y += h + 6;
         }
         lessonAt = { 10, y + 4, w - 20, 84 }; next.setBounds (lessonAt.getRight() - 112, lessonAt.getY() + 10, 100, 27); back.setBounds (lessonAt.getRight() - 112, lessonAt.getY() + 43, 100, 27); page.setSize (w, y + 100);
     }
     void draw (juce::Graphics& g)
     {
-        const auto t = (size_t) p.ui.track; g.fillAll (col::bg); g.setColour (juce::Colours::white); g.setFont (sans (19, true)); g.drawText ("Guitar synth on track " + String (p.song().posOf (p.ui.track) + 1) + ", " + p.song().tracks[t].name, 14, 10, page.getWidth() - 150, 30, juce::Justification::centredLeft);
+        const auto t = (size_t) p.ui.track; g.fillAll (col::bg); g.setColour (juce::Colours::white); g.setFont (sans (19, true)); g.drawText ("Guitar synth on track " + String (p.song().posOf (p.ui.track) + 1) + ", " + p.song().tracks[t].name, 14, 10, page.getWidth() - 240, 30, juce::Justification::centredLeft);
         if (! there()) { g.setFont (sans (16)); g.setColour (col::text); g.drawFittedText ("Your guitar plays a synth, live, and your clean guitar stays one button away.\n\nSelect the track for your guitar in the main window, then press Turn it on. With a microphone, use headphones.", 14, 60, page.getWidth() - 40, 120, juce::Justification::topLeft, 6); return; }
         const int k = preset(); g.setFont (sans (14)); g.setColour (col::text); g.drawFittedText (k >= 0 ? String (about[k]) + (changed() ? "  (changed)" : "") : "Your own patch: " + inst()->name, 14, 82, page.getWidth() - 28, 26, juce::Justification::centredLeft, 1, 0.8f);
         const auto lit = lessonNow(); for (int s = 0; s < kSteps; ++s)
@@ -170,7 +170,7 @@ struct GuitarView : juce::Component, private juce::Timer
     }
     void paint (juce::Graphics& g) override { g.fillAll (col::bg); }
     struct Page : juce::Component { GuitarView& v; explicit Page (GuitarView& q) : v (q) {} void paint (juce::Graphics& g) override { v.draw (g); } };
-    Processor& p; Page page { *this }; juce::Viewport port; juce::OwnedArray<Btn> sounds; Btn power { "Turn it on", col::audio }, hearB { "Hear my guitar" }, tune { "Set it for me" }, bypass { "Bypass", col::rec }, back { "Back" }, next { "Next" }, again { "Put it back" }, patchB { "Open the patch" }, recB { "Rec: in+notes", col::rec };
+    Processor& p; Page page { *this }; juce::Viewport port; juce::OwnedArray<Btn> sounds; Btn power { "Turn it on", col::audio }, hearB { "Hear my guitar" }, findB { "Input..." }, rulesB { "Note rules..." }, tune { "Set it for me" }, bypass { "Bypass", col::rec }, back { "Back" }, next { "Next" }, again { "Put it back" }, patchB { "Open the patch" }, recB { "Rec: in+notes", col::rec };
     juce::OwnedArray<Knob> knobs; std::vector<std::function<float()>> gets; std::vector<int> where; std::array<Rectangle<int>, kSteps> strips; Rectangle<int> lessonAt; String seen { "?" }; bool pll = false; float level = 0, top = 0, lock = 0, quiet = 0; int silentFor = 0, tuning = 0, lesson = 0;
 };
 juce::Component* makeGuitarView (Processor& p) { return new GuitarView (p); }

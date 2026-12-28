@@ -288,7 +288,7 @@ Pattern writeNotes (const Song& s, int track, int pattern, int& lost)
     {
         in.clear(); const Retrig re (from.fx[(size_t) l]); for (int c = 0; c < tr.cols; ++c)
         {
-            auto e = from.cell (l, c); const bool again = e.note == kEmpty; const int vol = e.vol; if (again && re.on) e = last[(size_t) c]; if (e.note == kEmpty) continue; const int delay = from.cell (l, c).delay, hits = re.on && e.note >= 0 ? re.hits : 1;
+            auto e = from.played (l, c); const bool again = e.note == kEmpty; const int vol = e.vol; if (again && re.on) e = last[(size_t) c]; if (e.note == kEmpty) continue; const int delay = from.played (l, c).delay, hits = re.on && e.note >= 0 ? re.hits : 1;
             for (int h = 0; h < hits; ++h) { const int o = delay + (int) std::lround ((double) h / hits * fine); if (o >= fine) break; if (re.on && e.note >= 0) e.vol = re.volume (vol, h, again); in.push_back ({ o, e.note >= 0 ? 0 : 1, c, std::max (0, e.note), e.inst, e.vol, 0, 0, false, e.step }); } if (e.note >= 0) last[(size_t) c] = e;
         }
         std::stable_sort (in.begin(), in.end(), [] (auto& x, auto& y) { return x.offset < y.offset; });

@@ -6,7 +6,7 @@ var channels = 33, master = 32, fxRow = 12, beatsPerBar = 4;
 var outs = channels * 2, ins = outs + 2;                 // the first pair of inputs is the audio input
 var chans, shared = Environment.new, pool = IdentityDictionary.new, defCount = 0;
 var epoch = -1, running = false, quantBars = 1, masterGroup, options, tell, evalCode, make, prepare, start, launch;
-var setClock, portal, netOf, nets = IdentityDictionary.new, netSeen = Array.newClear(64), sendNet, getNet, dest, route, stop, applyFx, busOf, dryOf, makeGroups, regionOf, receive, cue, hush, hushes, busy = false, terms = IdentityDictionary.new, termGroup, evalIn, termsOff = 0, sortFx, looses = IdentityDictionary.new, loosen, clipsOff = 0, unplayed, evalLoose;
+var setClock, toGrid, portal, netOf, nets = IdentityDictionary.new, netSeen = Array.newClear(64), sendNet, getNet, dest, route, stop, applyFx, busOf, dryOf, makeGroups, regionOf, receive, cue, hush, hushes, busy = false, terms = IdentityDictionary.new, termGroup, evalIn, termsOff = 0, sortFx, looses = IdentityDictionary.new, loosen, clipsOff = 0, unplayed, evalLoose;
 
 // Channel 32 is the master and sits on outputs 0 and 1, so a plain { }.play goes there.
 dest = { |c| chans[c][\to] ? c };                         // the channel a strip's clips play through
@@ -23,6 +23,25 @@ sendNet = { |name, value|
 getNet = { |name, other = 0|
 	var k = netOf.(name.asSymbol, other);
 	if(UGen.buildSynthDef.notNil) { In.kr(15000 + k) } { netSeen[k] ? other }
+};
+
+// Notes for the grid: ~toGrid.("Drums", [[36, 110, 0], [38, 100, 1, 0.25]])  - note, velocity, beat, length - or a pattern and how many beats of it:
+// ~toGrid.("Bass", Pbind(\\degree, Pseq([0, 3, 5], inf), \\dur, 0.5), 16). The channel is a name or a number; a name that is not there gets a new one.
+toGrid = { |to, notes, beats = 16|
+	var list, parts;
+	if(notes.isKindOf(Pattern)) {
+		var stream = notes.asStream, now = 0, e, count = 0; list = List.new;
+		while { (now < (beats - 0.0001)) and: { count < 20000 } and: { (e = stream.next(Event.default)).notNil } } {
+			count = count + 1;
+			e.use { if(e.isRest.not) { ~midinote.value.asArray.do { |m, i| list.add([m, (~velocity ?? { ~amp.value.asArray.wrapAt(i).max(0).sqrt * 127 }).asArray.wrapAt(i), now, ~sustain.value.asArray.wrapAt(i)]) } } }; now = now + (e.delta ? 0.25).max(0.001);
+		};
+	} { list = notes.asArray.collect { |n| if(n.isKindOf(Event)) { [n[\midinote] ? n[\note] ? 60, n[\velocity] ? n[\vel] ? 100, n[\beat] ? n[\time] ? 0, n[\dur] ? 0.25] } { n.asArray } } };
+	list = list.select { |n| (n.size >= 3) and: { n[0].isKindOf(SimpleNumber) } };
+	if(list.size == 0) { "~toGrid: there are no notes in that".postln } {
+		parts = list.asArray.clump(40);
+		parts.do { |c, i| tell.("grid", if(i == 0) { 1 } { 0 }, if(i == (parts.size - 1)) { 1 } { 0 }, to.asString.tr($|, $ ) ++ "|" ++ c.collect { |n| [n[0], n[1], n[2], n[3] ? 0.25].collect { |x| x.asFloat.round(0.0001) }.join(",") }.join(";")) };
+	};
+	list.size
 };
 
 // A patch: { |in, cutoff = 800| ... } is an effect, { |freq, gate, amp| ... } an instrument, and a SynthDef is taken as it is.
@@ -349,7 +368,7 @@ make = {
 		var ch = IdentityDictionary.new;
 		ch[\clock] = TempoClock(2).permanent_(true);
 		ch[\token] = 0; ch[\gen] = 0; ch[\cues] = IdentityDictionary.new;
-		ch[\env] = Environment.new; ch[\env].put(\send, sendNet).put(\get, getNet); topEnvironment.put(\send, sendNet).put(\get, getNet);
+		ch[\env] = Environment.new; ch[\env].put(\send, sendNet).put(\get, getNet).put(\toGrid, toGrid); topEnvironment.put(\send, sendNet).put(\get, getNet).put(\toGrid, toGrid);
 		ch[\env].use {
 			~track = c; ~bus = Bus(\audio, busOf.(c), 2, s); ~clock = ch[\clock]; ~song = shared;
 			~buf = { |name| pool[name.asSymbol] !? { pool[name.asSymbol][\buf] } };
