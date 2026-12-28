@@ -48,4 +48,40 @@ SamplePtr clipSample (const Clip& c)
 }
 void changeClips (Pattern& p, const std::set<int>& ids, const std::function<void (Clip&, int)>& f) { for (int t = 0; t < kTracks; ++t) for (auto& c : p.tracks[(size_t) t].clips) if (ids.count (c.id)) { f (c, t); trimFades (c); } }
 void takeClips (Pattern& p, const std::set<int>& ids) { for (auto& t : p.tracks) std::erase_if (t.clips, [&] (const Clip& c) { return ids.count (c.id) > 0; }); }
+
+static bool there (const Song& s, Place a) { return a.pattern >= 0 && a.pattern < (int) s.patterns.size() && a.track >= 0 && a.track < kTracks; }
+static void changeLane (Song& s, Place a, const std::function<void (PatternTrack&, int)>& f) { if (! there (s, a)) return; auto q = std::make_shared<Pattern> (*s.patterns[(size_t) a.pattern]); f (q->tracks[(size_t) a.track], q->lines); s.patterns[(size_t) a.pattern] = q; }
+int notesOn (const Song& s, Place a) { int n = 0; if (there (s, a)) for (auto& c : s.patterns[(size_t) a.pattern]->tracks[(size_t) a.track].cells) n += c.note >= 0; return n; }
+int clipsOn (const Song& s, Place a) { return there (s, a) ? (int) s.patterns[(size_t) a.pattern]->tracks[(size_t) a.track].clips.size() : 0; }
+void clearNotes (Song& s, Place a) { changeLane (s, a, [] (PatternTrack& t, int) { std::fill (t.cells.begin(), t.cells.end(), Cell()); std::fill (t.fx.begin(), t.fx.end(), Fx()); }); }
+void clearClips (Song& s, Place a) { changeLane (s, a, [] (PatternTrack& t, int) { t.clips.clear(); }); }
+
+int sendNotes (Song& s, Place from, Place to, bool add, bool keep)
+{
+    if (from == to || ! there (s, from) || ! there (s, to)) return 0; const auto source = s.patterns[(size_t) from.pattern]; const auto& a = source->tracks[(size_t) from.track]; int n = 0, wide = 1; bool two = false;
+    if (! add) clearNotes (s, to);
+    changeLane (s, to, [&] (PatternTrack& b, int lines)
+    {
+        int first = 0; for (int l = 0; l < lines; ++l) for (int c = first; c < kCols; ++c) if (! b.cell (l, c).empty()) first = c + 1; // the columns that are in use there
+        wide = std::max (1, first);
+        for (int l = 0; l < std::min (lines, source->lines); ++l)
+        {
+            for (int c = 0; c < kCols; ++c)
+            {
+                const auto& x = a.cell (l, c); if (x.empty()) continue; int at = first + c;
+                if (at >= kCols) { for (at = 0; at < kCols && ! b.cell (l, at).empty(); ++at) {} if (at == kCols) continue; } // no columns left: wherever this step has room
+                b.cell (l, at) = x; wide = std::max (wide, at + 1); n += x.note >= 0;
+            }
+            if (const auto& x = a.fx[(size_t) l]; x.any() && ! b.fx[(size_t) l].any()) { b.fx[(size_t) l] = x; two |= x.cmd2 != 0; }
+        }
+    });
+    auto& tr = s.tracks[(size_t) to.track]; tr.cols = std::max (tr.cols, wide); tr.twoFx |= two; if (! keep && n == notesOn (s, from)) clearNotes (s, from); // what found no room is not thrown away
+    return n;
+}
+int sendClips (Song& s, Place from, Place to, bool add, bool keep)
+{
+    if (from == to || ! there (s, from) || ! there (s, to)) return 0; const auto source = s.patterns[(size_t) from.pattern]; int n = 0; if (! add) clearClips (s, to);
+    changeLane (s, to, [&] (PatternTrack& b, int lines) { for (auto c : source->tracks[(size_t) from.track].clips) { if (c.startLine >= lines || c.sample == nullptr) continue; clipToTrack (c, s, from.track, to.track); c.id = newClipId(); b.overlay (c); ++n; } });
+    if (! keep && n == clipsOn (s, from)) clearClips (s, from); return n;
+}
 }

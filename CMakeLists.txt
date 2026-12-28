@@ -1,5 +1,5 @@
 cmake_minimum_required(VERSION 3.22)
-project(Twinlane VERSION 0.31.0 LANGUAGES C CXX)
+project(Twinlane VERSION 0.32.0 LANGUAGES C CXX)
 # Build the Microsoft runtime in, so the program runs without installing it separately.
 set(CMAKE_MSVC_RUNTIME_LIBRARY "MultiThreaded$<$<CONFIG:Debug>:Debug>")
 set(CMAKE_CXX_STANDARD 20)
@@ -42,7 +42,7 @@ juce_add_plugin(Twinlane
   EDITOR_WANTS_KEYBOARD_FOCUS TRUE
   COPY_PLUGIN_AFTER_BUILD FALSE)
 
-target_sources(Twinlane PRIVATE Source/Engine.cpp Source/Twin.cpp Source/Commands.cpp Source/ScEffects.cpp Source/ClipEdit.cpp Source/Blocks.cpp Source/Effects.cpp Source/NoteFx.cpp Source/FaustFx.cpp Source/Tune.cpp Source/Limiter.cpp Source/Synth.cpp Source/SynthText.cpp Source/ProjectIO.cpp Source/WindowsMedia.cpp Source/Demos.cpp Source/Score.cpp Source/Engrave.cpp Source/Lfo.cpp Source/Processor.cpp Source/Editor.cpp Source/ClipView.cpp Source/CommandsView.cpp Source/Rack.cpp Source/SynthView.cpp Source/Browser.cpp Source/Code.cpp Source/CodeView.cpp Source/Scopes.cpp Source/Kits.cpp Source/Pads.cpp Source/SongBar.cpp Source/SynthLibrary.cpp Source/UserSynths.cpp Source/Help.cpp Source/LibraryView.cpp Source/HelpView.cpp Source/Plugins.cpp Source/PluginView.cpp Source/Patch.cpp Source/PdPatch.cpp Source/PdDoc.cpp Source/CsPatch.cpp Source/ScPatch.cpp Source/CkPatch.cpp Source/Manual.cpp Source/PatchView.cpp Source/PdEdit.cpp Source/RecorderView.cpp Source/ScoreView.cpp Source/LfoView.cpp Source/SampleEdit.cpp Source/SampleView.cpp Source/Terminal.cpp Source/KeysView.cpp Source/KeysHelp.cpp Source/MixerView.cpp Source/Guitar.cpp Source/ExportView.cpp)
+target_sources(Twinlane PRIVATE Source/Engine.cpp Source/Twin.cpp Source/Commands.cpp Source/ScEffects.cpp Source/ClipEdit.cpp Source/Blocks.cpp Source/Effects.cpp Source/NoteFx.cpp Source/FaustFx.cpp Source/Tune.cpp Source/Limiter.cpp Source/Synth.cpp Source/SynthText.cpp Source/ProjectIO.cpp Source/WindowsMedia.cpp Source/Demos.cpp Source/Score.cpp Source/Engrave.cpp Source/Lfo.cpp Source/Processor.cpp Source/Editor.cpp Source/ClipView.cpp Source/CommandsView.cpp Source/Rack.cpp Source/SynthView.cpp Source/Browser.cpp Source/Code.cpp Source/CodeView.cpp Source/Scopes.cpp Source/Kits.cpp Source/Pads.cpp Source/SongBar.cpp Source/SynthLibrary.cpp Source/UserSynths.cpp Source/Help.cpp Source/LibraryView.cpp Source/HelpView.cpp Source/Plugins.cpp Source/PluginView.cpp Source/Patch.cpp Source/PdPatch.cpp Source/PdDoc.cpp Source/CsPatch.cpp Source/ScPatch.cpp Source/CkPatch.cpp Source/Manual.cpp Source/PatchView.cpp Source/PdEdit.cpp Source/RecorderView.cpp Source/ScoreView.cpp Source/LfoView.cpp Source/SampleEdit.cpp Source/SampleView.cpp Source/Terminal.cpp Source/KeysView.cpp Source/KeysHelp.cpp Source/MixerView.cpp Source/LaneBar.cpp Source/Guitar.cpp Source/ExportView.cpp)
 target_include_directories(Twinlane PRIVATE Signalsmith) # time stretching (MIT)
 target_include_directories(Twinlane PRIVATE Fst) # a free description of the older VST kind, by reverse engineering (GPL)
 target_compile_definitions(Twinlane PUBLIC

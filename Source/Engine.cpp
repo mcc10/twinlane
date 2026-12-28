@@ -702,7 +702,7 @@ void Engine::fire (TrackState& ts, const Event& e, float startParam)
         Voice* v = &ts.voices[0]; for (auto& c : ts.voices) { if (! c.active) { v = &c; break; } if (c.age < v->age) v = &c; }
         *v = {}; v->pad = e.note; v->slot = e.inst; v->note = e.note; v->gain = p.level / 0.8f * (more ? more->level / 0.8f : 1.0f) * std::pow ((float) std::max (1, e.vol) / 127.0f, 1.5f); const double len = data->length();
         v->start = more ? 0 : p.start * len; v->end = std::max (v->start + 1, more ? len : p.end * len); v->attack = p.attack; v->release = p.release; v->loop = p.loop && p.mode != padOneShot ? loopForward : loopOff; v->oneShot = p.mode == padOneShot;
-        v->ls = v->start; v->le = v->end; v->looping = v->loop != loopOff && v->le - v->ls > 8; v->inc = std::pow (2.0, (p.pitch + (more ? more->pitch : 0) + e.step.bend) / 12.0);
+        v->ls = v->start; v->le = v->end; v->looping = v->loop != loopOff && v->le - v->ls > 8; v->from = e.inst; if (! more) { v->points = true; v->data = data.get(); v->inst = ip; placePoints (t, *v, *firePt, fireLine, true); } v->inc = std::pow (2.0, (p.pitch + (more ? more->pitch : 0) + e.step.bend) / 12.0);
         Step st = e.step; st.bend = 0; st.pan = juce::jlimit (-1.0f, 1.0f, st.pan + p.pan); setShape (v->shape, st); auto ev = e; ev.reverse = p.reverse != e.reverse; begin (*v, ip, *data, ev, startParam); v->mod = mod; v->was = mod ? mod->gain() : 1.0f;
         }
         return;
@@ -754,6 +754,7 @@ void Engine::fire (TrackState& ts, const Event& e, float startParam)
         v->ls = std::max (v->start, in.loopStart * len); v->le = std::min (v->end, in.loopEnd * len);
         v->looping = v->le - v->ls > 8;
     }
+    v->from = ii; if (in.slices.empty() && ! in.zones) { v->points = true; v->data = data; v->inst = ip; placePoints ((int) (&ts - tracks.data()), *v, *firePt, fireLine, true); }
     v->inc = std::pow (2.0, (semis + in.fine / 100.0) / 12.0); auto ev = e; ev.reverse = in.reverse != e.reverse; begin (*v, ip, *data, ev, startParam);
 }
 void Engine::begin (Voice& v, const InstPtr& ip, const SampleData& data, const Event& e, double startParam)
@@ -883,6 +884,19 @@ void Engine::applyShape (Shape& s, const float* l, const float* r, float* tl, fl
     }
 }
 
+// Where automation and the LFOs have put the start, the end and the loop of a sample, for a note that begins and for one that sounds.
+void Engine::placePoints (int t, Voice& v, const PatternTrack& pt, double line, bool first) const
+{
+    const bool pad = v.pad >= 0; const int key = pad ? padPointKey (v.from, v.pad, 0) : pointKey (v.from, 0), count = pad ? 2 : 4; const double len = v.data->length(); if (len < 128) return;
+    double was[4]; for (int k = 0; k < count; ++k) was[k] = pointAt (*v.inst, { v.from, pad ? v.pad : -1, k }); float now[4] {}, base[4] {}; for (int k = 0; k < count; ++k) now[k] = base[k] = (float) was[k];
+    if (line >= 0 && pt.curves.hasSynth()) for (int k = 0; k < count; ++k) if (const auto& c = pt.curves[key + k]; ! c.empty() && ! held (key + k)) now[k] = evalCurve (c, line); applyLfo (t, key, count, now);
+    bool same = true; for (int k = 0; k < count; ++k) { same &= now[k] == base[k]; if (now[k] != base[k]) was[k] = now[k]; } if (same && ! v.moved) return; v.moved = true;
+    const double s = juce::jlimit (0.0, len - 64, was[0] * len), e = juce::jlimit (s + 64, len, was[1] * len); double ls = s, le = e; if (! pad) { ls = juce::jlimit (s, e - 64, was[2] * len); le = juce::jlimit (ls + 64, e, was[3] * len); }
+    if (first) { v.start = s; v.end = e; if (v.loop != loopOff) { v.ls = ls; v.le = le; v.looping = true; } return; }
+    if (v.looping) { v.start = s; v.end = e; v.ls = ls; v.le = le; return; }
+    const double near = 48 * v.inc; // the edge it is heading for came in under it: a short fade instead of a click
+    if (v.dir > 0) { v.start = s; if (e - v.pos < near && v.end - v.pos >= near) v.dying = true; else if (! v.dying) v.end = e; } else { v.end = e; if (v.pos - s < near && v.pos - v.start >= near) v.dying = true; else if (! v.dying) v.start = s; }
+}
 void Engine::playVoice (Voice& v, float* l, float* r, int n, double pitch)
 {
     if (v.mod == nullptr || (v.mod->plain() && v.was == 1)) { renderVoice (v, l, r, n, pitch); return; }
@@ -912,11 +926,16 @@ void Engine::renderVoice (Voice& v, float* l, float* r, int n, double pitch)
             if (left <= 0) { v.active = false; return; }
             if (left < 48) g *= (float) (left / 48);
         }
+        if (v.ghostLeft > 0) { const float old = (float) v.ghostLeft-- / (float) v.ghostLen; l[i] += g * old * hermite (dl, len, v.ghost); r[i] += g * old * hermite (dr, len, v.ghost); v.ghost += step * v.ghostDir; g *= 1 - old; }
         l[i] += g * hermite (dl, len, v.pos);
         r[i] += g * hermite (dr, len, v.pos);
         v.pos += step * v.dir;
+        // A loop whose ends move cannot have been made smooth beforehand, so each time round it blends from the old place into the new one.
+        const bool jumps = v.moved && v.looping && (v.dir > 0 ? (v.pos >= v.le && (v.loop != loopPingPong || v.pos > v.le + step)) || (v.entered && v.pos < v.ls) : v.pos < v.ls - step); if (jumps) { v.ghost = v.pos; v.ghostDir = v.dir; v.ghostLeft = v.ghostLen = juce::jlimit (8, 160, (int) ((v.le - v.ls) / step / 2)); }
         if (v.looping)
         {
+            if (v.moved && v.entered && v.dir > 0 && v.pos < v.ls) { const double size = v.le - v.ls; v.pos = v.le - std::max (std::fmod (v.ls - v.pos, size), std::min (size / 2, 200 * step)); } // the loop has run ahead of the sound: it is taken along, with room to finish the blend before the next turn
+            v.entered |= v.pos >= v.ls;
             if (v.dir > 0 && v.pos >= v.le)
             {
                 if (v.loop == loopPingPong) { v.dir = -1; v.pos = std::max (v.ls, 2 * v.le - v.pos); }
@@ -1230,12 +1249,12 @@ void Engine::renderTrack (int t, juce::AudioBuffer<float>& out, const juce::Audi
     int ev = 0;
     for (int i = 0; i < n;)
     {
-        paramsAt (i, p);
+        paramsAt (i, p); firePt = &pt; fireLine = run ? std::fmod (ts.local + linc * i, span) : -1.0; for (auto& v : ts.voices) if (v.active && v.points) placePoints (t, v, pt, fireLine, false);
         const int stopAt = std::min (n, i + 32);
         const double pitch = std::pow (2.0, (p[pPitch] - 0.5) * 4.0);
         while (i < stopAt)
         {
-            while (ev < numEvents && events[(size_t) ev].offset <= i) fire (ts, events[(size_t) ev++], p[pStart]);
+            while (ev < numEvents && events[(size_t) ev].offset <= i) { tick = i / 32; fire (ts, events[(size_t) ev++], p[pStart]); }
             const int to = ev < numEvents ? std::min (stopAt, events[(size_t) ev].offset) : stopAt;
             if (to > i) moveMods (t, pt, run ? std::fmod (ts.local + linc * i, span) : -1.0, linc * (to - i));
             for (auto& v : ts.voices)

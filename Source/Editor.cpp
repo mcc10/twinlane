@@ -1012,6 +1012,7 @@ bool PatternView::key (const juce::KeyPress& k)
 // ---------------------------------------------------------------- sampler
 SamplerView::SamplerView (Processor& pr, std::function<void (int)> automate) : p (pr), synth (pr, automate), library (pr, automate), plugin (pr, automate), pads (pr), keys (pr), recorder (pr, pads), files (pr, [this] (SamplePtr q) { pads.put (pads.sel, q); })
 {
+    onAutomate = automate;
     for (auto* b : { &fromB, &toB, &waitB, &inB }) addAndMakeVisible (b);
     fromB.onClick = [this] { auto& s = p.engine.captureSource; s = s == Engine::fromInput ? Engine::fromOutput : Engine::fromInput; refresh(); }; toB.onClick = [this] { p.rec.to = p.rec.to == Processor::toLane ? Processor::toInstrument : Processor::toLane; refresh(); };
     waitB.onClick = [this] { p.rec.wait = ! p.rec.wait; refresh(); }; inB.onClick = [this] { p.inputMode = (p.inputMode + 1) % 3; settings().setValue ("inputMode", p.inputMode.load()); refresh(); };
@@ -1022,7 +1023,7 @@ SamplerView::SamplerView (Processor& pr, std::function<void (int)> automate) : p
     addChildComponent (recorder); recorder.onClose = [this] { recOpen = false; resized(); refresh(); };
     recB.onClick = [this] { if (p.rec.state != Processor::recIdle) { p.toggleSampleRecord(); return; } recOpen = ! recOpen; if (recOpen) recorder.opened(); resized(); refresh(); };
     addChildComponent (keys); keys.onSize = [this] { if (! sizing) { sizing = true; resized(); sizing = false; } }; newB.onClick = [this] { newMenu(); }; addAndMakeVisible (boardsB); boardsB.setTooltip ("Choose what your MPD, MPK or other controllers play"); boardsB.onClick = [this] { controllersMenu (p, boardsB); };
-    for (auto* b : { &loadB, &sliceB, &loopB, &revB, &oneB }) addAndMakeVisible (b); addChildComponent (waveB); waveB.setTooltip ("Edit this sample: trim, cut, fade, loop and more"); waveB.onClick = [this] { editSample (p); };
+    for (auto* b : { &loadB, &sliceB, &loopB, &revB, &oneB }) addAndMakeVisible (b); addChildComponent (waveB); waveB.setTooltip ("Edit this sample: trim, cut, fade, loop and more"); waveB.onClick = [this] { editSample (p); }; addChildComponent (lfoB); lfoB.setTooltip ("Move the start, the end or the loop with an LFO. Alt+click a marker for its automation"); lfoB.onClick = [this] { lfoPointsMenu (p, p.ui.inst, -1, &lfoB); };
     addAndMakeVisible (root);
     loadB.onClick = [this] { load(); }; sliceB.onClick = [this] { sliceMenu(); };
     loopB.onClick = [this] { p.editInstrument (p.ui.inst, [] (Instrument& i) { i.loop = (i.loop + 1) % 3; }); };
@@ -1081,6 +1082,7 @@ void SamplerView::tick()
     recB.setButtonText (st == Processor::recIdle ? "Record" : st == Processor::recWaiting ? "Waiting" : "Stop " + String (p.recordedSeconds(), 1));
     if (synth.isVisible()) synth.refresh(); if (pads.isVisible()) pads.tick(); if (library.isVisible()) library.refresh(); if (plugin.isVisible()) plugin.refresh(); if (recorder.isVisible()) { if (p.rec.state == Processor::recIdle && inst() && inst()->rack) { const int was = pads.sel; pads.tick(); if (pads.sel != was) recorder.refresh(); } recorder.tick(); } // hitting a pad picks it
     if (st != Processor::recIdle) repaint (area);
+    if (waveB.isVisible()) { std::array<double, 4> now; for (int k = 0; k < 4; ++k) now[(size_t) k] = p.pointNow (pointKey (p.ui.inst, k)); if (now != at4) { at4 = now; repaint (wave); } }
     if (const auto* i = inst(); i && ! i->slices.empty() && p.ui.inst < kMaxInst) // slices light up as they play
     {
         bool any = false; const bool same = litFor == p.ui.inst; litFor = p.ui.inst; for (size_t k = 0; k < 128; ++k) { const auto now = p.engine.sliceLit[(size_t) p.ui.inst * 128 + k].load (std::memory_order_relaxed); const float was = glow[k]; if (! same) glow[k] = 0; else if (now != litWas[k]) glow[k] = 1; else glow[k] = was > 0.05f ? was * 0.8f : 0; litWas[k] = now; any |= was != glow[k]; } if (any) repaint (wave);
@@ -1109,7 +1111,7 @@ void SamplerView::refresh()
     fromB.setButtonText (p.engine.captureSource == Engine::fromInput ? "From input" : "From Twinlane"); toB.setButtonText (p.rec.to == Processor::toLane ? "To twinlane" : "To slot"); waitB.setToggleState (p.rec.wait, juce::dontSendNotification); inB.setButtonText (p.inputMode == 0 ? "In 1+2" : "In " + String (p.inputMode.load()));
     boardsB.setVisible (! (i != nullptr && i->fromRack >= 0)); { int n = 0; for (auto& b : p.song().boards) n += b.inst == p.ui.inst; boardsB.setToggleState (n > 0, juce::dontSendNotification); } synth.setVisible (isSynth && ! recording); pads.setVisible (isRack && ! recording); library.setVisible (isLib && ! recording); plugin.setVisible (isPlug && ! recording); if (isRack) pads.refresh(); { const bool sliced = on && ! isPiano && i->sample != nullptr && ! i->slices.empty() && ! recording; if (sliced != sense.isVisible()) { sense.setVisible (sliced); toGridB.setVisible (sliced); resized(); } if (sliced) { sense.name = String ((int) i->slices.size()) + " slices, sensitivity"; sense.repaint(); } } files.setVisible (isRack && ! recording && pads.filesOpen); backB.setVisible (i != nullptr && i->fromRack >= 0 && i->fromRack < (int) p.song().instruments.size() && p.song().instruments[(size_t) i->fromRack] && p.song().instruments[(size_t) i->fromRack]->rack); for (auto* c : std::initializer_list<juce::Component*> { &sliceB, &loopB, &revB, &oneB, &root }) c->setVisible (! own && ! isPiano && ! recording); for (auto& k : knobs) k.setVisible (on && ! recording);
     tick();
-    for (auto* b : { &sliceB, &loopB, &revB, &oneB }) b->setEnabled (on); waveB.setVisible (on && ! isPiano && i->sample != nullptr && ! recording);
+    for (auto* b : { &sliceB, &loopB, &revB, &oneB }) b->setEnabled (on); waveB.setVisible (on && ! isPiano && i->sample != nullptr && ! recording); lfoB.setVisible (waveB.isVisible()); { bool any = false; for (int k = 0; k < (int) p.song().lfos.size(); ++k) for (int w = 0; w < 4; ++w) for (auto& x : p.song().lfos[(size_t) k].to) any |= x.key == pointKey (p.ui.inst, w); lfoB.setToggleState (on && any, juce::dontSendNotification); }
     if (on)
     {
         loopB.setButtonText (i->loop == loopOff ? "Loop off" : i->loop == loopForward ? "Loop" : "Ping-pong"); loopB.setToggleState (i->loop != loopOff, juce::dontSendNotification);
@@ -1123,7 +1125,7 @@ void SamplerView::resized()
 {
     auto r = getLocalBounds().reduced (8, 6); list = r.removeFromTop (juce::jlimit (pads.filesOpen && pads.isVisible() ? 60 : 104, 204, pads.filesOpen && pads.isVisible() ? 60 : r.getHeight() / 5) / 20 * 20); slotBar.setBounds (list.removeFromRight (12)); slotBar.setRangeLimits (0, kMaxInst); showSlots (top); r.removeFromTop (6);
     auto a = r.removeFromTop (25); loadB.setBounds (a.removeFromLeft (54)); a.removeFromLeft (3); newB.setBounds (a.removeFromLeft (60)); a.removeFromLeft (3); { auto q = a; q.removeFromRight (93); boardsB.setBounds (q.removeFromLeft (std::min (110, q.getWidth()))); backB.setBounds (boardsB.getBounds()); } r.removeFromTop (4);
-    recB.setBounds (a.removeFromRight (90)); if (keys.isVisible()) { const int h = keys.wants(); keys.setBounds (r.removeFromTop (h)); } r.removeFromTop (6); area = r; recorder.setBounds (r); synth.setBounds (r); { auto q = r; if (pads.filesOpen) files.setBounds (q.removeFromBottom (juce::jlimit (170, 420, q.getHeight() - 372))); pads.setBounds (q); } library.setBounds (r); plugin.setBounds (library.getBounds()); wave = r.removeFromTop (juce::jlimit (90, 220, r.getHeight() / 3)); waveB.setBounds (wave.withTrimmedTop (wave.getHeight() - 24).removeFromRight (46).withTrimmedRight (4).withTrimmedBottom (3)); r.removeFromTop (6);
+    recB.setBounds (a.removeFromRight (90)); if (keys.isVisible()) { const int h = keys.wants(); keys.setBounds (r.removeFromTop (h)); } r.removeFromTop (6); area = r; recorder.setBounds (r); synth.setBounds (r); { auto q = r; if (pads.filesOpen) files.setBounds (q.removeFromBottom (juce::jlimit (170, 420, q.getHeight() - 372))); pads.setBounds (q); } library.setBounds (r); plugin.setBounds (library.getBounds()); wave = r.removeFromTop (juce::jlimit (90, 220, r.getHeight() / 3)); waveB.setBounds (wave.withTrimmedTop (wave.getHeight() - 24).removeFromRight (46).withTrimmedRight (4).withTrimmedBottom (3)); lfoB.setBounds (waveB.getBounds().translated (-waveB.getWidth() - 4, 0)); r.removeFromTop (6);
     auto c = r.removeFromTop (26); const int w5 = (c.getWidth() - 12) / 5; for (juce::Component* x : { (juce::Component*) &sliceB, (juce::Component*) &loopB, (juce::Component*) &revB, (juce::Component*) &oneB, (juce::Component*) &root }) { x->setBounds (c.removeFromLeft (w5)); c.removeFromLeft (3); }
     if (sense.isVisible()) { r.removeFromTop (6); auto q = r.removeFromTop (kRow).withTrimmedBottom (2); toGridB.setBounds (q.removeFromRight (104)); q.removeFromRight (4); sense.setBounds (q); }
     r.removeFromTop (6); for (auto& k : knobs) k.setBounds (r.removeFromTop (kRow).withTrimmedBottom (2));
@@ -1171,7 +1173,20 @@ void SamplerView::paint (juce::Graphics& g)
         g.setColour (Colour (0xaa000000)); g.fillRect (wave.getX(), wave.getY(), xOf (i->start) - wave.getX(), wave.getHeight()); g.fillRect (xOf (i->end), wave.getY(), wave.getRight() - xOf (i->end), wave.getHeight());
         g.setColour (col::play); g.fillRect (xOf (i->start), wave.getY(), 2, wave.getHeight()); g.fillRect (xOf (i->end) - 2, wave.getY(), 2, wave.getHeight());
         if (i->loop != loopOff) { g.setColour (col::vol); g.fillRect (xOf (i->loopStart), wave.getY(), 2, wave.getHeight()); g.fillRect (xOf (i->loopEnd) - 2, wave.getY(), 2, wave.getHeight()); }
+        for (int k = 0; k < (i->loop != loopOff ? 4 : 2); ++k) if (at4[(size_t) k] >= 0) { const float x = (float) xOf (at4[(size_t) k]); g.setColour (juce::Colours::white); g.fillRect (x - 1, (float) wave.getY(), 2.0f, (float) wave.getHeight()); juce::Path tri; const float y = k < 2 ? (float) wave.getY() : (float) wave.getBottom(), d = k < 2 ? 7.0f : -7.0f; tri.addTriangle (x - 5, y, x + 5, y, x, y + d); g.fillPath (tri); } // where an LFO or automation has it now
     }
+}
+void lfoPointsMenu (Processor& p, int inst, int pad, juce::Component* at)
+{
+    PopupMenu m; const auto& all = p.song().instruments; if (inst < 0 || inst >= (int) all.size() || ! all[(size_t) inst]) return; const auto& x = *all[(size_t) inst]; m.addSectionHeader ("Move with an LFO"); const auto& ls = p.song().lfos;
+    auto item = [&] (const char* name, int what)
+    {
+        PopupMenu q; bool any = false; for (int k = 0; k < (int) ls.size(); ++k) { const bool on = p.pointsMoved (k, inst, pad, what); any |= on; q.addItem (ls[(size_t) k].name + "  " + ls[(size_t) k].shape.name, true, on, [&p, k, inst, pad, what] { p.movePoints (k, inst, pad, what); p.lfoSel = k; }); }
+        if (! ls.empty()) q.addSeparator(); q.addItem ("New LFO", ls.size() < (size_t) kLfos, false, [&p, inst, pad, what] { const int k = p.newLfo ("Sine"); p.movePoints (k, inst, pad, what); if (p.openLfo) p.openLfo(); }); m.addSubMenu (name, q, true, nullptr, any);
+    };
+    if (pad < 0 && ! x.slices.empty()) m.addItem ("With slices on, each slice has a start and end of its own", false, false, [] {});
+    else { item ("Start", Processor::pntStart); item ("End", Processor::pntEnd); item ("Start and end together", Processor::pntBoth); if (pad < 0) { m.addSeparator(); item ("Loop start", Processor::pntLoopStart); item ("Loop end", Processor::pntLoopEnd); item ("The whole loop", Processor::pntLoop); } }
+    m.addSeparator(); m.addItem ("Show the LFOs", [&p] { if (p.openLfo) p.openLfo(); }); m.showMenuAsync (PopupMenu::Options().withTargetComponent (at));
 }
 void SamplerView::audition (int note)
 {
@@ -1210,20 +1225,20 @@ void SamplerView::mouseDown (const juce::MouseEvent& e)
     }
     const double m[] = { i->start, i->end, i->loopStart, i->loopEnd };
     for (int k = 0; k < (i->loop != loopOff ? 4 : 2); ++k) if (std::abs (m[k] - at) < grab) drag = k; // loop marks win when stacked
-    if (drag >= 0) p.pushUndo(); else audition (i->root);
+    const bool alt = e.mods.isAltDown(); if (drag >= 0 && (alt || p.linkLfo >= 0)) { const int key = pointKey (p.ui.inst, std::exchange (drag, -1)); if (alt) { if (onAutomate) onAutomate (key); } else { p.addLfoTarget (std::exchange (p.linkLfo, -1), p.ui.track, key); p.sendChangeMessage(); } return; } // as on any other control
+    if (drag >= 0) p.touch (p.ui.track, pointKey (p.ui.inst, drag), true); else audition (i->root);
 }
 void SamplerView::mouseDrag (const juce::MouseEvent& e)
 {
     if (drag < 0) return;
     const double at = juce::jlimit (0.0, 1.0, (double) (e.x - wave.getX()) / wave.getWidth());
+    if (drag < 10) { p.setParam (p.ui.track, pointKey (p.ui.inst, drag), (float) at); repaint (wave); return; }
     p.editInstrument (p.ui.inst, [&] (Instrument& i)
     {
         if (drag >= 10) { const auto s = (size_t) drag - 10; if (s >= i.slices.size()) return; const int n = i.sample->length(), hi = s + 1 < i.slices.size() ? i.slices[s + 1] : n; i.slices[s] = juce::jlimit (i.slices[s - 1] + 64, std::max (i.slices[s - 1] + 64, hi - 64), (int) (at * n)); }
-        else if (drag == 0) i.start = std::min (at, i.end - 0.001); else if (drag == 1) i.end = std::max (at, i.start + 0.001);
-        else if (drag == 2) i.loopStart = std::min (at, i.loopEnd - 0.0005); else i.loopEnd = std::max (at, i.loopStart + 0.0005);
     }, false);
 }
-void SamplerView::mouseUp (const juce::MouseEvent&) { drag = -1; if (sounding >= 0) audition (-1); }
+void SamplerView::mouseUp (const juce::MouseEvent&) { if (drag >= 0 && drag < 10) p.touch (p.ui.track, pointKey (p.ui.inst, drag), false); drag = -1; if (sounding >= 0) audition (-1); }
 void SamplerView::showSlots (int from) { const int room = std::max (1, list.getHeight() / 20); top = juce::jlimit (0, std::max (0, kMaxInst - room), from); slotBar.setCurrentRange (top, room, juce::dontSendNotification); repaint(); }
 void SamplerView::mouseWheelMove (const juce::MouseEvent& e, const juce::MouseWheelDetails& w) { if (list.contains (e.getPosition())) showSlots (top + (w.deltaY > 0 ? -2 : 2)); }
 void SamplerView::filesDropped (const juce::StringArray& fs, int x, int y)
@@ -1393,11 +1408,11 @@ void StepView::paint (juce::Graphics& g)
 
 // ---------------------------------------------------------------- main window
 Editor::Editor (Processor& pr) : AudioProcessorEditor (pr), p (pr), view (pr), sampler (pr, [this] (int key) { view.automationMenu (p.ui.track, key); }), rack (pr, [this] (int key) { view.automationMenu (p.ui.track, key); }),
-      browser (pr, [this] (SamplePtr s) { sampler.loadBeside (s); showTab (tSound); }), lfo (pr), channel (pr, view), steps (pr), clips (pr, view), mixer (pr), code (pr), song (pr, false)
+      browser (pr, [this] (SamplePtr s) { sampler.loadBeside (s); showTab (tSound); }), lfo (pr), channel (pr, view), steps (pr), lanes (pr), clips (pr, view), mixer (pr), code (pr), song (pr, false)
 {
     setLookAndFeel (&look); juce::LookAndFeel::setDefaultLookAndFeel (&look);
     for (auto* c : std::initializer_list<juce::Component*> { &file, &windows, &startB, &playB, &recB, &mode, &follow, &quant, &chordB, &click, &undoB, &commandsB, &addPat, &dupPat, &delPat, &song, &allPat, &bpm, &lpb, &pat, &lines, &oct, &step, &chain, &view, &sampler, &rack, &browser, &channel, &steps, &offB, &codeB }) addAndMakeVisible (c);
-    addChildComponent (clips); addChildComponent (code); addChildComponent (lfo); view.onLfo = [this] { showCode (false); showTab (tLfo); }; for (int i = 0; i < 5; ++i) { addAndMakeVisible (tabs[(size_t) i]); tabs[(size_t) i].onClick = [this, i] { showTab (i); }; }
+    addAndMakeVisible (lanes); addChildComponent (clips); addChildComponent (code); addChildComponent (lfo); view.onLfo = [this] { showCode (false); showTab (tLfo); }; p.openLfo = [me = juce::Component::SafePointer<Editor> (this)] { if (me && me->view.onLfo) { me->view.onLfo(); me->toFront (true); } }; for (int i = 0; i < 5; ++i) { addAndMakeVisible (tabs[(size_t) i]); tabs[(size_t) i].onClick = [this, i] { showTab (i); }; }
     file.onClick = [this] { fileMenu(); }; windows.onClick = [this] { windowMenu(); }; windows.setTooltip ("Scope, spectrum, spectrogram, levels, and a full SuperCollider terminal");
     playB.onClick = [this] { p.spaceBar (0); }; startB.onClick = [this] { p.toStart(); }; startB.setTooltip ("Goes to the first step: of the song when Song is on, otherwise of this pattern. If it is playing, it plays on from there. Ctrl+Home");
     recB.onClick = [this] { p.setRecording (! p.engine.recording); };
@@ -1453,12 +1468,12 @@ void Editor::resized()
     put (a, file, 44); put (a, windows, 72); a.removeFromLeft (8); put (a, startB, 62); put (a, playB, 58); put (a, mode, 66); put (a, recB, 80); put (a, step, 86); a.removeFromLeft (8); put (a, bpm, 92); put (a, lpb, 102); put (a, quant, 74); put (a, chordB, 52); put (a, follow, 58); put (a, click, 48); put (a, undoB, 50); a.removeFromLeft (8); put (a, commandsB, 84); meter = a.removeFromRight (std::min (150, std::max (0, a.getWidth() - 130))); logo = a;
     put (b, pat, 88); put (b, lines, 82); put (b, addPat, 74); put (b, dupPat, 82); put (b, delPat, 66); b.removeFromLeft (8); codeB.setBounds (b.removeFromRight (64)); b.removeFromRight (8); offB.setBounds (b.removeFromRight (92)); b.removeFromRight (4); oct.setBounds (b.removeFromRight (84)); b.removeFromRight (8);
     b.removeFromLeft (38); chain.setBounds (b.removeFromLeft (std::max (90, b.getWidth() / 5))); b.removeFromLeft (6); allPat.setBounds (b.removeFromRight (34)); b.removeFromRight (4); song.setBounds (b);
-    status = r.removeFromBottom (20); code.setVisible (coding); for (auto* c : std::initializer_list<juce::Component*> { &view, &steps }) c->setVisible (! coding && ! mixing); mixer.setVisible (! coding && mixing); for (auto& t : tabs) t.setVisible (! coding);
+    status = r.removeFromBottom (20); code.setVisible (coding); for (auto* c : std::initializer_list<juce::Component*> { &view, &steps, &lanes }) c->setVisible (! coding && ! mixing); mixer.setVisible (! coding && mixing); for (auto& t : tabs) t.setVisible (! coding);
     channel.setVisible (! coding && tab == tChannel); sampler.setVisible (! coding && tab == tSound); rack.setVisible (! coding && tab == tEffects); browser.setVisible (! coding && tab == tFiles); lfo.setVisible (! coding && tab == tLfo);
     if (coding) { code.setBounds (r); panel = {}; return; }
     panelW = juce::jlimit (330, std::max (330, getWidth() / 2), panelW); panel = r.removeFromRight (panelW); auto q = panel.withTrimmedLeft (5); auto t = q.removeFromTop (31).reduced (8, 0).withTrimmedTop (5); const int w = (t.getWidth() - 12) / 5; for (auto& x : tabs) { x.setBounds (t.removeFromLeft (w)); t.removeFromLeft (3); }
     for (auto* c : std::initializer_list<juce::Component*> { &channel, &sampler, &rack, &browser, &lfo }) c->setBounds (q);
-    mixer.setBounds (r); steps.setBounds (r.removeFromBottom (3 * kRowSmall + 8)); clips.setBounds (steps.getBounds()); view.setBounds (r.withTrimmedBottom (2));
+    mixer.setBounds (r); steps.setBounds (r.removeFromBottom (3 * kRowSmall + 8)); clips.setBounds (steps.getBounds()); lanes.setBounds (r.removeFromBottom (30)); view.setBounds (r.withTrimmedBottom (2));
 }
 void Editor::paint (juce::Graphics& g)
 {
@@ -1494,7 +1509,7 @@ void Editor::refresh()
     for (auto& c : p.ui.groupCurve) if (c >= 0 && ! p.keyInfo (0, c).exists) { c = -1; view.resized(); }
     bool gone = false; for (int t : p.song().layout) if (auto& c = p.ui.curve[(size_t) t]; c >= 0 && ! p.keyInfo (t, c).exists) { c = -1; gone = true; } // its effect was removed
     if (gone || p.song().layout.size() != shownTracks) { shownTracks = p.song().layout.size(); view.resized(); } view.fit();
-    if (coding) code.refresh(); else { if (tab == tChannel) channel.refresh(); if (tab == tSound) sampler.refresh(); if (tab == tEffects) rack.refresh(); if (tab == tLfo) lfo.refresh(); { const bool c = clips.wanted() && ! p.ui.master; clips.setVisible (c); if (c) clips.refresh(); else steps.refresh(); } view.repaint(); if (mixing) mixer.repaint(); } repaint();
+    if (! coding && ! mixing) lanes.refresh(); if (coding) code.refresh(); else { if (tab == tChannel) channel.refresh(); if (tab == tSound) sampler.refresh(); if (tab == tEffects) rack.refresh(); if (tab == tLfo) lfo.refresh(); { const bool c = clips.wanted() && ! p.ui.master; clips.setVisible (c); if (c) clips.refresh(); else steps.refresh(); } view.repaint(); if (mixing) mixer.repaint(); } repaint();
 }
 void Editor::timerCallback()
 {

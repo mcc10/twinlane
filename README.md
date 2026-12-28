@@ -136,6 +136,14 @@ For everything between the two, right-click the switch or a twinlane and choose 
 
 ## Editing audio in the twinlane
 
+The bar right under the grid works on everything the track has in this pattern:
+
+- **Send notes to...** puts its notes, with their settings and step commands, on another track, also in another pattern. The menu has the choices: replace what is there or add to it, and keep the notes here too or move them.
+- **Clear grid** takes its notes and step commands out. Code clips, automation and audio stay.
+- **Send audio to...** and **Clear twinlane** do the same with the audio. The audio keeps its speed when the other track runs on another clock.
+
+Undo brings anything back.
+
 Click a clip to choose it. Its settings appear along the bottom: volume, pitch, speed, fades and where it starts. Shift+click adds clips, and dragging over an empty part of the twinlane chooses everything it touches, across tracks too.
 
 | Do this | With |
@@ -440,8 +448,9 @@ A track with code clips has a third lane, to the right of its twinlane, that sta
 The **LFO** tab moves controls for you: a trance gate on a volume, a wobble on a filter, a riser over eight bars. A song holds up to sixteen.
 
 - **Shape:** the long button has trance gates, pumping, wobbles, waves, risers and stairs; `<` and `>` step through them while the song plays. Draw your own as **Steps** (drag across the cells) or as a **Line** (click to add a point, drag to move it, double-click to remove it, drag a line up or down to bend it). **... > Save this shape** keeps it for every song.
-- **What it moves:** right-click any control and choose **LFO**, or press **+ Control to move** and then click the control. That can be a track, group, return or master fader, any effect setting, a synth setting, or a VST3 knob you have put in Twinlane. Each has a **Lowest** and **Highest** in its own units. Lowest may be above Highest, which turns the shape over.
+- **What it moves:** Alt+click any control and choose **LFO**, or press **+ Control to move** and then click the control. That can be a track, group, return or master fader, any effect setting, a synth setting, or a VST3 knob you have put in Twinlane. Each has a **Lowest** and **Highest** in its own units. Lowest may be above Highest, which turns the shape over.
 - **Timing:** a length from 1/16 to 8 bars, any number of steps, or a free speed in Hz. It follows the master clock or one track's own clock, and restarts each pattern, on every note, or never. **Once** plays the shape one time per note, like an envelope you drew.
+- **The start, end and loop of a sample:** press **LFO** on the waveform in the Sound tab or in the sample editor. **Start and end together** and **The whole loop** move a window along the sample. White lines show where it is. A moving start counts for each new note; a moving end and loop also change the notes that sound, blended so they do not click. In the sample editor it works on the pads of a drum rack too. Alt+click a marker in the Sound tab to automate it instead. With slices on, each slice keeps its own edges.
 - A control you are holding wins over the LFO until you let go. An LFO wins over automation. A track's tempo is the one control an LFO cannot move. The shape runs while the song is stopped too, so sounds played by hand move with it.
 - Volume, effect and synth controls follow it every 32 or 64 samples; library synths every 128, about three milliseconds.
 

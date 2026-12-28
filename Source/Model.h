@@ -368,6 +368,20 @@ struct Instrument
 };
 using InstPtr = std::shared_ptr<const Instrument>;
 
+// The places in a sample, as controls like any other: where it starts and ends and where its loop does, for a sample instrument (which: 0 start, 1 end,
+// 2 loop start, 3 loop end) and for the pads of a rack (0 and 1). Numbered among the instrument's settings.
+constexpr int kPointMod = 31;
+inline int pointKey (int inst, int which) { return synKey (inst, kPointMod, which); }
+inline int padPointKey (int inst, int pad, int which) { return synKey (inst, pad / 4, pad % 4 * 2 + which); }
+struct Points { int inst = -1, pad = -1, which = 0; explicit operator bool() const { return inst >= 0; } };
+inline Points pointsOf (const std::vector<InstPtr>& all, int key)
+{
+    if (! isSynKey (key)) return {}; const int i = synInst (key), m = synMod (key), k = synKnob (key); if (i >= (int) all.size() || ! all[(size_t) i]) return {}; const auto& x = *all[(size_t) i];
+    if (x.rack) { const int pad = m * 4 + k / 2; return m < kPads / 4 && x.rack->pads[(size_t) pad].sample ? Points { i, pad, k % 2 } : Points(); }
+    return m == kPointMod && k < 4 && x.sample && ! x.synth && ! x.lib && ! x.plugin && ! x.zones ? Points { i, -1, k } : Points();
+}
+inline double pointAt (const Instrument& x, const Points& q) { if (q.pad >= 0) { const auto& p = x.rack->pads[(size_t) q.pad]; return q.which ? p.end : p.start; } return q.which == 0 ? x.start : q.which == 1 ? x.end : q.which == 2 ? x.loopStart : x.loopEnd; }
+
 // ---- Effect chains: a lane has a main chain and two parallel paths; four returns are shared by all lanes.
 enum FxType { fxDrive, fxCrush, fxFilter, fxEq, fxComp, fxChop, fxChorus, fxPhaser, fxDelay, fxReverb, fxCab, fxSend, fxReturn, fxEq10, fxPlugin, fxStereo, fxTune, fxLimit, fxMax,
               fxAmp, fxFuzz, fxWah, fxOctaver, fxRotary, fxVibe, fxSpring, fxPlate, fxHall, fxShimmer, fxTape, fxGate, fxPunch, fxBands, fxFlanger, fxHarmony, fxAnalog, fxShift, /* from Faust/make.py, in its order */ kFxTypes }; // saved by number, so add new ones at the end

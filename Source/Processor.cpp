@@ -263,15 +263,38 @@ void Processor::configureStandalone()
    #endif
 }
 
-int Processor::newLfo()
+int Processor::newLfo (const juce::String& shape)
 {
-    if (model.lfos.size() >= (size_t) kLfos) return -1; Lfo l; l.name = "LFO " + juce::String (model.lfos.size() + 1); l.shape = lfoPresets()[0].second[3]; edit ([&] (Song& s) { s.lfos.push_back (l); }); return lfoSel = (int) model.lfos.size() - 1;
+    if (model.lfos.size() >= (size_t) kLfos) return -1; Lfo l; l.name = "LFO " + juce::String (model.lfos.size() + 1); l.shape = lfoPresets()[0].second[3]; for (auto& g : lfoPresets()) for (auto& x : g.second) if (shape.isNotEmpty() && x.name == shape) l.shape = x; edit ([&] (Song& s) { s.lfos.push_back (l); }); return lfoSel = (int) model.lfos.size() - 1;
+}
+double Processor::pointNow (int key) const
+{
+    float v = getParam (ui.track, key); bool any = false; if (engine.playing) for (int t : model.layout) if (const auto& c = pattern().tracks[(size_t) t].curves[key]; ! c.empty()) { v = evalCurve (c, engine.trackLine[(size_t) t]); any = true; break; } if (lfoAt (-1, key, v)) any = true; return any ? (double) juce::jlimit (0.0f, 1.0f, v) : -1.0;
+}
+// Start and end together keep their distance, so the LFO moves a window along the sample. A window over most of it could not go anywhere, so it becomes a quarter.
+static std::pair<double, double> placesOf (const Instrument& x, int pad, bool loop) { if (pad >= 0) return { x.rack->pads[(size_t) pad].start, x.rack->pads[(size_t) pad].end }; return loop ? std::pair { x.loopStart, x.loopEnd } : std::pair { x.start, x.end }; }
+static std::vector<int> pointKeys (int inst, int pad, int what) { auto key = [&] (int which) { return pad >= 0 ? padPointKey (inst, pad, which) : pointKey (inst, which); }; switch (what) { case Processor::pntStart: return { key (0) }; case Processor::pntEnd: return { key (1) }; case Processor::pntBoth: return { key (0), key (1) }; case Processor::pntLoopStart: return { key (2) }; case Processor::pntLoopEnd: return { key (3) }; default: return { key (2), key (3) }; } }
+bool Processor::pointsMoved (int lfo, int inst, int pad, int what) const
+{
+    if (lfo < 0 || lfo >= (int) model.lfos.size()) return false; for (int k : pointKeys (inst, pad, what)) { bool has = false; for (auto& x : model.lfos[(size_t) lfo].to) has |= x.key == k; if (! has) return false; } return true;
+}
+void Processor::movePoints (int lfo, int inst, int pad, int what) // on, or off again
+{
+    const auto keys2 = pointKeys (inst, pad, what); if (lfo < 0 || lfo >= (int) model.lfos.size() || ! pointsOf (model.instruments, keys2[0])) return; const bool off = pointsMoved (lfo, inst, pad, what), loops = what >= pntLoopStart; const auto& in = *model.instruments[(size_t) inst]; const auto [lo, hi] = placesOf (in, pad, loops); std::vector<LfoTarget> made;
+    if (keys2.size() == 2) { double w = hi - lo, a = 0, b = 0; if (w > 0.5) { w *= 0.25; a = lo; b = hi - w; } else { const double first = loops ? in.start : 0, last = loops ? in.end : 1; a = std::max (first, lo - 2 * w); b = std::max (a, std::min (last - w, lo + 2 * w)); } made = { { ui.track, keys2[0], (float) a, (float) b }, { ui.track, keys2[1], (float) (a + w), (float) (b + w) } }; }
+    else if (what == pntStart || what == pntLoopStart) made = { { ui.track, keys2[0], (float) lo, (float) (lo + (hi - lo) * 0.6) } }; else made = { { ui.track, keys2[0], (float) (lo + (hi - lo) * 0.4), (float) hi } };
+    edit ([&] (Song& s)
+    {
+        auto& l = s.lfos[(size_t) lfo]; std::erase_if (l.to, [&] (auto& o) { return std::find (keys2.begin(), keys2.end(), o.key) != keys2.end(); }); if (off) return; for (auto& x : made) l.to.push_back (x);
+        if (loops && pad < 0 && in.loop == loopOff) { auto n = std::make_shared<Instrument> (*s.instruments[(size_t) inst]); n->loop = loopForward; s.instruments[(size_t) inst] = n; }
+    });
 }
 // The range starts out sensible: a fader goes between shut and where it is now, anything else moves around its setting.
 void Processor::addLfoTarget (int k, int t, int key)
 {
     if (k < 0 || k >= (int) model.lfos.size() || key == pTempo || ! keyInfo (t, key).exists) return; const float v = getParam (t, key); LfoTarget x { t, key, 0, 1 };
     if (isLfoKey (key)) { const int part = (key - kLfoKey) % kLfoParts; x.from = part == lfoSpeed ? 1 / 3.0f : 0.0f; x.to = part == lfoSpeed ? 2 / 3.0f : 1.0f; }
+    else if (const auto q = pointsOf (model.instruments, key)) { const auto [lo, hi] = placesOf (*model.instruments[(size_t) q.inst], q.pad, q.which >= 2); x.from = (float) (q.which % 2 ? lo + (hi - lo) * 0.4 : lo); x.to = (float) (q.which % 2 ? hi : lo + (hi - lo) * 0.6); }
     else if (key == pVolume || key == pCode || isBusKey (key)) x.to = v > 0.01f ? v : 0.8f; else if (key == pPitch) { x.from = 0.5f - 1.0f / 48; x.to = 0.5f + 1.0f / 48; } else if (key == pPan) { x.from = 0.2f; x.to = 0.8f; } else if (v > 0.35f) { x.from = v * 0.4f; x.to = v; } else x.from = v;
     edit ([&] (Song& s) { auto& l = s.lfos[(size_t) k]; std::erase_if (l.to, [&] (auto& o) { return o.key == key && (key >= kParams || o.track == t); }); l.to.push_back (x); });
 }
@@ -311,6 +334,11 @@ void Processor::setParam (int t, int key, float v)
     if (isLfoKey (key) && (key - kLfoKey) % kLfoParts == lfoOn) { if (const auto k = (size_t) ((key - kLfoKey) / kLfoParts); k < model.lfos.size()) model.lfos[k].on = v >= 0.5f; }
     else if (isBusKey (key)) { if (auto* x = busParam (model, key)) *x = v; }
     else if (int id, k; isSynKey (key) && pluginOf (key, id, k) != nullptr) { const auto i = (size_t) synInst (key); if (k < kPlugKnobs) { auto n = std::make_shared<Instrument> (*model.instruments[i]); n->plugV[(size_t) k] = v; model.instruments[i] = n; } }
+    else if (const auto q = pointsOf (model.instruments, key))
+    {
+        auto n = std::make_shared<Instrument> (*model.instruments[(size_t) q.inst]); const double gap = 64.0 / std::max (128, (q.pad >= 0 ? n->rack->pads[(size_t) q.pad].sample : n->sample)->length()), x = v; auto set = [&] (double& lo, double& hi, bool first) { if (first) lo = juce::jlimit (0.0, std::max (0.0, hi - gap), x); else hi = juce::jlimit (std::min (1.0, lo + gap), 1.0, x); };
+        if (q.pad >= 0) { auto r = std::make_shared<Rack> (*n->rack); auto& y = r->pads[(size_t) q.pad]; set (y.start, y.end, q.which == 0); n->rack = r; } else if (q.which < 2) set (n->start, n->end, q.which == 0); else set (n->loopStart, n->loopEnd, q.which == 2); model.instruments[(size_t) q.inst] = n;
+    }
     else if (isSynKey (key) && libParam (model, key) != nullptr) { const auto i = (size_t) synInst (key); auto n = std::make_shared<Instrument> (*model.instruments[i]); auto q = std::make_shared<LibPatch> (*n->lib); q->v[(size_t) libIndex (key)] = v; n->lib = q; model.instruments[i] = n; }
     else if (isSynKey (key)) { const auto i = (size_t) synInst (key); if (i < model.instruments.size() && model.instruments[i] && model.instruments[i]->synth) { auto n = std::make_shared<Instrument> (*model.instruments[i]); auto q = std::make_shared<SynthPatch> (*n->synth); if (auto* m = q->find (synMod (key))) m->v[(size_t) synKnob (key)] = v; n->synth = q; model.instruments[i] = n; } }
     else if (isFxKey (key)) { if (auto* s = model.slot (fxIdOf (key))) s->v[(size_t) s->knobOf (key)] = v; }
@@ -327,6 +355,7 @@ float Processor::getParam (int t, int key) const
     if (isLfoKey (key) && (key - kLfoKey) % kLfoParts == lfoOn) { const auto k = (size_t) ((key - kLfoKey) / kLfoParts); return k < model.lfos.size() && model.lfos[k].on ? 1.0f : 0.0f; }
     if (isBusKey (key)) { auto* x = busParam (const_cast<Song&> (model), key); return x != nullptr ? *x : 0.0f; }
     if (int id, k; isSynKey (key) && pluginOf (key, id, k) != nullptr) return k < kPlugKnobs ? model.instruments[(size_t) synInst (key)]->plugV[(size_t) k] : 0.0f;
+    if (const auto q = pointsOf (model.instruments, key)) return (float) pointAt (*model.instruments[(size_t) q.inst], q);
     if (isSynKey (key) && libParam (model, key) != nullptr) return model.instruments[(size_t) synInst (key)]->lib->v[(size_t) libIndex (key)];
     if (isSynKey (key)) { const auto* m = moduleOf (model, key); return m != nullptr ? m->v[(size_t) synKnob (key)] : 0.0f; }
     if (! isFxKey (key)) return model.tracks[(size_t) t].params[(size_t) key];
@@ -338,6 +367,7 @@ Processor::KeyInfo Processor::keyInfo (int, int key) const
     if (isLfoKey (key)) { const int k = (key - kLfoKey) / kLfoParts, part = (key - kLfoKey) % kLfoParts; return { k < (int) model.lfos.size(), "LFO " + juce::String (k + 1) + (part == lfoOn ? " on or off" : part == lfoSpeed ? " speed" : " amount"), part == lfoSpeed ? 0.5f : 1.0f }; }
     if (isBusKey (key)) { if (key == kMasterVolKey) return { true, "Master volume", 0.8f }; if (key == kMasterCodeKey) return { true, "Master code level", 0.8f }; if (const int g = key - kGroupVolKey; g >= 0 && g < kGroups) return { model.groups[(size_t) g].used, model.groups[(size_t) g].name + " volume", 0.8f }; const int r = key - kReturnVolKey; return { r >= 0 && r < kReturns, "Return " + juce::String (r + 1) + " volume", 0.8f }; }
     if (int id, k; const auto* r = pluginOf (key, id, k)) { if (k >= (int) r->knobs.size()) return { false, {}, 0 }; return { true, r->name + " " + r->knobs[(size_t) k].name, 0.5f }; }
+    if (const auto q = pointsOf (model.instruments, key)) { static const char* const n[] = { " start", " end", " loop start", " loop end" }; const auto& x = *model.instruments[(size_t) q.inst]; return { true, x.name + (q.pad >= 0 ? " pad " + juce::String (q.pad + 1) + (x.rack->pads[(size_t) q.pad].name.isNotEmpty() ? " " + x.rack->pads[(size_t) q.pad].name : juce::String()) : juce::String()) + n[q.which], q.which % 2 ? 1.0f : 0.0f }; }
     if (isSynKey (key)) if (const auto* q = libParam (model, key)) return { true, model.instruments[(size_t) synInst (key)]->name + " " + q->label, q->knob (q->reset) };
     if (isSynKey (key))
     {
@@ -352,6 +382,7 @@ Processor::KeyInfo Processor::keyInfo (int, int key) const
 juce::String Processor::keyText (int key, float v) const
 {
     if (int id, k; pluginOf (key, id, k) != nullptr) return plugins.text (id, k, v);
+    if (const auto q = pointsOf (model.instruments, key)) { const auto& x = *model.instruments[(size_t) q.inst]; const auto& s = q.pad >= 0 ? *x.rack->pads[(size_t) q.pad].sample : *x.sample; const double sec = v * s.length() / s.rate; return sec < 1 ? juce::String (juce::roundToInt (sec * 1000)) + " ms" : juce::String (sec, 2) + " s"; }
     if (isSynKey (key)) if (const auto* q = libParam (model, key)) return q->text (v);
     if (isSynKey (key)) { const auto* m = moduleOf (model, key); const auto k = (size_t) synKnob (key); return m != nullptr && k < modSpec (m->type).knobs.size() ? modSpec (m->type).knobs[k].text (v) : juce::String(); }
     if (isLfoKey (key)) { const int part = (key - kLfoKey) % kLfoParts; return part == lfoOn ? juce::String (v >= 0.5f ? "On" : "Off") : part == lfoSpeed ? "x" + juce::String (lfoTimes (v), 2) : juce::String (juce::roundToInt (v * 100)) + "%"; }

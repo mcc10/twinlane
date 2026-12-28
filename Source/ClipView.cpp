@@ -71,7 +71,7 @@ void PatternView::clipUp()
 {
     const auto was = std::exchange (held, {}); auto now = std::exchange (shown, {}); const int g = grip; grip = gBand; repaint();
     if (g == gBand || was.empty()) return; if (! dragMoved) { if (aloneOnUp > 0) clipsOn = { aloneOnUp }; if (dropOnUp && ! was.empty()) { int i = -1; if (gripAt (bandTo, dragTrack, i); i >= 0) clipsOn.erase (p.pattern().tracks[(size_t) dragTrack].clips[(size_t) i].id); } return; }
-    std::set<int> away; if (! (dragCopy && g == gMove)) for (auto& x : was) away.insert (x.clip.id); else for (auto& x : now) x.clip.id = newClipId(); clipsOn.clear(); for (auto& x : now) clipsOn.insert (x.clip.id); put (now, away);
+    std::set<int> away; if (! (dragCopy && g == gMove)) for (auto& x : was) away.insert (x.clip.id); else for (auto& x : now) x.clip.id = newClipId(); clipsOn.clear(); for (auto& x : now) clipsOn.insert (x.clip.id); const int to = now[0].track; put (now, away); if (g == gMove && to != p.ui.track) p.selectTrack (to); // the settings and buttons below follow it
 }
 
 void PatternView::drawClips (juce::Graphics& g, int t, Lay l)

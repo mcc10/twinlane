@@ -22,7 +22,7 @@ struct SampleView : juce::Component, juce::Timer, juce::ScrollBar::Listener
         inB.onClick = [this] { put (wave::fade (*s, b > a ? a : 0, b, true)); }; outB.onClick = [this] { put (wave::fade (*s, a, b > a ? b : s->length(), false)); };
         levelB.onClick = [this] { PopupMenu m; for (int db : { 12, 6, 3, 1, -1, -3, -6, -12 }) m.addItem ((db > 0 ? "+" : "") + String (db) + " dB", [this, db] { if (! s) return; auto [x, y] = part(); put (wave::gain (*s, x, y, juce::Decibels::decibelsToGain ((float) db))); }); m.showMenuAsync (PopupMenu::Options().withTargetComponent (levelB)); };
         monoB.onClick = [this] { PopupMenu m; const char* const n[] = { "Both sides together", "Left side only", "Right side only" }; for (int i = 0; i < 3; ++i) m.addItem (n[i], [this, i] { if (s) put (wave::mono (*s, i)); }); m.showMenuAsync (PopupMenu::Options().withTargetComponent (monoB)); };
-        marksB.onClick = [this] { marksMenu(); }; smoothB.onClick = [this] { smooth(); }; sliceB.onClick = [this] { slice(); }; sendB.onClick = [this] { send(); }; saveB.onClick = [this] { save(); };
+        marksB.onClick = [this] { marksMenu(); }; lfoB.setTooltip ("Move the start, the end or the loop with an LFO. The white lines show where it has them"); lfoB.onClick = [this] { lfoPointsMenu (p, p.ui.inst, pad() ? p.ui.pad : -1, &lfoB); }; smoothB.onClick = [this] { smooth(); }; sliceB.onClick = [this] { slice(); }; sendB.onClick = [this] { send(); }; saveB.onClick = [this] { save(); };
         snapB.onClick = [this] { snap = ! snap; snapB.setToggleState (snap, juce::dontSendNotification); }; allB.onClick = [this] { zoomTo (0, len()); }; plusB.onClick = [this] { zoom (0.5, middle()); }; minusB.onClick = [this] { zoom (2, middle()); };
         undoB.onClick = [this] { p.undo(); }; redoB.onClick = [this] { p.redo(); };
         layerB.onClick = [this] { if (auto* x = pad()) { p.ui.layer = (p.ui.layer + 1) % (1 + (int) x->more.size()); look(); } };
@@ -49,7 +49,7 @@ struct SampleView : juce::Component, juce::Timer, juce::ScrollBar::Listener
             slot = p.ui.inst; padWas = k; layerWas = p.ui.layer;
         }
         const bool on = s != nullptr && len() > 1, sel = on && b > a, isPad = pad() != nullptr;
-        for (auto* c : { &playB, &normB, &levelB, &revB, &monoB, &marksB, &saveB, &allB, &minusB, &plusB }) c->setEnabled (on); for (auto* c : { &trimB, &cutB, &copyB, &quietB, &sendB }) c->setEnabled (sel);
+        for (auto* c : { &playB, &normB, &levelB, &revB, &monoB, &marksB, &lfoB, &saveB, &allB, &minusB, &plusB }) c->setEnabled (on); for (auto* c : { &trimB, &cutB, &copyB, &quietB, &sendB }) c->setEnabled (sel);
         inB.setEnabled (sel || (on && a > 0)); outB.setEnabled (sel || (on && a < len())); pasteB.setEnabled (on && clipboard()); sliceB.setEnabled (on && ! isPad); smoothB.setEnabled (on && loops()); monoB.setVisible (true); if (on) monoB.setEnabled (s->audio.getNumChannels() > 1);
         sendB.setButtonText (isPad ? "To next pad" : "To new slot"); playB.setButtonText (playing ? "Stop" : "Play"); playB.setToggleState (playing, juce::dontSendNotification); layerB.setVisible (isPad && ! pad()->more.empty()); if (isPad) layerB.setButtonText ("Layer " + String (p.ui.layer + 1) + " of " + String (1 + (int) pad()->more.size()));
         bar.setRangeLimits (0, std::max (1, len())); bar.setCurrentRange (from, std::max (1.0, span), juce::dontSendNotification); repaint();
@@ -111,8 +111,10 @@ struct SampleView : juce::Component, juce::Timer, juce::ScrollBar::Listener
     // ---- listening
     void play() { if (playing) return stop(); if (! s) return; const int x = a, y = b > a ? b : len(); if (y - x < 2) return; heardFrom = x; playing = true; p.engine.audition (wave::copy (*s, x, y), looping); began = juce::Time::getMillisecondCounter(); look(); }
     void stop() { playing = false; p.engine.audition (nullptr); repaint(); playB.setButtonText ("Play"); playB.setToggleState (false, juce::dontSendNotification); }
+    int keyOf (int which2) const { return pad() ? padPointKey (p.ui.inst, p.ui.pad, which2) : pointKey (p.ui.inst, which2); }
     void timerCallback() override
     {
+        { std::array<double, 4> now { -1, -1, -1, -1 }; if (s && inst()) for (int k = 0; k < (pad() ? 2 : 4); ++k) now[(size_t) k] = p.pointNow (keyOf (k)); if (now != now4) { now4 = now; repaint(); } }
         if (playing) { if (! p.engine.auditioning && juce::Time::getMillisecondCounter() - began > 250) playing = false; look(); }
         else if (current() != s || p.ui.inst != slot || (pad() ? p.ui.pad : -1) != padWas || p.ui.layer != layerWas || inst() != seen || said.isNotEmpty()) look();
         seen = inst(); if (said.isNotEmpty() && juce::Time::getMillisecondCounter() - saidAt > 3000) { said = {}; repaint(); }
@@ -165,7 +167,7 @@ struct SampleView : juce::Component, juce::Timer, juce::ScrollBar::Listener
             }
         }
         if (! x) for (size_t q = 1; q < i->slices.size(); ++q) { g.setColour (col::text.withAlpha (0.7f)); const auto sx = (float) xOf (i->slices[q]); g.drawVerticalLine ((int) sx, (float) view.getY(), (float) view.getBottom()); g.setFont (sans (11)); g.drawText (String ((int) q + 1), (int) sx + 3, view.getY() + 2, 30, 12, juce::Justification::centredLeft); }
-        const auto all = flags(); if (all.size() > 1) { g.setColour (col::bg.withAlpha (0.65f)); const float l = (float) xOf (all[0].at * n), r = (float) xOf (all[1].at * n); if (l > (float) view.getX()) g.fillRect ((float) view.getX(), (float) view.getY(), l - (float) view.getX(), (float) view.getHeight()); if (r < (float) view.getRight()) g.fillRect (r, (float) view.getY(), (float) view.getRight() - r, (float) view.getHeight()); } // what is not heard is dimmed
+        const auto all = flags(); for (auto& f : all) if (now4[(size_t) f.what] >= 0) { const float mx = (float) xOf (now4[(size_t) f.what] * n); g.setColour (juce::Colours::white); g.fillRect (mx - 1, (float) strip.getY(), 2.0f, (float) (view.getBottom() - strip.getY())); } if (all.size() > 1) { g.setColour (col::bg.withAlpha (0.65f)); const float l = (float) xOf (all[0].at * n), r = (float) xOf (all[1].at * n); if (l > (float) view.getX()) g.fillRect ((float) view.getX(), (float) view.getY(), l - (float) view.getX(), (float) view.getHeight()); if (r < (float) view.getRight()) g.fillRect (r, (float) view.getY(), (float) view.getRight() - r, (float) view.getHeight()); } // what is not heard is dimmed
         for (auto& f : all) { auto box = flagBox (f); g.setColour (f.c); g.fillRect (box); g.fillRect (f.what % 2 ? box.getRight() - 1 : box.getX(), box.getY(), 1, view.getBottom() - box.getY()); g.setColour (col::bg); g.setFont (sans (12, true)); g.drawText (f.name, box, juce::Justification::centred); }
         g.setColour (juce::Colours::white); if (b <= a) g.fillRect ((float) xOf (a), (float) view.getY(), 1.0f, (float) view.getHeight());
         if (playing) { g.setColour (col::number); g.fillRect ((float) xOf (heardFrom + p.engine.auditionAt.load()), (float) view.getY(), 2.0f, (float) view.getHeight()); }
@@ -175,7 +177,7 @@ struct SampleView : juce::Component, juce::Timer, juce::ScrollBar::Listener
     {
         auto r = getLocalBounds().reduced (8); title = r.removeFromTop (24); layerB.setBounds (title.removeFromRight (110)); if (! layerB.isVisible()) title = title.withRight (r.getRight()); r.removeFromTop (4);
         auto row = [&] (std::initializer_list<Btn*> v) { auto q = r.removeFromTop (27); r.removeFromTop (4); int n = (int) v.size(); for (auto* x : v) { x->setBounds (q.removeFromLeft ((q.getWidth() - 4 * (n - 1)) / n)); q.removeFromLeft (4); --n; } };
-        row ({ &playB, &loopB, &trimB, &cutB, &copyB, &pasteB, &quietB, &undoB, &redoB }); row ({ &inB, &outB, &normB, &levelB, &revB, &monoB, &sendB, &saveB }); row ({ &marksB, &smoothB, &sliceB, &snapB, &minusB, &plusB, &allB });
+        row ({ &playB, &loopB, &trimB, &cutB, &copyB, &pasteB, &quietB, &undoB, &redoB }); row ({ &inB, &outB, &normB, &levelB, &revB, &monoB, &sendB, &saveB }); row ({ &marksB, &lfoB, &smoothB, &sliceB, &snapB, &minusB, &plusB, &allB });
         r.removeFromTop (2); bar.setBounds (r.removeFromBottom (14)); r.removeFromBottom (3); strip = r.removeFromTop (34); view = r;
     }
 
@@ -183,7 +185,7 @@ struct SampleView : juce::Component, juce::Timer, juce::ScrollBar::Listener
     void mouseDown (const juce::MouseEvent& e) override
     {
         grabKeyboardFocus(); hold = none; if (! s || e.y < strip.getY() || e.y > view.getBottom()) return; const auto v = flags();
-        for (auto f = v.rbegin(); f != v.rend(); ++f) if (flagBox (*f).contains (e.getPosition())) { hold = flag; which = f->what; p.pushUndo(); return; }
+        for (auto f = v.rbegin(); f != v.rend(); ++f) if (flagBox (*f).contains (e.getPosition())) { if (p.linkLfo >= 0) { p.addLfoTarget (std::exchange (p.linkLfo, -1), p.ui.track, keyOf (f->what)); p.sendChangeMessage(); return; } if (e.mods.isAltDown()) { lfoPointsMenu (p, p.ui.inst, pad() ? p.ui.pad : -1, &lfoB); return; } hold = flag; which = f->what; p.touch (p.ui.track, keyOf (which), true); return; }
         if (! view.contains (e.getPosition())) return; const int at = near (frameAt (e.x));
         if (e.mods.isShiftDown()) { anchor = std::abs (at - a) < std::abs (at - b) ? b : a; hold = select; mouseDrag (e); return; }
         if (b > a) { if (std::abs (e.x - xOf (a)) < 5) { anchor = b; hold = select; return; } if (std::abs (e.x - xOf (b)) < 5) { anchor = a; hold = select; return; } } // an edge of the selection
@@ -194,10 +196,9 @@ struct SampleView : juce::Component, juce::Timer, juce::ScrollBar::Listener
         if (hold == none || ! s) return; if (e.x < view.getX()) from = std::max (0.0, from - span * 0.02); else if (e.x > view.getRight()) from = juce::jlimit (0.0, std::max (0.0, len() - span), from + span * 0.02);
         const int at = near (frameAt (juce::jlimit (view.getX(), view.getRight(), e.x)));
         if (hold == select) { a = std::min (anchor, at); b = std::max (anchor, at); return look(); }
-        const double x = (double) at / len(), gap = 64.0 / len(); const auto k = (size_t) p.ui.pad; auto set = [&] (double& lo, double& hi, bool first) { if (first) lo = juce::jlimit (0.0, std::max (0.0, hi - gap), x); else hi = juce::jlimit (std::min (1.0, lo + gap), 1.0, x); };
-        change ([&] (Instrument& i) { if (i.rack) { auto r = std::make_shared<Rack> (*i.rack); set (r->pads[k].start, r->pads[k].end, which == 0); i.rack = r; } else if (which < 2) set (i.start, i.end, which == 0); else set (i.loopStart, i.loopEnd, which == 2); }, false); look();
+        p.setParam (p.ui.track, keyOf (which), (float) ((double) at / len())); look();
     }
-    void mouseUp (const juce::MouseEvent&) override { hold = none; }
+    void mouseUp (const juce::MouseEvent&) override { if (hold == flag) p.touch (p.ui.track, keyOf (which), false); hold = none; }
     void mouseMove (const juce::MouseEvent& e) override
     {
         bool edge = b > a && view.contains (e.getPosition()) && (std::abs (e.x - xOf (a)) < 5 || std::abs (e.x - xOf (b)) < 5); for (auto& f : flags()) edge = edge || flagBox (f).contains (e.getPosition()); setMouseCursor (edge ? juce::MouseCursor::LeftRightResizeCursor : view.contains (e.getPosition()) ? juce::MouseCursor::IBeamCursor : juce::MouseCursor::NormalCursor);
@@ -219,9 +220,9 @@ struct SampleView : juce::Component, juce::Timer, juce::ScrollBar::Listener
         else if (c == '+' || c == '=' || c == K::numberPadAdd) zoom (0.5, middle()); else if (c == '-' || c == K::numberPadSubtract) zoom (2, middle()); else return false; return true;
     }
 
-    enum { none, select, flag }; Processor& p; SamplePtr s; const Instrument* seen = nullptr; int slot = -2, padWas = -2, layerWas = 0, a = 0, b = 0, anchor = 0, hold = none, which = 0, heardFrom = 0; double from = 0, span = 0; bool snap = true, looping = false, playing = false; juce::uint32 began = 0, saidAt = 0; String said;
+    std::array<double, 4> now4 { -1, -1, -1, -1 }; enum { none, select, flag }; Processor& p; SamplePtr s; const Instrument* seen = nullptr; int slot = -2, padWas = -2, layerWas = 0, a = 0, b = 0, anchor = 0, hold = none, which = 0, heardFrom = 0; double from = 0, span = 0; bool snap = true, looping = false, playing = false; juce::uint32 began = 0, saidAt = 0; String said;
     std::vector<float> low[2], high[2]; Rectangle<int> title, strip, view; juce::ScrollBar bar { false }; std::unique_ptr<juce::FileChooser> chooser;
-    Btn playB { "Play", col::play }, loopB { "Repeat" }, trimB { "Trim" }, cutB { "Cut" }, copyB { "Copy" }, pasteB { "Paste" }, quietB { "Silence" }, undoB { "Undo" }, redoB { "Redo" }, inB { "Fade in" }, outB { "Fade out" }, normB { "Normalise" }, levelB { "Level" }, revB { "Reverse" }, monoB { "Mono" }, sendB { "To new slot" }, saveB { "Save WAV" }, marksB { "Start, end, loop" }, smoothB { "Smooth loop" }, sliceB { "Slice here" }, snapB { "Snap to zero" }, minusB { "Zoom out" }, plusB { "Zoom in" }, allB { "See all" }, layerB { "" };
+    Btn playB { "Play", col::play }, loopB { "Repeat" }, trimB { "Trim" }, cutB { "Cut" }, copyB { "Copy" }, pasteB { "Paste" }, quietB { "Silence" }, undoB { "Undo" }, redoB { "Redo" }, inB { "Fade in" }, outB { "Fade out" }, normB { "Normalise" }, levelB { "Level" }, revB { "Reverse" }, monoB { "Mono" }, sendB { "To new slot" }, saveB { "Save WAV" }, marksB { "Start, end, loop" }, lfoB { "LFO", col::fx }, smoothB { "Smooth loop" }, sliceB { "Slice here" }, snapB { "Snap to zero" }, minusB { "Zoom out" }, plusB { "Zoom in" }, allB { "See all" }, layerB { "" };
 };
 juce::Component* makeSampleView (Processor& p) { return new SampleView (p); }
 void editSample (Processor& p, int layer) { p.ui.layer = layer; p.ui.keepLayer = true; openWindow (p, sampleWindow); }

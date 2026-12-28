@@ -45,7 +45,7 @@ public:
     void setParam (int track, int key, float value);
     float getParam (int track, int key) const;
     struct KeyInfo { bool exists; juce::String name; float reset; };
-    KeyInfo keyInfo (int track, int key) const; bool shown (int busKey, float& now) const; bool lfoAt (int track, int key, float& now) const; // does an LFO drive it, and where has it put it
+    KeyInfo keyInfo (int track, int key) const; double pointNow (int key) const; /* where automation and the LFOs have a sample's start, end or loop just now; less than 0: where it was put */ enum { pntStart, pntEnd, pntBoth, pntLoopStart, pntLoopEnd, pntLoop }; bool pointsMoved (int lfo, int inst, int pad, int what) const; void movePoints (int lfo, int inst, int pad, int what); std::function<void()> openLfo; bool shown (int busKey, float& now) const; bool lfoAt (int track, int key, float& now) const; // does an LFO drive it, and where has it put it
     juce::String keyText (int key, float value) const;
     int  addEffect (int track, int chain, int type, int at = -1, bool undoable = true); // returns the slot id
     void removeEffect (int id);
@@ -108,7 +108,7 @@ public:
     int songsOpened = 0; // counts up with each song, so windows know to look again
     std::shared_ptr<int> living = std::make_shared<int> (0); // gone once the program closes, for calls that come later
     int lfoSel = 0, linkLfo = -1;                // the LFO shown, and the one waiting for a control to move
-    int newLfo(); void addLfoTarget (int lfo, int track, int key); juce::String whereIs (int track, int key) const; // whereIs: the name of the lane or chain a control is on
+    int newLfo (const juce::String& shape = {}); void addLfoTarget (int lfo, int track, int key); juce::String whereIs (int track, int key) const; // whereIs: the name of the lane or chain a control is on
     int learnTrack = -2, learnParam = 0;         // waiting for a MIDI controller
 
     tl::Engine engine;

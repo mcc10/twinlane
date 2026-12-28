@@ -175,7 +175,9 @@ private:
         double pos = 0, inc = 1, start = 0, end = 0, ls = 0, le = 0;
         float gain = 1, env = 0, fade = 1; const ColMod* mod = nullptr; float was = 1; // was: the level its commands gave it a moment ago
         juce::int64 age = 0; Shape shape;
+        int from = -1; bool points = false, moved = false, entered = false; double ghost = 0; int ghostLeft = 0, ghostLen = 1, ghostDir = 1; // from: its instrument. points: its start, end and loop can be moved while it sounds; moved: they have been. entered: it has reached its loop. ghost: what it leaves behind when it jumps, fading
     };
+    const PatternTrack* firePt = nullptr; double fireLine = -1; /* where the track is while it starts notes */ void placePoints (int track, Voice&, const PatternTrack&, double line, bool first) const;
     using Event = NoteMsg; // see NoteFx.h
     struct Split { juce::int64 time; double line; int pattern; };
     struct Tail { bool on = false, dying = false; Clip clip; double line = 0; float fade = 1; }; // a clip still sounding after its pattern ended
