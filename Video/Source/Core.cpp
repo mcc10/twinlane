@@ -106,6 +106,7 @@ struct Clip::Bank
 };
 double Clip::lfoTurns (size_t n, double beat) const { Bank b (*this, nullptr); b.go (beat); return n < b.n ? b.turns[n] : 0; }
 static float moved2 (int p, float v) { const auto& n = info (p); if (p == pSynHue) return v - std::floor (v); if (p == pHue) return v > 180 ? v - 360 : v < -180 ? v + 360 : v; return juce::jlimit (n.lo, n.hi, v); }
+float Clip::sway (int p, double beat, const Follow* f) const { if (! moved (p)) return 0; Bank b (*this, f); b.go (beat); return b.on (p, 0) * (info (p).hi - info (p).lo) * 0.5f; }
 float Clip::at (int p, double beat, const Follow* f) const { const float v = base (p, beat); if (! moved (p)) return v; Bank b (*this, f); b.go (beat); return moved2 (p, v + b.on (p, 0) * (info (p).hi - info (p).lo) * 0.5f); }
 String Clip::targetId (int t) { return t < 0 ? String ("none") : t < kParams ? String (info (t).id) : "lfo" + String ((t - kParams) / 2 + 1) + ((t - kParams) & 1 ? "speed" : "amount"); }
 String Clip::targetName (int t) { return t < 0 ? String ("Nothing") : t < kParams ? String (info (t).name) : "LFO " + String ((t - kParams) / 2 + 1) + ((t - kParams) & 1 ? " speed" : " amount"); }
@@ -149,7 +150,7 @@ double Project::source (const Clip& c, double beat) const
     double s = c.in + (c.follow ? (beat - c.start) * c.spb : secAt (beat) - secAt (c.start)) * c.speed; if (c.media <= 0) return std::max (0.0, s);
     if (c.loop) { s = std::fmod (s, c.media); return s < 0 ? s + c.media : s; } return s < 0 ? -1 : s >= c.media ? (c.picture() && s < c.media + 0.1 ? c.media - 0.001 : -1) : s;
 }
-Clip* Project::find (int id) { for (auto& t : tracks) for (auto& c : t.clips) if (c.id == id) return &c; return nullptr; }
+Clip* Project::find (int id) { if (id < 0) { for (auto& t : tracks) if (t.id == -id) return &t.moves; return nullptr; } for (auto& t : tracks) for (auto& c : t.clips) if (c.id == id) return &c; return nullptr; }
 int Project::trackOf (int id) const { for (size_t i = 0; i < tracks.size(); ++i) for (auto& c : tracks[i].clips) if (c.id == id) return (int) i; return -1; }
 bool Project::shown (const Track& t) const { bool solo = false; for (auto& x : tracks) solo |= x.solo; return ! t.mute && (! solo || t.solo); }
 Clip& Project::add (int t, Clip c) { if (c.id == 0) c.id = newId(); auto& v = tracks[(size_t) t].clips; v.push_back (std::move (c)); return v.back(); }
@@ -157,7 +158,7 @@ std::vector<int> Project::visibleBetween (const std::vector<int>& l) const { std
 void Project::unbounce (int id) // the layers as they were before the bounce, each where it is now
 {
     const int at = trackOf (id); if (at < 0) return; const auto old = find (id)->origin; Project was; if (! fromXml (old, was)) return; auto& v = tracks[(size_t) at].clips; v.erase (std::remove_if (v.begin(), v.end(), [id] (auto& c) { return c.id == id; }), v.end()); int place = at;
-    for (auto& t : was.tracks) { int to = -1; for (int i = 0; i < (int) tracks.size(); ++i) if (tracks[(size_t) i].id == t.id) to = i; if (to < 0) { Track n; n.id = t.id; to = std::min (place + 1, (int) tracks.size()); tracks.insert (tracks.begin() + to, n); } auto& now = tracks[(size_t) to]; now.name = t.name; if (now.clips.empty()) { now.opacity = t.opacity; now.blend = t.blend; now.tint = t.tint; now.tintBy = t.tintBy; now.mute = t.mute; } for (auto c : t.clips) { if (find (c.id)) c.id = newId(); nextId = std::max (nextId, c.id + 1); now.clips.push_back (std::move (c)); } place = to; }
+    for (auto& t : was.tracks) { int to = -1; for (int i = 0; i < (int) tracks.size(); ++i) if (tracks[(size_t) i].id == t.id) to = i; if (to < 0) { Track n; n.id = t.id; to = std::min (place + 1, (int) tracks.size()); tracks.insert (tracks.begin() + to, n); } auto& now = tracks[(size_t) to]; now.name = t.name; if (now.clips.empty()) { now.opacity = t.opacity; now.blend = t.blend; now.tint = t.tint; now.tintBy = t.tintBy; now.mute = t.mute; now.moves.lfos = t.moves.lfos; } for (auto c : t.clips) { if (find (c.id)) c.id = newId(); nextId = std::max (nextId, c.id + 1); now.clips.push_back (std::move (c)); } place = to; }
 }
 int Project::freeTrack (double a, double b, const String& name)
 {
@@ -177,20 +178,22 @@ const std::array<float, 16>* SynthTake::knobsAt (double b) const
 // ---------------------------------------------------------------- saving
 static String hex (juce::uint32 c) { return juce::String::toHexString ((int) c); }
 static juce::uint32 unhex (const juce::XmlElement& e, const char* n, juce::uint32 other) { return e.hasAttribute (n) ? (juce::uint32) e.getStringAttribute (n).getHexValue32() : other; }
+static void putLfos (juce::XmlElement& e, const Clip& c) { for (auto& l : c.lfos) { auto* u = e.createNewChildElement ("LFO"); u->setAttribute ("target", Clip::targetId (l.target)); u->setAttribute ("wave", l.wave); u->setAttribute ("amount", l.amount); u->setAttribute ("beats", l.beats); u->setAttribute ("phase", l.phase); } }
+static void getLfos (const juce::XmlElement& e, Clip& c) { auto num = [] (double v, double lo, double hi, double other) { return std::isfinite (v) ? juce::jlimit (lo, hi, v) : other; }; for (auto* u : e.getChildWithTagNameIterator ("LFO")) if (c.lfos.size() < Clip::kMostLfos) c.lfos.push_back ({ Clip::targetFrom (u->getStringAttribute ("target")), juce::jlimit (0, kSources - 1, u->getIntAttribute ("wave")), (float) num (u->getDoubleAttribute ("amount"), -1, 1, 0), (float) num (u->getDoubleAttribute ("beats", 4), 0.05, 1024, 4), (float) num (u->getDoubleAttribute ("phase"), 0, 1, 0) }); }
 String Project::toXml() const
 {
     juce::XmlElement x ("TWINLANEVIDEO"); x.setAttribute ("version", 1); x.setAttribute ("bpm", bpm); x.setAttribute ("w", w); x.setAttribute ("h", h); x.setAttribute ("fps", fps); x.setAttribute ("next", nextId);
     if (! timing.empty()) { String s; for (auto& t : timing) s << String (t.first, 6) << "," << String (t.second, 6) << " "; x.setAttribute ("timing", s.trim()); }
     for (auto& t : tracks)
     {
-        auto* e = x.createNewChildElement ("TRACK"); e->setAttribute ("id", t.id); e->setAttribute ("name", t.name); e->setAttribute ("mute", t.mute); e->setAttribute ("solo", t.solo); e->setAttribute ("opacity", t.opacity); e->setAttribute ("tintBy", t.tintBy); e->setAttribute ("tint", hex (t.tint)); e->setAttribute ("blend", t.blend);
+        auto* e = x.createNewChildElement ("TRACK"); e->setAttribute ("id", t.id); e->setAttribute ("name", t.name); e->setAttribute ("mute", t.mute); e->setAttribute ("solo", t.solo); e->setAttribute ("opacity", t.opacity); e->setAttribute ("tintBy", t.tintBy); e->setAttribute ("tint", hex (t.tint)); e->setAttribute ("blend", t.blend); putLfos (*e, t.moves);
         for (auto& c : t.clips)
         {
             auto* k = e->createNewChildElement ("CLIP"); k->setAttribute ("id", c.id); k->setAttribute ("kind", (int) c.kind); k->setAttribute ("name", c.name); if (c.file.isNotEmpty()) k->setAttribute ("file", c.file); if (c.matte.isNotEmpty()) k->setAttribute ("matte", c.matte); if (c.origin.isNotEmpty()) k->createNewChildElement ("ORIGIN")->addTextElement (c.origin); k->setAttribute ("start", c.start); k->setAttribute ("len", c.len); k->setAttribute ("in", c.in); k->setAttribute ("speed", c.speed); k->setAttribute ("spb", c.spb); k->setAttribute ("media", c.media);
             k->setAttribute ("fadeIn", c.fadeIn); k->setAttribute ("fadeOut", c.fadeOut); k->setAttribute ("follow", c.follow); k->setAttribute ("loop", c.loop); k->setAttribute ("fill", c.fill); k->setAttribute ("guide", c.guide); k->setAttribute ("band", c.band); k->setAttribute ("colour", hex (c.colour)); k->setAttribute ("tint", hex (c.tint)); k->setAttribute ("key", hex (c.key));
             if (c.kind == kText) { k->setAttribute ("font", c.font); k->setAttribute ("bold", c.bold); k->setAttribute ("italic", c.italic); k->setAttribute ("align", c.align); k->createNewChildElement ("TEXT")->addTextElement (c.text); } if (c.kind == kSynth) { k->setAttribute ("shape", c.shape); k->setAttribute ("source", c.source); }
             for (int p = 0; p < kParams; ++p) if (c.v[(size_t) p] != info (p).def) k->setAttribute (String ("p_") + info (p).id, c.v[(size_t) p]);
-            for (auto& l : c.lfos) { auto* u = k->createNewChildElement ("LFO"); u->setAttribute ("target", Clip::targetId (l.target)); u->setAttribute ("wave", l.wave); u->setAttribute ("amount", l.amount); u->setAttribute ("beats", l.beats); u->setAttribute ("phase", l.phase); }
+            putLfos (*k, c);
             for (auto& [p, q] : c.curves) { String s; for (auto& a : q) s << String (a.beat, 5) << "," << String (a.v, 5) << "," << a.kind << " "; auto* u = k->createNewChildElement ("CURVE"); u->setAttribute ("p", info (p).id); u->setAttribute ("points", s.trim()); }
         }
     }
@@ -206,14 +209,14 @@ bool Project::fromXml (const String& s, Project& p)
     for (auto& t : juce::StringArray::fromTokens (x->getStringAttribute ("timing"), " ", "")) if (t.containsChar (',')) { const double b = t.upToFirstOccurrenceOf (",", false, false).getDoubleValue(), q = t.fromFirstOccurrenceOf (",", false, false).getDoubleValue(); if (o.timing.empty() || (b > o.timing.back().first && q > o.timing.back().second)) o.timing.push_back ({ b, q }); }
     for (auto* e : x->getChildWithTagNameIterator ("TRACK"))
     {
-        Track t; t.id = e->getIntAttribute ("id"); t.name = e->getStringAttribute ("name"); t.mute = e->getBoolAttribute ("mute"); t.solo = e->getBoolAttribute ("solo"); t.opacity = (float) num (e->getDoubleAttribute ("opacity", 1), 0, 1, 1); t.tintBy = (float) num (e->getDoubleAttribute ("tintBy"), 0, 1, 0); t.tint = unhex (*e, "tint", t.tint); t.blend = juce::jlimit (0, kBlends - 1, e->getIntAttribute ("blend"));
+        Track t; t.id = e->getIntAttribute ("id"); t.name = e->getStringAttribute ("name"); t.mute = e->getBoolAttribute ("mute"); t.solo = e->getBoolAttribute ("solo"); t.opacity = (float) num (e->getDoubleAttribute ("opacity", 1), 0, 1, 1); t.tintBy = (float) num (e->getDoubleAttribute ("tintBy"), 0, 1, 0); t.tint = unhex (*e, "tint", t.tint); t.blend = juce::jlimit (0, kBlends - 1, e->getIntAttribute ("blend")); getLfos (*e, t.moves);
         for (auto* k : e->getChildWithTagNameIterator ("CLIP"))
         {
             Clip c; c.id = k->getIntAttribute ("id"); c.kind = (Kind) juce::jlimit (0, (int) kCamera, k->getIntAttribute ("kind")); c.name = k->getStringAttribute ("name"); c.file = k->getStringAttribute ("file"); c.matte = k->getStringAttribute ("matte"); if (auto* q = k->getChildByName ("ORIGIN")) c.origin = q->getAllSubText(); c.start = num (k->getDoubleAttribute ("start"), 0, 1.0e6, 0); c.len = num (k->getDoubleAttribute ("len", 16), 0.01, 1.0e6, 16); c.in = num (k->getDoubleAttribute ("in"), 0, 1.0e7, 0); c.speed = num (k->getDoubleAttribute ("speed", 1), -16, 16, 1); c.spb = num (k->getDoubleAttribute ("spb", 0.5), 0.01, 60, 0.5); c.media = num (k->getDoubleAttribute ("media"), 0, 1.0e7, 0);
             c.fadeIn = num (k->getDoubleAttribute ("fadeIn"), 0, c.len, 0); c.fadeOut = num (k->getDoubleAttribute ("fadeOut"), 0, c.len, 0); c.follow = k->getBoolAttribute ("follow"); c.loop = k->getBoolAttribute ("loop"); c.fill = k->getBoolAttribute ("fill"); c.guide = k->getBoolAttribute ("guide"); c.band = juce::jlimit (0, 3, k->getIntAttribute ("band", 1)); c.colour = unhex (*k, "colour", c.colour); c.tint = unhex (*k, "tint", c.tint); c.key = unhex (*k, "key", c.key);
             c.font = k->getStringAttribute ("font"); c.bold = k->getBoolAttribute ("bold", true); c.italic = k->getBoolAttribute ("italic"); c.align = juce::jlimit (0, 2, k->getIntAttribute ("align", 1)); if (auto* q = k->getChildByName ("TEXT")) c.text = q->getAllSubText(); c.shape = juce::jlimit (0, kShapes - 1, k->getIntAttribute ("shape", sPlasma)); c.source = juce::jlimit (0, 8, k->getIntAttribute ("source"));
             for (int i = 0; i < kParams; ++i) { const auto& n = info (i); c.v[(size_t) i] = (float) num (k->getDoubleAttribute (String ("p_") + n.id, n.def), n.lo, n.hi, n.def); }
-            for (auto* u : k->getChildWithTagNameIterator ("LFO")) if (c.lfos.size() < Clip::kMostLfos) c.lfos.push_back ({ Clip::targetFrom (u->getStringAttribute ("target")), juce::jlimit (0, kSources - 1, u->getIntAttribute ("wave")), (float) num (u->getDoubleAttribute ("amount"), -1, 1, 0), (float) num (u->getDoubleAttribute ("beats", 4), 0.05, 1024, 4), (float) num (u->getDoubleAttribute ("phase"), 0, 1, 0) });
+            getLfos (*k, c);
             for (auto* u : k->getChildWithTagNameIterator ("CURVE")) for (int i = 0; i < kParams; ++i) if (u->getStringAttribute ("p") == info (i).id)
             {
                 Curve q; for (auto& t2 : juce::StringArray::fromTokens (u->getStringAttribute ("points"), " ", "")) { const auto f = juce::StringArray::fromTokens (t2, ",", ""); if (f.size() == 3) q.push_back ({ num (f[0].getDoubleValue(), -1.0e6, 1.0e6, 0), (float) num (f[1].getDoubleValue(), info (i).lo, info (i).hi, info (i).def), juce::jlimit (0, 2, f[2].getIntValue()) }); }

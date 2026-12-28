@@ -33,7 +33,7 @@ Hold the mouse over any setting for a moment to see what it does.
 - **M** hides a layer and **S** shows it alone.
 - Drag **Opacity** to see through it. Double-click it for 100%.
 - The next button is the **blend**. Screen and Add keep the light parts and suit bright shapes on black. Multiply keeps the dark parts. Difference turns colours over.
-- The round dot gives the whole layer a colour. Right-click the layer for how much, and to move or delete it. Double-click its name to change it.
+- Click the layer's name for all its settings, with LFOs. The round dot gives the whole layer a colour. Right-click the layer for how much, and to move or delete it. Double-click its name to change it.
 
 ## In the picture
 Drag moves the chosen clip, the wheel sizes it, and a double-click fills the screen.
@@ -70,6 +70,13 @@ An LFO moves a setting up and down by itself, in time with the beat. A track in 
 6. **Starts at** shifts it, so that two LFOs do not move together.
 
 The green line in a setting's bar shows where it is at this moment. A clip can have six LFOs. They work on every kind of picture, not only on the synth, and they add to automation.
+
+## On a whole layer
+Click a layer's **name**. Its settings appear on the right, with LFOs of their own for its **Opacity** and **Tint**. They move everything on the layer together.
+
+- A layer that flashes with the kick: put Twinlane Video Follow on the kick's track, set the layer's Opacity to 0%, and add an LFO with **Track A loudness** and Amount 100%.
+- Two layers that take turns: the same LFO on both, one with Amount 100% and one with -100%, and both at Opacity 50%.
+- An LFO moves both ways from where the setting is. At Opacity 100% you only see it go down.
 
 ## LFOs that move each other
 **Moves** can also be another LFO's **amount** or **speed**.

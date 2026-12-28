@@ -75,7 +75,7 @@ struct Clip
     double fadeIn = 0, fadeOut = 0; String matte, origin; /* of a bounce: the file that says what is see-through, and the layers it was made from */ bool follow = false, loop = false, fill = false, bold = true, italic = false, guide = false; // follow: speed goes with the tempo. guide: the song itself, silent inside Twinlane
     int align = 1, shape = sPlasma, source = 0, band = 1; juce::uint32 colour = 0xffffffff, tint = 0xff4d8dff, key = 0xff00c040;
     std::array<float, kParams> v; std::map<int, Curve> curves; std::vector<Lfo> lfos; static constexpr size_t kMostLfos = 6; void dropLfo (size_t n); static String targetId (int target), targetName (int target); static int targetFrom (const String& id); static bool canFollow (int target) { return target != pRate && target != pSound && ! (target >= kParams && ((target - kParams) & 1)); } // these have to be the same every time, whatever was heard
-    struct Bank; double lfoTurns (size_t n, double beat) const; // where LFO n is, in turns
+    struct Bank; double lfoTurns (size_t n, double beat) const; float sway (int p, double beat, const Follow*) const; // sway: what its LFOs add, before any limit. // where LFO n is, in turns
    
     Clip();
     double end() const { return start + len; } bool covers (double b) const { return b >= start && b < end(); }
@@ -86,7 +86,8 @@ struct Clip
     bool picture() const { return kind != kAudio; } bool sounds() const { return kind == kAudio || kind == kVideo; }
     bool has (int p) const;
 };
-struct Track { int id = 0; String name; bool mute = false, solo = false; float opacity = 1, tintBy = 0; juce::uint32 tint = 0xff4d8dff; int blend = bNormal; std::vector<Clip> clips; };
+struct Track { int id = 0; String name; bool mute = false, solo = false; float opacity = 1, tintBy = 0; juce::uint32 tint = 0xff4d8dff; int blend = bNormal; std::vector<Clip> clips; Clip moves; /* only its LFOs are used: they move the layer's opacity and tint. Project::find gives it for the layer's id with a minus */
+    float opacityAt (double beat, const Follow* f) const { return moves.lfos.empty() ? opacity : juce::jlimit (0.0f, 1.0f, opacity + moves.sway (pOpacity, beat, f)); } float tintAt (double beat, const Follow* f) const { return moves.lfos.empty() ? tintBy : juce::jlimit (0.0f, 1.0f, tintBy + moves.sway (pTint, beat, f)); } };
 
 // ---------------------------------------------------------------- the video synth, as the numbers it is drawn from
 struct SynthState

@@ -21,7 +21,7 @@ Hearing Ears::hear() const
 
 std::shared_ptr<const Mix> Mix::make (ProjectPtr p, const std::map<String, SoundPtr>& have)
 {
-    auto m = std::make_shared<Mix>(); for (auto& t : p->tracks) if (p->shown (t)) for (auto& c : t.clips) if (c.sounds()) if (const auto i = have.find (c.file); i != have.end() && i->second) m->items.push_back ({ i->second, c, t.opacity > 0 ? 1.0f : 0.0f }); m->p = std::move (p); return m;
+    auto m = std::make_shared<Mix>(); for (auto& t : p->tracks) if (p->shown (t)) for (auto& c : t.clips) if (c.sounds()) if (const auto i = have.find (c.file); i != have.end() && i->second) m->items.push_back ({ i->second, c, t.opacity > 0 || ! t.moves.lfos.empty() ? 1.0f : 0.0f }); m->p = std::move (p); return m;
 }
 void Mix::add (double b0, double b1, float* l, float* r, int n, double, bool guides) const
 {

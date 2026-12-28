@@ -21,7 +21,7 @@ struct Timeline : juce::Component
     static constexpr int kHead = 216, kRuler = 24; std::function<void (double, int)> onImport; std::function<void (int)> onBounce;
 private:
     enum What { nothing, ruler, moveClip, left, right, fadeL, fadeR, point, trackOpacity }; float xOf (double b) const { return (float) (kHead + (b - p.ui.from) * p.ui.zoom); } int high (int t) const, topOf (int t) const; juce::Rectangle<float> boxOf (const Project&, const Clip&, int t) const; What hit (juce::Point<int>, int& id, int& key) const; bool curveShown (const Clip&) const; float yOf (const Clip&, juce::Rectangle<float>, float v) const; void paintClip (juce::Graphics&, const Project&, const Clip&, int t); void zoomAt (int x, double by);
-    VideoProcessor& p; What what = nothing; int id = 0, key = 0, track = 0; bool first = true; Clip was; double grab = 0; std::array<juce::Rectangle<int>, 5> headBoxes (int t) const; // name, mute, solo, opacity, blend; the swatch is in blend
+    FollowLink followLink; VideoProcessor& p; What what = nothing; int id = 0, key = 0, track = 0; bool first = true; Clip was; double grab = 0; std::array<juce::Rectangle<int>, 5> headBoxes (int t) const; // name, mute, solo, opacity, blend; the swatch is in blend
     juce::Rectangle<int> swatch (int t) const;
 };
 struct CameraPanel : juce::Component, juce::Timer // the phones on this network
