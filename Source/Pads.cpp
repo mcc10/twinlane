@@ -1,4 +1,5 @@
 #include "Editor.h"
+#include "Carry.h"
 #include "Plugins.h"
 #include "Patch.h"
 #include "Kits.h"
@@ -123,13 +124,23 @@ void PadsView::mouseDown (const juce::MouseEvent& e)
     if (keysOn()) playKeys (true); const auto c = cell (k % 16); play (k, 127 - 87 * (e.y - c.getY()) / c.getHeight()); refresh(); // harder towards the top
 }
 void PadsView::mouseUp (const juce::MouseEvent&) { play (-1, 0); }
+void PadsView::mouseDrag (const juce::MouseEvent& e)
+{
+    if (e.mods.isPopupMenu() || matching >= 0 || e.getDistanceFromDragStart() < 10) return; const int k = padAt (e.getMouseDownPosition()); const auto* r = rack(); if (k < 0 || ! r || ! r->pads[(size_t) k].sounds()) return;
+    play (-1, 0); const auto& x = r->pads[(size_t) k]; carry::start (*this, carry::pad (p.ui.inst, k), padName (k) + "  " + (x.name.isNotEmpty() ? x.name : String ("sound")));
+}
+void PadsView::itemDropped (const SourceDetails& d)
+{
+    if (! carry::isOurs (d.description)) return filesDropped (juce::StringArray (d.description.toString()), d.localPosition.x, d.localPosition.y);
+    const int k = padAt (d.localPosition); if (k < 0) return; sel = k; carry::toPad (p, d.description, p.ui.inst, k); refresh();
+}
 void PadsView::padMenu()
 {
     PopupMenu m; const auto* r = rack(); if (! r) return; const bool has = r->pads[(size_t) sel].sample != nullptr;
     m.addItem ("Edit sample...", has, false, [this] { p.ui.pad = sel; editSample (p); }); m.addItem ("Load sample...", [this] { loadPad(); }); m.addItem ("Rename...", [this] { ask ("Pad name", {}, rack()->pads[(size_t) sel].name, [this] (String s) { change ([&] (Pad& x) { x.name = s; }); }); });
     m.addItem ("Match it to a pad on my controller", [this] { beginMatch (sel); });
     PopupMenu copy; for (int i = 0; i < kPads; ++i) copy.addItem (padName (i) + "  " + r->pads[(size_t) i].name, i != sel, false, [this, i] { changeRack ([&] (Rack& x) { x.pads[(size_t) i] = x.pads[(size_t) sel]; }); }); m.addSubMenu ("Copy to", copy, has);
-    m.addItem ("Make a sample instrument from it", has, false, [this] { auto i = makeInstrument (rack()->pads[(size_t) sel].sample); p.addInstrument (i); });
+    m.addItem ("Make an instrument from it", r->pads[(size_t) sel].sounds(), false, [this] { carry::toSlot (p, carry::pad (p.ui.inst, sel), -1); });
     m.addItem ("Clear pad", [this] { change ([] (Pad& x) { x = {}; }); const int c = padChain (p.ui.inst, sel); p.edit ([c] (Song& s) { s.padFx.erase (c); }, false); }); m.showMenuAsync (PopupMenu::Options());
 }
 void PadsView::kitMenu()

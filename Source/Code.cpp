@@ -1,6 +1,7 @@
 #include "Code.h"
 #include "Shared.h"
 #include "Help.h"
+#include "Tracks.h"
 #include "Packet.h"
 #include "ProjectIO.h"
 #include "ScServer.h"
@@ -398,7 +399,7 @@ void CodeBridge::shutdown()
     keepConfig(); engine.setCode (nullptr); if (session) { session->quitting = true; session->language.kill(); } session.reset(); sent.clear(); padCode.clear(); padErrors.clear(); if (folder != File()) folder.deleteRecursively(); folder = File();
     state = off; for (auto& o : ordered) o.clear(); loose.fill (false); for (auto& c : cells) c.fill (stopped);
 }
-File CodeBridge::write (const String& code) { auto f = folder.getChildFile ("c" + String (++fileCount % 64) + ".scd"); f.replaceWithText (code, false, false, "\n"); return f; }
+File CodeBridge::write (const String& code) { auto f = folder.getChildFile ("c" + String (++fileCount % 64) + ".scd"); f.replaceWithText (tracksToCode (code), false, false, "\n"); return f; }
 void CodeBridge::run (int c, int row, const String& code, bool armOnly)
 {
     if (state != ready) return; errors[(size_t) c][(size_t) row].clear();
@@ -458,6 +459,7 @@ void CodeBridge::poll()
         if (! s.startsWith ("@tl ")) { line (s); if (const auto q = s.trim(); q.startsWith ("line ") && q.contains (" char ")) place = q.fromFirstOccurrenceOf ("line ", false, false).upToFirstOccurrenceOf (" ", false, false); if (s.contains ("not been compiled successfully") || s.contains ("error parsing") || s.contains ("duplicate class")) unusable = true; continue; }
         const auto w = juce::StringArray::fromTokens (s, " ", ""); const auto what = w[1]; const int c = juce::jlimit (0, kCodeChannels - 1, w[2].getIntValue()), row = juce::jlimit (0, kCodeRows - 1, w[3].getIntValue()); const auto text = w.joinIntoString (" ", 4);
         if (what == "def" || what == "deferror") { if (onDef) onDef (w[2].getIntValue(), what == "def", text.startsWith ("Syntax") && place.isNotEmpty() ? text + ", line " + place : text); place = {}; if (what == "deferror") line ("ERROR in one of your synths: " + text); changed = true; continue; }
+        if (what == "grid") { if (w[2] == "1") gridNotes.clear(); for (auto& q : juce::StringArray::fromTokens (text.fromFirstOccurrenceOf ("|", false, false), ";", "")) { const auto x = juce::StringArray::fromTokens (q, ",", ""); if (x.size() >= 4) gridNotes.push_back ({ x[0].getDoubleValue(), x[1].getDoubleValue(), x[2].getDoubleValue(), x[3].getDoubleValue() }); } if (w[3] == "1" && onGrid) onGrid (text.upToFirstOccurrenceOf ("|", false, false).trim(), gridNotes); continue; }
         if (what == "net") { if (const int k = w[2].getIntValue(); k >= 0 && k < Shared::kSize && ! session->nets[(size_t) k].on) { auto& n = session->nets[(size_t) k]; n.link.slot = Shared::all().find (text.trim().toRawUTF8()); n.otherwise = w[3].getFloatValue(); n.on = true; } continue; }
         if (what == "busy") { patterns = w[3].getIntValue() > 0; continue; }
         if (what == "names") { const auto names = File (text.trim()).loadFileAsString(); if (auto n = Symbols::read (names); n->classes.size() > 100) { Symbols::shared() = n; Symbols::cache().replaceWithText (names, false, false, "\n"); } changed = true; continue; }

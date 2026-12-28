@@ -122,7 +122,7 @@ public:
 
     std::atomic<bool> playing { false }, recording { false }, songMode { false }, quantise { true }, metronome { false };
     std::atomic<bool> ringOut { false };              // on Stop, let sent audio finish (used by export)
-    std::atomic<int> editPattern { 0 }, seqPos { 0 }, midiTrack { 0 }, currentInst { 0 }, recordLatency { 0 };
+    std::atomic<int> pickKeys { 0xfff }; std::atomic<bool> pickMove { false }; /* a key for the guitar as a keyboard; all twelve: none */ std::atomic<int> editPattern { 0 }, seqPos { 0 }, midiTrack { 0 }, currentInst { 0 }, recordLatency { 0 };
     std::array<std::atomic<bool>, kTracks> armed {}, monitor {}; // armed: recording goes to the twinlane, not the note lane
     std::array<std::atomic<int>, kTracks> touched {};  // bit per param: a hand is on the knob
 
@@ -205,7 +205,7 @@ private:
         StripFilter filter; Space space; bool used = false;
         double from = 0; float sendGain = 0; // position and fader at the start of this segment
         float gL = -1, gR = -1; // -1: jump straight to the first value, so an opening hit keeps its attack
-        double speed = 1; long speedLine = -1; double codeLines = 0, codeShift = 0; float codeGain = -1;
+        double speed = 1; long speedLine = -1; double codeLines = 0, codeShift = 0; float codeGain = -1, twinGain = 1; int twinAt = -1; bool gridOn = true;
         long skipLine = -1; std::bitset<128> skipNotes;
         Take* take = nullptr;
         bool recActive = false;
@@ -282,7 +282,7 @@ private:
     std::shared_ptr<CodeSource> code, nextCode; bool hasNextCode = false, blocksOn = false; std::shared_ptr<CodeSource> codeSet; CodeClock codeClock; int codePos = 0, lead = 0; double masterLines = 0; float masterGain = -1, masterCode = -1;
     std::array<std::array<float, 2>, kCodeChannels> parts {}; void shareLevel (int channel, float total); void renderMaster (juce::AudioBuffer<float>& out, int pos, int n); void mixCode (int channel, float& gain, float to, float* l, float* r, int n, float* tapeL = nullptr, float* tapeR = nullptr);
     juce::AudioBuffer<float> codeIn { kCodeChannels * 2, CodeSource::kBlock }, codeWas { kCodeChannels * 2, CodeSource::kBlock }, codeOut { kCodeChannels * 2, CodeSource::kBlock }, codeLive { 2, CodeSource::kBlock }, codeLiveWas { 2, CodeSource::kBlock };
-    juce::AudioBuffer<float> work, guitarIn; bool guitarOn = false; int guitarInst = -1, guitarAt = 0; const float* guitarLive[2] {}; float mixTo[2] {}; // of the track that is being rendered: the clean guitar, and the instrument that listens to it
+    juce::AudioBuffer<float> work, guitarIn, twinFade; bool guitarOn = false; int guitarInst = -1, guitarAt = 0; const float* guitarLive[2] {}; float mixTo[2] {}; // of the track that is being rendered: the clean guitar, and the instrument that listens to it
     void renderGuitar (int t, const PatternTrack&, float* l, float* r, int at, int n, double line, double linc, float lean); void synthKnobs (int t, const PatternTrack&, const SynthPlan&, int inst, double line, SynthKnobs&);
   
 

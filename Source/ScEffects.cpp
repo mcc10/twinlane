@@ -92,6 +92,34 @@ const std::vector<ScEffect>& scEffects()
 	wet = GrainBuf.ar(2, Dust.kr(25), 0.15, buf, 1, (where / BufFrames.kr(buf) - LFNoise1.kr(10).range(0.2, 0.8)).wrap(0, 1), 2, LFNoise1.kr(20));
 	(in * 0.5) + wet
 })" },
+        { "Stutter", "Glitch", "Freezes a tiny piece and machine-guns it, now and then.", R"(// stutter
+{ |in|
+	var buf = LocalBuf(s.sampleRate * 0.4, 2).clear, len = LFNoise0.kr(3).exprange(0.015, 0.2) * s.sampleRate;   // how long the pieces are, in seconds
+	var on = LFNoise0.kr(4).range(0, 1) < 0.35;   // how often: 0 never, 1 always
+	var write = Phasor.ar(0, 1, 0, BufFrames.kr(buf)), start = Latch.ar(write, K2A.ar(on)), at = Phasor.ar(K2A.ar(on), 1, 0, len);
+	BufWr.ar(in * (1 - on), buf, write);
+	XFade2.ar(in, BufRd.ar(2, buf, (start - len + at).wrap(0, BufFrames.kr(buf)), 1, 2), K2A.ar(on * 2 - 1).lag(0.002))
+})" },
+        { "Cable pull", "Glitch", "Somebody pulls the cable out, and puts it back.", R"(// cable pull
+{ |in| in * (LFNoise0.kr(6).range(0, 1) > 0.25).lag(0.002) }   // 6: how fast   0.25: how much of the time it is out)" },
+        { "Worn tape loop", "Glitch", "Records what plays and runs it round on old tape at changing speeds.", R"(// worn tape loop
+{ |in|
+	var frames = s.sampleRate * 1.5, buf = LocalBuf(s.sampleRate * 1.5, 1).clear, wet;   // 1.5 seconds of tape
+	var speed = Select.kr(LFNoise0.kr(0.7).range(0, 5.99), [1, 0.5, 1, -1, 0.75, 1.5]).lag(0.06) * LFNoise2.kr(4).range(0.985, 1.015);
+	RecordBuf.ar(in.sum * 0.5, buf, 0, 0.8, 0.2);
+	wet = BufRd.ar(1, buf, Phasor.ar(0, speed, 0, frames), 1, 4);
+	wet = LPF.ar((wet * 3 + 0.2).tanh - 0.2.tanh, 6500);
+	(in * 0.6) + ([wet, DelayC.ar(wet, 0.03, 0.013)] * 0.6)
+})" },
+        { "Overloaded tape", "Dirt", "Wow, flutter, a head bump and too much level.", R"(// overloaded tape
+{ |in|
+	var tape = 0.7, sig;   // 0 to 1
+	sig = DelayC.ar(in, 0.02, 0.006 + ((SinOsc.kr(0.6, 0, 0.00035) + LFNoise2.kr(7, 0.00006) + LFNoise2.kr(0.3, 0.0006)) * tape));
+	sig = BHiShelf.ar(sig, 3500, 1, 5 * tape);
+	sig = LeakDC.ar((sig * (1 + (tape * 2.5)) + 0.12).tanh - 0.12.tanh);
+	sig = BPeakEQ.ar(BHiShelf.ar(sig, 3500, 1, -9 * tape), 75, 0.8, 4 * tape);
+	LPF.ar(BHiPass.ar(sig, 28), 19000 - (6000 * tape))
+})" },
         { "Spectral smear", "Pitch and grains", "Every tone runs into its neighbours.", R"(// smear
 { |in|
 	var chain = FFT({ LocalBuf(2048) } ! 2, in);

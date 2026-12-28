@@ -31,9 +31,14 @@ MidiPart together (const std::vector<MidiPart>& v) { MidiPart a; if (v.empty()) 
 
 int drumsIn (const Song& s, int selected)
 {
-    auto ok = [&] (int i) { return i >= 0 && i < (int) s.instruments.size() && s.instruments[(size_t) i] && (s.instruments[(size_t) i]->rack || s.instruments[(size_t) i]->plugin); };
+    auto ok = [&] (int i) { return i >= 0 && i < (int) s.instruments.size() && s.instruments[(size_t) i] && ((s.instruments[(size_t) i]->rack && std::any_of (s.instruments[(size_t) i]->rack->pads.begin(), s.instruments[(size_t) i]->rack->pads.end(), [] (auto& x) { return x.sounds(); })) || s.instruments[(size_t) i]->plugin); }; // not a rack without sounds
     auto named = [&] (int i) { return ok (i) && s.instruments[(size_t) i]->plugin && saysDrums (s.instruments[(size_t) i]->name + " " + s.instruments[(size_t) i]->plugin->name); };
     if (ok (selected) && (s.instruments[(size_t) selected]->rack || named (selected))) return selected; const int n = (int) s.instruments.size(); for (int i = 0; i < n; ++i) if (named (i)) return i; for (int i = 0; i < n; ++i) if (ok (i) && s.instruments[(size_t) i]->rack) return i; return -1;
+}
+String drumShort (const Instrument& i, int note)
+{
+    if (i.rack) { const int k = i.rack->padFor (note); if (k < 0) return {}; const auto& p = i.rack->pads[(size_t) k]; String n = p.name.isNotEmpty() ? p.name : p.sample ? p.sample->name : p.lib ? p.lib->name : String(); n = n.fromLastOccurrenceOf ("/", false, false); static const std::vector<std::pair<const char*, const char*>> known { { "closed", "HHc" }, { "open", "HHo" }, { "pedal", "HHp" }, { "kick", "Kck" }, { "snare", "Snr" }, { "clap", "Clp" }, { "rim", "Rim" }, { "crash", "Crs" }, { "ride", "Rid" }, { "cow", "Cow" }, { "hat", "Hat" }, { "shaker", "Shk" }, { "tamb", "Tmb" } }; for (auto& [w, s] : known) if (n.containsIgnoreCase (w)) return s; n = n.retainCharacters ("abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789"); return n.isEmpty() ? String() : (n.substring (0, 1).toUpperCase() + n.substring (1, 3)).paddedRight (' ', 3); }
+    if (! i.plugin || ! saysDrums (i.name + " " + i.plugin->name)) return {}; static const std::map<int, const char*> k { { 35, "KkL" }, { 36, "Kck" }, { 37, "Rim" }, { 38, "Snr" }, { 39, "Sn2" }, { 40, "SnR" }, { 41, "FT2" }, { 42, "HHc" }, { 43, "FT1" }, { 44, "HHp" }, { 46, "HHo" }, { 47, "Tm2" }, { 48, "Tm1" }, { 49, "CrL" }, { 51, "Rid" }, { 52, "ChR" }, { 53, "Bel" }, { 54, "ChL" }, { 55, "SpL" }, { 56, "CLx" }, { 57, "CrR" }, { 58, "SpR" }, { 59, "Cr3" }, { 73, "HHf" }, { 75, "CRx" }, { 78, "HHn" }, { 80, "HHs" } }; const auto it = k.find (note); return it == k.end() ? String() : String (it->second); // as in CrocellKit's own midimap, and most kits
 }
 int drumPad (const Rack& r, int note)
 {

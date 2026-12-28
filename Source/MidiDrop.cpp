@@ -10,7 +10,7 @@ String midiSays (const juce::File& f) { juce::FileInputStream in (f); MidiSong m
 static bool playsNothing (const Song& s, int t) { for (auto& q : s.patterns) { const auto& x = q->tracks[(size_t) t]; if (! x.clips.empty() || ! x.code.empty()) return false; for (auto& c : x.cells) if (! c.empty()) return false; } return true; }
 static int usedOn (const Song& s, int t) { std::map<int, int> n; for (auto& q : s.patterns) for (auto& c : q->tracks[(size_t) t].cells) if (c.note >= 0 && c.inst >= 0 && c.inst < (int) s.instruments.size() && s.instruments[(size_t) c.inst]) ++n[c.inst]; int best = -1, most = 0; for (auto& [i, k] : n) if (k > most) { most = k; best = i; } return best; }
 static int put (Song& s, InstPtr i) { int k = 0; while (k < (int) s.instruments.size() && s.instruments[(size_t) k]) ++k; if (k >= kMaxInst) return -1; if (k >= (int) s.instruments.size()) s.instruments.resize ((size_t) k + 1); s.instruments[(size_t) k] = i; return k; }
-static int voiceFor (Song& s, const MidiPart& part, int t, int selected, bool own)
+int voiceFor (Song& s, const MidiPart& part, int t, int selected, bool own)
 {
     const int used = usedOn (s, t); if (part.drums) { if (used >= 0 && (s.instruments[(size_t) used]->rack || s.instruments[(size_t) used]->plugin)) return used; const int d = drumsIn (s, selected); return d >= 0 ? d : put (s, makeRack (true)); }
     if (used >= 0) return used; if (! own && selected >= 0 && selected < (int) s.instruments.size() && s.instruments[(size_t) selected] && ! s.instruments[(size_t) selected]->rack) return selected;

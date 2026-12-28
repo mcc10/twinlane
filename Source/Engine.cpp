@@ -26,7 +26,7 @@ void Engine::prepare (double newRate, int block)
     {
         const juce::ScopedLock sl (buildLock);
         rate = newRate; block = std::max (block, 16);
-        for (auto& l : lfoState) { l.now.assign ((size_t) block / 32 + 2, l.value); l.depth.assign (l.now.size(), 0.0f); } work.setSize (2, block); guitarIn.setSize (2, block); post.setSize (2, block); for (auto& b : sends) { b.setSize (2, block); b.clear(); } for (auto& b : groupBus) { b.setSize (4, block); b.clear(); }
+        for (auto& l : lfoState) { l.now.assign ((size_t) block / 32 + 2, l.value); l.depth.assign (l.now.size(), 0.0f); } work.setSize (2, block); guitarIn.setSize (2, block); twinFade.setSize (2, block); post.setSize (2, block); for (auto& b : sends) { b.setSize (2, block); b.clear(); } for (auto& b : groupBus) { b.setSize (4, block); b.clear(); }
         for (auto& t : tracks)
         {
             t.filter.rate = newRate; t.filter.reset(); t.space.prepare (newRate);
@@ -367,7 +367,7 @@ void Engine::process (juce::AudioBuffer<float>& out, const juce::AudioBuffer<flo
     }
     const int n = out.getNumSamples();
     out.clear();
-    if (work.getNumSamples() < n) { work.setSize (2, n); guitarIn.setSize (2, n); post.setSize (2, n); for (auto& b : sends) b.setSize (2, n); for (auto& b : groupBus) b.setSize (4, n); } // only if a host breaks its own block size promise
+    if (work.getNumSamples() < n) { work.setSize (2, n); guitarIn.setSize (2, n); twinFade.setSize (2, n); post.setSize (2, n); for (auto& b : sends) b.setSize (2, n); for (auto& b : groupBus) b.setSize (4, n); } // only if a host breaks its own block size promise
     post.clear (0, n); for (auto& b : sends) b.clear (0, n); for (auto& b : groupBus) b.clear (0, n);
 
     inc = (host.valid ? host.bpm : song->bpm) / 60.0 * song->lpb / rate;
@@ -607,7 +607,7 @@ void Engine::collect (int t, const PatternTrack& pt, int len, double scanEnd, do
 
         for (int c = 0; c < cols; ++c)
         {
-            auto cell = pt.cell (line, c);
+            auto cell = pt.played (line, c);
             const double when = k + cell.delay / 256.0;
             if (cell.note == kOff) { if (inside (when)) addEvent (t, { offsetOf (when), 1, c, 0, 0, 0, 0, 0, false }); continue; }
             if (cell.note >= 0 && cell.step.prob < 1)
@@ -973,7 +973,7 @@ static bool runsOver (const Clip& c, int len) { return c.sample != nullptr && c.
 void Engine::carry (int t, const Pattern& pat, double line)
 {
     const auto& tr = song->tracks[(size_t) t]; auto& ts = tracks[(size_t) t];
-    if (tr.overflow != ovSend || tr.sendTo != 0 || ! tr.audio || ts.recActive) return;
+    if (tr.overflow != ovSend || tr.sendTo != 0 || ! tr.audio || pat.tracks[(size_t) t].noTwin || ts.recActive) return;
     for (auto& c : pat.tracks[(size_t) t].clips)
     {
         if (c.mute || ! runsOver (c, pat.lines) || c.startLine >= line || line >= c.endLine()) continue;
@@ -1001,7 +1001,7 @@ void Engine::chaseTails (int t)
 void Engine::renderTails (int t, double linc, float* l, float* r, int n)
 {
     if (n > kChunk) { for (int i = 0; i < n; i += kChunk) renderTails (t, linc, l + i, r + i, std::min (kChunk, n - i)); return; }
-    const auto& tr = song->tracks[(size_t) t]; const bool wanted = tr.overflow == ovSend && tr.sendTo == 0 && tr.audio; const float cut = 1 / (0.003f * (float) rate);
+    const auto& tr = song->tracks[(size_t) t]; const bool wanted = tr.overflow == ovSend && tr.sendTo == 0 && song->plays (t, Song::twin, currentPattern()); const float cut = 1 / (0.003f * (float) rate);
     for (auto& x : tracks[(size_t) t].tails)
     {
         if (! x.on) continue;
@@ -1077,10 +1077,11 @@ void Engine::readLive (const juce::MidiBuffer& host, const juce::AudioBuffer<flo
         ts.pickedInst = inst; ts.keyEar.sense = gs.sense; const float *l = in.getReadPointer (0, pos), *r = in.getReadPointer (std::min (1, in.getNumChannels() - 1), pos);
         for (int i = 0; i < n; i += 32)
         {
-            const int m = std::min (32, n - i), at = i + m - 1; auto& e = ts.keyEar; e.process (l + i, r + i, m); const float pitch = 60 + 12 * e.octave; const int note = juce::jlimit (0, 127, juce::roundToInt (pitch));
+            const int m = std::min (32, n - i), at = i + m - 1; auto& e = ts.keyEar; e.process (l + i, r + i, m); const float pitch = 60 + 12 * e.octave; int note = juce::jlimit (0, 127, juce::roundToInt (pitch)); const int keys = pickKeys; bool stray = false; if (keys != 0xfff && ((keys >> (note % 12)) & 1) == 0) { stray = ! pickMove; if (pickMove) for (int d = 1; d < 7; ++d) { if ((keys >> ((note - d + 120) % 12)) & 1) { note -= d; break; } if ((keys >> ((note + d) % 12)) & 1) { note += d; break; } } }
             if (! e.gate) { stop (at); ts.pickedFor = 0; continue; }
             ts.pickedFor = ts.pickedNote >= 0 && e.sure && std::abs (pitch - (float) ts.pickedNote) > 0.65f ? ts.pickedFor + m : 0; // hammered on, pulled off or bent to another note: once it stays there
-            if (e.picked || ts.pickedNote < 0 || ts.pickedFor > 0.03 * rate) { stop (at); add ({ at, note, juce::jlimit (1, 127, juce::roundToInt (e.velocity * 127)), t, inst, true }); ts.pickedNote = note; ts.pickedFor = 0; }
+            if (stray) { if (e.picked || ts.pickedFor > 0.03 * rate) stop (at); continue; } // outside the key, where a key is set
+            if (e.picked || ts.pickedNote < 0 || (ts.pickedFor > 0.03 * rate && note != ts.pickedNote)) { stop (at); add ({ at, note, juce::jlimit (1, 127, juce::roundToInt (e.velocity * 127)), t, inst, true }); ts.pickedNote = note; ts.pickedFor = 0; }
         }
         played[(size_t) t] = ts.pickedNote >= 0 ? (float) ts.pickedNote : 0.0f;
     }
@@ -1225,7 +1226,8 @@ void Engine::routePads (int t)
 void Engine::gather (int t, int n, double endsAt)
 {
     auto& ts = tracks[(size_t) t]; const auto& tr = song->tracks[(size_t) t]; const int pi = currentPattern(); const auto& pat = *song->patterns[(size_t) pi]; const int len = pat.lines; const double linc = laneInc (t); const bool run = playing;
-    ts.numEvents = 0; if (run && tr.triggers) collect (t, pat.tracks[(size_t) t], len, endsAt >= 0 && tr.sync ? ts.local + linc * endsAt : ts.local + linc * n, linc, n);
+    ts.numEvents = 0; if (run && song->plays (t, Song::notes, pi)) collect (t, pat.tracks[(size_t) t], len, endsAt >= 0 && tr.sync ? ts.local + linc * endsAt : ts.local + linc * n, linc, n);
+    if (const bool on = ! run || song->plays (t, Song::notes, pi); on != ts.gridOn) { ts.gridOn = on; if (! on) for (int c = 0; c < kCols; ++c) addEvent (t, { 0, 1, c, 0, -1, 0, 0, 0, false }); } // muted: the notes that sound are let go
     for (int i = 0; i < numLive; ++i)
     {
         const auto& m = live_[(size_t) i]; const bool mine = m.track == t; if (m.on && ! mine) continue; // releases go to every track, in case another was selected while the key was down
@@ -1275,7 +1277,9 @@ void Engine::renderTrack (int t, juce::AudioBuffer<float>& out, const juce::Audi
     // The guitar synth listens to the audio of the twinlane and to the input that is heard here, so both are needed before the notes.
     guitarAt = pos; guitarLive[0] = monitor[(size_t) t] ? il : nullptr; guitarLive[1] = monitor[(size_t) t] ? ir : nullptr; guitarInst = tr.synth.inst; guitarOn = tr.synth.on && guitarInst >= 0 && guitarInst < (int) graph->synths.size() && graph->synths[(size_t) guitarInst] != nullptr; float *gl = guitarIn.getWritePointer (0), *gr = guitarIn.getWritePointer (1); auto clean = [&] (float* a, float* b)
     {
-        if (run && tr.audio && ! taping) renderClips (t, pi, ts.twin, twinc, a, b, n); else renderTails (t, twinc, a, b, n);
+        const bool heard = song->plays (t, Song::twin, pi); const float to = heard ? 1.0f : 0.0f; if (ts.twinAt != pi || ! run) { ts.twinAt = run ? pi : -1; ts.twinGain = to; } // a pattern begins with its switch where it stands; one that is pressed fades, so it does not click
+        if (! run || taping || (! heard && ts.twinGain <= 0)) { ts.twinGain = to; renderTails (t, twinc, a, b, n); return; } if (ts.twinGain == to) { renderClips (t, pi, ts.twin, twinc, a, b, n); return; }
+        float *c = twinFade.getWritePointer (0), *d = twinFade.getWritePointer (1); std::fill_n (c, n, 0.0f); std::fill_n (d, n, 0.0f); renderClips (t, pi, ts.twin, twinc, c, d, n); const float step = (heard ? 1.0f : -1.0f) / (0.004f * (float) rate); for (int i = 0; i < n; ++i) { ts.twinGain = juce::jlimit (0.0f, 1.0f, ts.twinGain + step); a[i] += c[i] * ts.twinGain; b[i] += d[i] * ts.twinGain; }
     };
     if (guitarOn) { std::fill_n (gl, n, 0.0f); std::fill_n (gr, n, 0.0f); clean (gl, gr); if (monitor[(size_t) t] && il != nullptr) { juce::FloatVectorOperations::add (gl, il, n); juce::FloatVectorOperations::add (gr, ir, n); } } else { ts.guitar.active = false; ts.wet = 0; ts.dry = 1; heard[(size_t) t] = 0; }
 
@@ -1328,7 +1332,7 @@ void Engine::renderTrack (int t, juce::AudioBuffer<float>& out, const juce::Audi
     if (! guitarOn) clean (wl, wr);
     float tapeL[CodeSource::kBlock], tapeR[CodeSource::kBlock]; const bool codeOnly = taping && tr.recordCode;
     if (codeOnly) { std::fill_n (tapeL, n, 0.0f); std::fill_n (tapeR, n, 0.0f); } // with code on, n is never more than a block
-    if (code) mixCode (t, ts.codeGain, (p[pCode] / 0.8f) * (p[pCode] / 0.8f), wl, wr, n, codeOnly ? tapeL : nullptr, codeOnly ? tapeR : nullptr);
+    if (code) mixCode (t, ts.codeGain, song->plays (t, Song::code, pi) ? (p[pCode] / 0.8f) * (p[pCode] / 0.8f) : 0.0f, wl, wr, n, codeOnly ? tapeL : nullptr, codeOnly ? tapeR : nullptr);
     ts.codeLines += linc * n;
     if (codeOnly) record (t, tapeL, tapeR, n, len, twinc);
     else if (taping) { if (tr.recordOwnOutput) record (t, wl, wr, n, len, twinc); else record (t, il, ir, n, len, twinc); }

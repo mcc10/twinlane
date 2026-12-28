@@ -144,8 +144,9 @@ static void finger (std::vector<Chord>& cs, const std::vector<int>& strings, int
 }
 
 // ---------------------------------------------------------------- the whole score
-Score makeScore (const Song& s)
+Score makeScore (const Song& given)
 {
+    Song s (given); for (auto& q : s.patterns) if (std::any_of (q->tracks.begin(), q->tracks.end(), [] (auto& t) { return t.loops(); })) { auto n = std::make_shared<Pattern> (*q); for (auto& t : n->tracks) if (t.loops()) { const auto was = t; for (int l = 0; l < n->lines; ++l) for (int c = 0; c < kCols; ++c) t.cell (l, c) = was.played (l, c); t.loop = {}; } q = n; }
     Score o; o.title = s.sheet.title.isNotEmpty() ? s.sheet.title : String ("Untitled"); o.composer = s.sheet.composer; o.bpm = s.bpm; o.swing = s.sheet.swing; const int full = Q * 4 * s.sheet.beats / s.sheet.unit; int at = 0; std::map<int, String> marks; std::vector<Score::Bar::Cell> cells;
     for (int b : s.order)
     {

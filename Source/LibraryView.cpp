@@ -3,6 +3,8 @@ using namespace tl; using juce::String; using juce::Rectangle; using juce::Popup
 
 LibraryView::LibraryView (Processor& q, std::function<void (int)> a, int onPad) : pad (onPad), p (q), automate (std::move (a))
 {
+    for (auto* b : { &setA, &setB }) addAndMakeVisible (b); addAndMakeVisible (morph); setA.setTooltip ("Keeps the settings as they are now as one end of the morph"); setB.setTooltip ("Keeps the settings as they are now as the other end"); setA.onClick = [this] { keep (0); }; setB.onClick = [this] { keep (1); }; morph.name = "Morph"; morph.nameW = 52; morph.valueW = 44; morph.colour = col::inst; morph.text = [] (float v) { return String (juce::roundToInt (v * 100)) + "%"; }; morph.setTooltip ("Slides every setting from A to B. Set A, change the sound, set B, then slide"); morph.onTouch = [this] (bool d) { if (d) p.pushUndo(); };
+    morph.onChange = [this] (float v) { const auto* l = patch(); if (l == nullptr) return; const auto e = ends[l->name]; if (e[0].size() != l->v.size() || e[1].size() != l->v.size()) return; change ([&] (LibPatch& x) { for (size_t i = 0; i < x.v.size(); ++i) x.v[i] = e[0][i] + (e[1][i] - e[0][i]) * v; }, false); };
     for (auto* b : { &pick, &prev, &next, &dice, &reset, &code }) addAndMakeVisible (b); addAndMakeVisible (port); port.setViewedComponent (&inner, false); port.setScrollBarsShown (true, false); port.setScrollBarThickness (9);
     pick.setTooltip ("Choose another synth. The notes stay as they are"); prev.setTooltip ("The one before, to try them one after another"); next.setTooltip ("The next one"); dice.setTooltip ("Moves every setting a little way at random. Undo brings it back");
     pick.onClick = [this] { menu (p, [this] (int k) { choose (k); }).showMenuAsync (PopupMenu::Options().withTargetComponent (pick)); }; prev.onClick = [this] { step (-1); }; next.onClick = [this] { step (1); };
@@ -59,13 +61,17 @@ PopupMenu LibraryView::menu (Processor& p, std::function<void (int)> chosen)
     for (int k = 0; k < (int) l.size(); ++k) { const auto& s = l[(size_t) k]; if (s.user) continue; if (s.bank != bank) { close(); bank = s.bank; } sub.addItem (s.label, [chosen, k] { chosen (k); }); } close(); return m;
 }
 void LibraryView::choose (int k) { if (pad >= 0) { change ([k] (LibPatch& l) { l = *makeLibrary (k)->lib; }); refresh(); return; } p.editInstrument (p.ui.inst, [k] (Instrument& i) { const auto n = makeLibrary (k); i.name = n->name; i.lib = n->lib; i.oneShot = n->oneShot; }); }
+void LibraryView::keep (int side) // one end of the morph; it stays with the sound's name
+{
+    const auto* l = patch(); if (l == nullptr) return; ends[l->name][(size_t) side] = l->v; juce::StringArray q; for (float x : l->v) q.add (String (x, 4)); settings().setValue ("morph" + String (side) + " " + l->name, q.joinIntoString (" ")); morph.value = (float) side; morph.repaint(); refresh();
+}
 void LibraryView::step (int by) { if (const auto* l = patch()) { const auto& all = synthLibrary(); const int n = (int) all.size(); int k = l->index; do k = (k + by + n) % n; while (all[(size_t) k].hidden && k != l->index); choose (k); } }
 void LibraryView::refresh()
 {
     const auto* l = patch(); if (l == nullptr) return; const auto& s = synthLibrary()[(size_t) l->index]; const String now = s.name + "/" + String (p.ui.inst);
     if (now != built)
     {
-        built = now; knobs.clear(); pick.setButtonText (s.label);
+        built = now; knobs.clear(); pick.setButtonText (s.label); for (int k = 0; k < 2; ++k) if (auto& e = ends[s.name][(size_t) k]; e.empty()) { for (auto& x : juce::StringArray::fromTokens (settings().getValue ("morph" + String (k) + " " + s.name), " ", "")) e.push_back (x.getFloatValue()); if (e.size() != l->v.size()) e.clear(); }
         for (size_t i = 0; i < s.params.size() && i < l->v.size(); ++i)
         {
             const auto& q = s.params[i]; auto k = std::make_unique<Knob>(); const int key = synKey (p.ui.inst, (int) i / 6, (int) i % 6); k->name = q.label; k->colour = col::inst; k->reset = q.knob (q.reset); k->text = [&q] (float v) { return q.text (v); }; if (q.curve == LibParam::steps) k->wheel = 1 / std::max (1.0f, q.hi - q.lo);
@@ -76,13 +82,14 @@ void LibraryView::refresh()
     }
     const auto& pt = p.pattern().tracks[(size_t) p.ui.track]; const double line = p.engine.trackLine[(size_t) p.ui.track];
     for (size_t i = 0; i < knobs.size(); ++i) { const auto& c = pt.curves[synKey (p.ui.inst, (int) i / 6, (int) i % 6)]; if (! knobs[i]->held) { const bool a = pad < 0 && ! c.empty(); float x = p.engine.playing && a ? evalCurve (c, line) : l->v[i]; const bool moved = pad < 0 && p.lfoAt (-1, synKey (p.ui.inst, (int) i / 6, (int) i % 6), x); knobs[i]->set (x, a || moved); } }
+    { const auto& e = ends[s.name]; morph.setEnabled (! e[0].empty() && ! e[1].empty()); morph.setAlpha (morph.isEnabled() ? 1.0f : 0.4f); setA.setToggleState (! e[0].empty(), juce::dontSendNotification); setB.setToggleState (! e[1].empty(), juce::dontSendNotification); }
     if (! level.held) level.set (p.song().instruments[(size_t) p.ui.inst]->gain / 2);
 }
 void LibraryView::layout() { const int w = port.getWidth() - 10; int y = 0; for (auto& k : knobs) { k->setBounds (0, y, w, kRow - 2); y += kRow; } inner.setSize (std::max (1, w), std::max (1, y)); }
 void LibraryView::resized()
 {
     auto r = getLocalBounds(); auto a = r.removeFromTop (26); prev.setBounds (a.removeFromLeft (28)); a.removeFromLeft (3); reset.setBounds (a.removeFromRight (54)); a.removeFromRight (3); dice.setBounds (a.removeFromRight (64)); a.removeFromRight (3); if (pad < 0) { code.setBounds (a.removeFromRight (50)); a.removeFromRight (3); } next.setBounds (a.removeFromRight (28)); a.removeFromRight (3); pick.setBounds (a);
-    r.removeFromTop (38); if (pad < 0) { level.setBounds (r.removeFromTop (kRowSmall)); r.removeFromTop (6); } port.setBounds (r); layout();
+    r.removeFromTop (38); { auto q = r.removeFromTop (kRowSmall); setA.setBounds (q.removeFromLeft (52)); q.removeFromLeft (4); setB.setBounds (q.removeFromRight (52)); q.removeFromRight (4); morph.setBounds (q); r.removeFromTop (4); } if (pad < 0) { level.setBounds (r.removeFromTop (kRowSmall)); r.removeFromTop (6); } port.setBounds (r); layout();
 }
 void LibraryView::paint (juce::Graphics& g)
 {

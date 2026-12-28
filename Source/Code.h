@@ -50,7 +50,7 @@ public:
     std::array<std::array<int, kCodeRows>, kCodeChannels> cells {}; std::array<std::array<juce::String, kCodeRows>, kCodeChannels> errors;
     juce::String log; int logCount = 0; // logCount goes up whenever the log changes
     int quantBars = 1;
-    std::function<void()> onReady, onChange;
+    std::function<void()> onReady, onChange; struct GridNote { double note, vel, at, len; }; std::function<void (const juce::String& channel, const std::vector<GridNote>&)> onGrid; std::vector<GridNote> gridNotes; // what code writes with ~toGrid
     double rate = 0;
 
     static juce::File findLanguage();   // sclang, or a file that does not exist

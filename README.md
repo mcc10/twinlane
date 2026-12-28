@@ -101,6 +101,10 @@ More than 300 extra UGens are built in, with nothing to install: analog style fi
 ### Synth library
 171 ready-made synths from SCLOrkSynths, SuperDirt and Sonic Pi. They play without SuperCollider installed. Add one from the instrument box, pick by kind or press Random, and turn its sliders. Alt+click a slider to automate it, as with everything else.
 
+The first three banks, **Twinlane drums**, **Twinlane synths** and **Twinlane noise**, are Twinlane's own. **Merzsynth** is a harsh noise machine in one instrument: a noise wall, a mixer that feeds back into itself, scrap metal, bent oscillators, a screech and a blown speaker, each with its level, then cable pulls and an overloaded tape. The note tunes it.
+
+**Morph:** press **Set A**, change the sound, press **Set B**, and the slider moves every setting between the two. The ends are remembered for each synth.
+
 ### My synths
 Every `SynthDef` in the `.scd` files of one folder becomes an instrument, under **My synths** in Sound > New > SuperCollider synth and on drum pads. **Open the folder** starts one with two examples. Save a file and the synth updates, also where the song already uses it.
 
@@ -181,6 +185,10 @@ To pick several tracks, Ctrl+click their headers, or Shift+click for a range. Th
 - **Start**: where in the sample each note begins. 0% is the beginning, 50% is half way in. It works on samples, not synths. Automate it to chop through a break.
 - **Width**: 0% is mono, 100% leaves the sound alone, 200% is extra wide. Above 100% it also widens mono sounds, and what it adds disappears again in mono.
 - **Surround**: 0% in front, 100% behind you. Together with Pan it places a track around the listener. In a host that offers six channels, and in WAV export, the back is real 5.1. On two speakers or headphones it is simulated. WAV export adds a 5.1 mix whenever a track uses it. Effects on a group act on the front pair only in 5.1.
+
+### Mutes for the notes, the twinlane and the code
+
+Under each channel's name are three switches: **notes**, **twinlane** and **code**. Lit means it plays. The switch beside them says what a click reaches: **in song** mutes it everywhere, **in pattern** only in the pattern you are looking at. Mute in the header still silences the whole channel.
 
 ## Audio past the end of a pattern
 
@@ -279,6 +287,10 @@ The strip at the bottom of the window shows what your controller is playing.
 **Kits:** a new rack has the starter kit or is empty (**Sound > New**). **Kit** puts the starter kit in the bank you are on, clears it, or fills it from a folder of samples.
 
 **DrumGizmo kits** play in the DrumGizmo plug-in. Put its .dll in `C:\VSTs` or another plug-in folder, choose **Sound > New > VST instrument > Look for new plug-ins**, and load the kit and its midimap in its own window. Songs saved with a DrumGizmo kit on the rack's pads still play, because its sounds are in the song.
+
+### Between the rack and the instruments
+
+Drag an instrument by its name onto a pad, or a pad onto the instrument list. Its start and end, pitch, level, attack, release, loop and reverse come along. Hold it over a rack's name and the rack opens. A pad dragged onto another swaps with it or is copied. The right-click menus of both have the same: **Put it on a drum pad** and **Make an instrument from it**. Samples, library synths and plug-ins can go on a pad. For anything else, render a pattern of it first.
 
 ## Piano
 
@@ -465,6 +477,30 @@ A track with code clips has a third lane, to the right of its twinlane, that sta
 
 **Run** in the terminal runs the selection, the ( block ) or the whole statement at the cursor. On a comment or an empty line it runs the next code below. What ran lights up for a moment.
 
+## Text tracker
+
+A SuperCollider block that begins with the word **tracks** is a tracker made of text. Every line is a lane that plays a synth, and all lanes play at once:
+
+```
+tracks
+kick    x...x...x..x....
+snare   ....X.......X..o
+hat     x.x.xx.            x3/2  chance 80
+acid    C2 . Eb2 - | G2 .  cutoff 300-2000
+```
+
+**Examples > Text tracker** on the code page has some to start from. It works in the terminal as well.
+
+- **Steps:** `x` hit, `X` loud, `o` soft, `1` to `9` how loud, `.` nothing, `=` two quick ones, `#` three, `%` four, `?` maybe. `|` is only for the eye.
+- **Notes:** `C2`, `Eb3`, `.` rest, `-` hold, `[C3 Eb3 G3]` a chord. `C3@60` is softer, `C3?30` plays three times in ten, `C3:3` plays three times quickly. With a key, numbers are steps of the scale: `0 2 4 7`.
+- **Or a rule:** `every 3`, `euclid 5 16`, `random 40`.
+- **Each lane has its own length and speed.** Seven steps against sixteen drift apart. `x2`, `x3/2` and `x1/2` set the speed.
+- **Every lane knows:** `chance`, `vol`, `gate`, `steps` (to a beat), `swing`, `rotate`, `mutate`, `oct`, `note` and `key C minor`. On the first line, after `tracks`, they go for all lanes.
+- **Anything else is a setting of the synth:** `decay 0.2`, a range for each hit `decay 0.05-0.3`, or a list to go through `cutoff 300,900,2000`.
+- **Sounds:** kick, snare, hat, clap, tom, shaker, glitch, fmpercussion, brokenkick, brokenmetal, click, acid, bass, 808, wub, lead, pad, bell, blip, drone, merzsynth and scrapmetal, most of the synth library by name, `pad1` to `pad64` of the drum rack, and `sample:name`.
+- **Your own SynthDefs** go under a line of `---`, and their names are sounds for the lanes above.
+- `#` in front of a lane switches it off. A mistake stops the block and says which line.
+
 ## LFO
 
 The **LFO** tab moves controls for you: a trance gate on a volume, a wobble on a filter, a riser over eight bars. A song holds up to sixteen.
@@ -533,6 +569,12 @@ Press **Record** on the Sound tab.
 - **Record**, **Stop**, **Play**, then **Keep** or **Try again**. Nothing is replaced until you press Keep. On the twinlane, Stop puts the take where you played it.
 - **Next pad after Keep** moves on by one, to fill a bank quickly. **Trim silence** moves the start point; nothing is cut away.
 
+## Rendering a pattern
+
+**Render...** under the grid turns the pattern into sound: the channel you are on, or the whole pattern, with its effects. It becomes a new instrument (C-4 plays it as it was), goes on an empty drum pad, or into the twinlane of a new channel. In the last case what it was made from is muted in that pattern.
+
+It is exactly as long as the pattern. Echoes and notes that run over the end are at its start, so it loops without a seam. The master's effects are left out, because it goes through them again. Live code in blocks is not in it.
+
 ## Recording
 
 **Notes at the same moment** each get a column, side by side, and the track adds columns as it needs them, up to eight. A track with more than one column shows only the note and velocity in each, with a star where more is set; the settings under the grid show the rest. The **+** and **−** on the track's header add and remove note columns, for putting in chords step by step; right-click **−** to remove every empty one. **... > Note columns** has *Show every setting in each column*, and *Only as many as are used* to drop empty ones. A pad with a track of its own (its **Out** button) is written on that track. For notes recorded earlier, choose **Move its notes there** under Out.
@@ -563,6 +605,13 @@ With **> in+notes** on a track's header (or **Rec: in+notes** on the Channel tab
 - What it hears is your guitar as it comes in, before the effects, so any sound you play through is fine. Tune up first.
 - **Notes from a recording you already have:** right-click it in the twinlane > **Write its notes in the grid (guitar)**.
 - To hear only the guitar or only the notes, use **Play: twinlane** and **Play: notes** on the Channel tab.
+
+**Which notes are written.** Right-click a recording > **Guitar notes: rules**, or **Note rules...** on the guitar page:
+
+- **Leave out what no hand can play** is on. It drops overtones and notes that cannot be fretted together in standard tuning. The low string may be tuned down.
+- **Key** is off. If you set one, notes outside it are left out, or moved to the nearest one inside. It also goes for **Guitar plays notes**.
+
+**No sound from the guitar?** Windows > **Guitar input** shows every input of your interface. Press **Find my guitar** and play: it takes the input that you are on. This is for the standalone; in a DAW the input comes from its track.
 
 ### Guitar as a keyboard
 
@@ -670,6 +719,22 @@ notes  Cm7 - - - - - - -  Fm9 - - - - - - -
 - A mistake is underlined and explained at the bottom. That channel plays on as it was.
 - Late notes, slides, pan and the other step settings stay with every step whose text you do not change. What you type in one go is one Undo.
 
+## Generate notes
+
+**Generate...** under the grid (also under Windows) writes notes for you: drums, and a bass, chords and a melody to go with them, each on a channel of its own.
+
+1. Pick a way of drumming and a style. **Prog breakcore** runs a break and hats of different lengths against each other. **Learned grooves** knows rock, punk, funk, half time, metal, disco and breakbeats. **Chopped breakbeat**, **Nu metal**, **Euclid, changing** and **Broken machine** are the others.
+2. Say where each part goes, and press **Generate**. Without a drum instrument in the song you get a drum rack. With DrumGizmo selected, the notes fit CrocellKit.
+3. Turn the knobs, or press **Roll** for other notes of the same kind. What was written follows, until you change something in the grid. From then on it is yours, and **Generate** starts anew.
+
+- The same dice and knobs give the same notes. **<** goes back to the roll before.
+- **More like mine...** learns from drums that are already in the grid and writes more in that style. It reads kick, snare, hats and ride.
+- **Whole song...** writes intro, verse, chorus and so on behind what you have. A part that comes back is the same pattern, and each part ends on a fill.
+- **Hats** have a loop of their own in Prog breakcore, from 13 to 24 steps.
+- DrumGizmo's snare, hats and toms only sound on the notes of its midimap. If a drum stays silent, look at the map of your kit.
+
+**From your own SuperCollider code:** `~toGrid.("Drums", [[36, 110, 0], [38, 100, 1]])` writes notes on the channel of that name, as note, velocity, beat and, if you like, length. A pattern works too, with how many beats of it: `~toGrid.("Bass", Pbind(\degree, Pseq([0, 3, 5], inf), \dur, 0.5), 16)`. A generator that ends in a function `~writeMIDI.(name, events, channel)` with the same order of numbers can write here instead: run `~writeMIDI = { |name, events| ~toGrid.(name, events) }` after loading it.
+
 ## MIDI files
 
 Drop a `.mid` file on a channel, from the Files tab or from Windows, or use **File > Import MIDI onto this channel**.
@@ -739,6 +804,14 @@ Pure Data's engine is inside Twinlane, so patches play without installing anythi
 
 ## Note columns
 A chord needs a column for each note. Press **+** on a track for another; chords you play add them by themselves. A column closes when its last note is gone and the cursor has left it. The line above a column is green when it has notes in this pattern, dotted when only other patterns use it, and dark when it is empty.
+
+### Columns that loop by themselves
+
+Right-click a grid > **Loop this column by itself** and pick a number of steps. The column goes round after that many, while the others carry on, so a kick of 7 drifts against hats of 16. The repeats are shown faintly below the line where it turns. Notes written down there are kept but not played. It starts over with the pattern.
+
+### Drums by name
+
+A drum rack or a drum plug-in such as DrumGizmo shows its drums in the grid by name: Kck, Snr, HHc, CrL. The names for plug-ins follow CrocellKit's map. Right-click a grid > **Drums by name** to see notes instead.
 
 ## Csound
 Csound 7 is inside Twinlane too. Nothing to install, and its code is written and run in Twinlane itself.

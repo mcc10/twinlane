@@ -1,4 +1,5 @@
 #include "Editor.h"
+#include "Tracks.h"
 #include "PdEdit.h"
 #include "Manual.h"
 using namespace tl; using juce::String; using juce::PopupMenu; using juce::Rectangle; using juce::Colour;
@@ -278,10 +279,15 @@ void CodeView::mouseUp (const juce::MouseEvent& e)
 }
 // Patches from files: your own, listed by language, or any other. The language is the file's.
 static const PatchLanguage* languageOf (const juce::File& f) { const auto e = f.getFileExtension().toLowerCase(); return patchLanguage (e == ".pd" ? "pd" : e == ".csd" || e == ".orc" || e == ".udo" ? "cs" : e == ".ck" ? "ck" : "sc"); }
+void CodeView::trackerMenu (PopupMenu& m)
+{
+PopupMenu q; q.addSectionHeader ("Lanes of text, each a synth, all at once"); for (auto& x : tracksExamples()) q.addItem (x.name, [me = juce::Component::SafePointer<CodeView> (this), &x] { if (! me) return; auto& v = *me; const auto& c = v.p.song().codeOf (v.ch); const bool here = v.row >= 0 && ! isFxRow (v.row) && ! c.text[(size_t) v.row].containsNonWhitespaceChars(); int r = v.row; v.loaded = false; if (here) v.p.fillBlock (v.ch, r, x.text, {}, String ("Tracks: ") + x.name); else r = v.p.addBlock (v.ch, false, -1, x.text, {}, String ("Tracks: ") + x.name); if (r < 0) tell ("No room", "A channel holds up to 12 instruments."); v.open (v.ch, r < 0 ? v.row : r); }); m.addSubMenu ("Text tracker", q);
+}
 void CodeView::loadMenu()
 {
     store(); PopupMenu m; auto open2 = [me = juce::Component::SafePointer<CodeView> (this)] (juce::File f) { return [me, f] { if (me) me->loadFile (f); }; };
     m.addItem ("Open a file...", [this] { chooser = std::make_unique<juce::FileChooser> ("Load a patch into this channel", juce::File (settings().getValue ("codeFolder")), "*.scd;*.sc;*.txt;*.csd;*.orc;*.ck;*.pd"); chooser->launchAsync (juce::FileBrowserComponent::openMode | juce::FileBrowserComponent::canSelectFiles, [this] (const juce::FileChooser& c) { const auto f = c.getResult(); if (! f.existsAsFile()) return; settings().setValue ("codeFolder", f.getParentDirectory().getFullPathName()); loadFile (f); }); });
+    trackerMenu (m);
     m.addSeparator(); int n = 0; for (auto& l : patchLanguages()) { PopupMenu q; std::map<String, PopupMenu> in; const auto root = patchFolder (l); auto files = ownPatches (l); if (l.key == "cs") for (auto& f : root.findChildFiles (juce::File::findFiles, true, "*.orc")) files.push_back (f); for (auto& f : files) { ++n; const auto dir = f.getParentDirectory(); (dir == root ? q : in[dir.getFileName()]).addItem (f.getFileNameWithoutExtension(), open2 (f)); } for (auto& [name, sub2] : in) q.addSubMenu (name, sub2); m.addSubMenu ("My " + l.name + " patches", q, q.getNumItems() > 0); }
     if (n == 0) m.addItem ("Blocks you save are listed here", false, false, [] {}); m.showMenuAsync (PopupMenu::Options().withTargetComponent (loadB));
 }
@@ -326,7 +332,7 @@ void CodeView::samples()
         { "Drone (a synth function)", "// drone\n{\n\tvar f = 55 * [1, 1.005];\n\tLPF.ar(Saw.ar(f), SinOsc.kr(0.1).exprange(200, 1200)) * 0.12\n}", false },
         { "Drum rack beat", "// pads\nPpar([\n\tPbind(\\type, \\pad, \\dur, 0.25,\n\t\t\\pad, Pseq([1,Rest(),Rest(),1, 2,Rest(),1,Rest(), Rest(),Rest(),1,Rest(), 2,Rest(),Rest(),3], inf),\n\t\t\\velocity, 110),\n\tPbind(\\type, \\pad, \\dur, 0.5, \\pad, Pwrand([5, 7], [0.85, 0.15], inf),\n\t\t\\velocity, Pwhite(50, 100))\n])", false } };
     if (native()) { PopupMenu q; const auto* l = patchLanguage (shown == 1 ? "cs" : shown == 2 ? "ck" : "pd"); const bool f = isFxRow (row); q.addSectionHeader (l->name + (f ? ": effects" : ": instruments")); for (auto& e : l->blocks()) if (e.effect == f) q.addItem (e.name, [this, e] { p.setCodeText (ch, row, e.text); p.nameBlock (ch, row, e.name); showBlock(); focus(); }); return q.showMenuAsync (PopupMenu::Options().withTargetComponent (examples)); }
-    PopupMenu m; const bool fx = isFxRow (row); m.addSectionHeader (fx ? "Code for this effect" : "Code for this instrument");
+    PopupMenu m; if (! isFxRow (row)) trackerMenu (m); const bool fx = isFxRow (row); m.addSectionHeader (fx ? "Code for this effect" : "Code for this instrument");
     auto put = [this] (String c) { return [this, c] { box->loadContent (c); store(); focus(); }; }; for (auto& e : es) if (e.fx == fx) m.addItem (e.name, put (e.code));
     if (fx) { m.addItem ("Your own effect, to start from", put (kOwnEffect)); String was; for (auto& e : scEffects()) { if (e.group != was) m.addSectionHeader (was = e.group); m.addItem (e.name, put (e.code)); } }
     if (! fx)
