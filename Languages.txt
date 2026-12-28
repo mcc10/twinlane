@@ -1,7 +1,7 @@
 # The languages and engines inside Twinlane: name | version | what it does | where it comes from | how its releases are named | file that holds its address | address
 # Twinlane shows the first three. The rest is for .github/newer.py, which looks for new releases every week.
 SuperCollider|3.14.1|code, synths, Patchbay|supercollider/supercollider|Version-(\d+\.\d+\.\d+)|SuperCollider/CMakeLists.txt|https://github.com/supercollider/supercollider/releases/download/Version-{}/SuperCollider-{}-Source.tar.bz2
-sc3-plugins|3.13.0|more sounds for SuperCollider|supercollider/sc3-plugins|Version-(\d+\.\d+\.\d+)|SuperCollider/SC3Plugins.cmake|https://github.com/supercollider/sc3-plugins/releases/download/Version-{}/sc3-plugins-{}-Source.tar.bz2
+sc3-plugins|3.14.1|more sounds for SuperCollider|supercollider/sc3-plugins|Version-(\d+\.\d+\.\d+)|SuperCollider/SC3Plugins.cmake|https://github.com/supercollider/sc3-plugins/releases/download/Version-{}/sc3-plugins-{}-Source.tar.bz2
 Csound|7.1.0-dev|patches and code|csound/csound|(\d+\.\d+\.\d+)|Csound/CMakeLists.txt|https://github.com/csound/csound/archive/refs/tags/{}.tar.gz
 ChucK|1.5.6.0-dev|patches and code|ccrma/chuck|chuck-(\d+\.\d+\.\d+\.\d+)|ChucK/CMakeLists.txt|https://github.com/ccrma/chuck/archive/refs/tags/chuck-{}.tar.gz
 Pure Data|0.56-5|patches|pure-data/pure-data|(\d+\.\d+-\d+)|PureData/CMakeLists.txt|https://github.com/pure-data/pure-data/archive/refs/tags/{}.tar.gz
