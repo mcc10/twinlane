@@ -15,6 +15,7 @@ extern t_class* text_class; int obj_ninlets (const t_object*); int obj_noutlets 
 // Knobs: [tl-knob cutoff 50 8000 800 log] in a patch makes a knob called cutoff, from 50 to 8000, starting at 800. [tl-knob~] is the same as a
 // signal, smoothed. A slider, number box, toggle or radio with a receive name becomes a knob too. MIDI comes from [notein], [ctlin], [bendin].
 // The song's clock: [r tl-bpm], [r tl-beat] (the number of each beat as it starts), [r tl-playing].
+// As a pattern: [noteout] and [makenote] play the song's instruments, [r tl-bang] is the Bang button, and [r tl-step] counts sixteenths. All to the sample.
 namespace tl
 {
 using juce::String; using juce::File;
@@ -59,9 +60,12 @@ struct PdCore : PatchCore
     t_pdinstance* pd = nullptr; void* patch = nullptr; File temp; juce::StringArray log; std::vector<std::string> names; double lastBpm = -1; long lastBeat = -1; int lastOn = -1; float in[128] {}, out[128] {}; int have = 0;
     std::vector<std::pair<std::string, SharedLink>> net; std::vector<void*> bound; static void heard (const char* who, float v) { if (auto* c = static_cast<PdCore*> (libpd_get_instancedata())) for (auto& x : c->net) if (x.first == who) x.second.tell (v); }
     static void print (const char* s) { if (auto* c = static_cast<PdCore*> (libpd_get_instancedata())) { c->line += String::fromUTF8 (s); while (c->line.containsChar ('\n')) { const auto one = c->line.upToFirstOccurrenceOf ("\n", false, false).trim(); if (one.isNotEmpty() && c->log.size() < 40) c->log.add (one); c->line = c->line.fromFirstOccurrenceOf ("\n", false, false); } } } String line;
-    PdCore (const String& text, const File& home, double rate)
+    const bool pattern; const double sr; double beatAt = 0, perSample = 0, tickAt = 0; t_clock *stepClock = nullptr, *bangClock = nullptr; long lastStep = -1, stepNow = 0; bool struck = false; int strikeAt = 0;
+    static void played (int channel, int note, int vel) { if (auto* c = static_cast<PdCore*> (libpd_get_instancedata())) if (c->pattern) c->give ({ (int) std::lround (clock_gettimesince (c->tickAt) * c->sr / 1000), note, vel, channel % 16 == 0 ? 0 : channel % 16 + 1, -1, -1.0 }); }
+    static void tellPd (const char* who, float v) { if (auto* t = gensym (who)->s_thing) pd_float (t, v); } /* from inside Pd, which is locked then */ static void stepped (PdCore* c) { if (c->stepNow % 4 == 0) tellPd ("tl-beat", (float) (c->stepNow / 4)); tellPd ("tl-step", (float) c->stepNow); } static void hit (PdCore*) { if (auto* t = gensym ("tl-bang")->s_thing) pd_bang (t); }
+    PdCore (const String& text, const File& home, double rate, bool asPattern = false) : pattern (asPattern), sr (rate)
     {
-        static std::once_flag once; std::call_once (once, [] { libpd_init(); }); { const std::unique_lock l (instances()); pd = libpd_new_instance(); } if (pd == nullptr) { problem = "Pd could not be started"; return; } libpd_set_instance (pd); libpd_set_instancedata (this, nullptr); libpd_set_printhook (print); libpd_set_floathook (heard);
+        static std::once_flag once; std::call_once (once, [] { libpd_init(); }); { const std::unique_lock l (instances()); pd = libpd_new_instance(); } if (pd == nullptr) { problem = "Pd could not be started"; return; } libpd_set_instance (pd); libpd_set_instancedata (this, nullptr); libpd_set_printhook (print); libpd_set_floathook (heard); libpd_set_noteonhook (played); tickAt = clock_getlogicaltime(); if (pattern) { stepClock = clock_new (this, (t_method) stepped); bangClock = clock_new (this, (t_method) hit); }
         libpd_init_audio (2, 2, (int) std::lround (rate)); libpd_add_to_search_path (pdLibrary().getFullPathName().toRawUTF8()); if (home.isDirectory()) libpd_add_to_search_path (home.getFullPathName().toRawUTF8());
         knobs = knobsIn (text); for (auto& k : knobs) names.push_back (k.id.toStdString()); temp = File::getSpecialLocation (File::tempDirectory).getChildFile ("twinlane-pd-" + String::toHexString (juce::Random::getSystemRandom().nextInt64())); temp.createDirectory(); for (auto& f : patchFiles (text)) temp.getChildFile (f.name.isEmpty() ? String ("patch.pd") : f.name).replaceWithText (f.text, false, false, "\n");
         patch = libpd_openfile ("patch.pd", temp.getFullPathName().replaceCharacter ('\\', '/').toRawUTF8()); if (patch == nullptr) problem = "Pd could not read this patch";
@@ -69,11 +73,16 @@ struct PdCore : PatchCore
         for (auto& n : sharedNames (text)) { SharedLink l; l.slot = Shared::all().find (n.c_str() + 1); net.push_back ({ n, l }); if (auto* b = libpd_bind (n.c_str())) bound.push_back (b); }
         libpd_start_message (1); libpd_add_float (1); libpd_finish_message ("pd", "dsp");
     }
-    ~PdCore() override { if (pd != nullptr) { libpd_set_instance (pd); for (auto* b : bound) libpd_unbind (b); if (patch != nullptr) libpd_closefile (patch); libpd_set_instancedata (nullptr, nullptr); const std::unique_lock l (instances()); libpd_free_instance (pd); } if (temp != File()) temp.deleteRecursively(); }
+    ~PdCore() override { if (pd != nullptr) { libpd_set_instance (pd); if (stepClock != nullptr) clock_free (stepClock); if (bangClock != nullptr) clock_free (bangClock); for (auto* b : bound) libpd_unbind (b); if (patch != nullptr) libpd_closefile (patch); libpd_set_instancedata (nullptr, nullptr); const std::unique_lock l (instances()); libpd_free_instance (pd); } if (temp != File()) temp.deleteRecursively(); }
     void run (float* l, float* r, int n) override // Pd works 64 samples at a time, and so does Twinlane
     {
         if (pd == nullptr || patch == nullptr) return; const std::shared_lock lock (instances()); libpd_set_instance (pd);
         { float v; for (auto& x : net) if (x.second.news (v)) libpd_float (x.first.c_str(), v); }
+        if (pattern)
+        {
+            tickAt = clock_getlogicaltime(); const double next = std::ceil (beatAt * 4 - 1.0e-6); if (perSample > 0 && (long) next != lastStep) if (const double at = std::max (0.0, (next / 4 - beatAt) / perSample); at < 63.5) { stepNow = lastStep = (long) next; clock_delay (stepClock, std::round (at) * 1000 / sr); }
+            if (std::exchange (struck, false)) clock_delay (bangClock, strikeAt * 1000 / sr);
+        }
         for (int at = 0; at + 64 <= n; at += 64) { for (int i = 0; i < 64; ++i) { in[i * 2] = l[at + i]; in[i * 2 + 1] = r[at + i]; } libpd_process_float (1, in, out); for (int i = 0; i < 64; ++i) { l[at + i] = out[i * 2]; r[at + i] = out[i * 2 + 1]; } }
     }
     void midi (int status, int a, int b) override
@@ -88,8 +97,10 @@ struct PdCore : PatchCore
     }
     void poke (const std::vector<int>& path, int box, bool bang, float v) override { if (pd == nullptr || patch == nullptr) return; const std::shared_lock lock (instances()); libpd_set_instance (pd); auto* c = canvasAt (path); auto* g = c != nullptr ? c->gl_list : nullptr; while (g != nullptr && box-- > 0) g = g->g_next; if (g != nullptr && pd_checkobject (&g->g_pd) != nullptr) { if (bang) pd_bang (&g->g_pd); else pd_float (&g->g_pd, v); } }
     void set (int k, float v) override { if (pd == nullptr || k >= (int) names.size()) return; const std::shared_lock lock (instances()); libpd_set_instance (pd); libpd_float (names[(size_t) k].c_str(), v); }
+    void bang (int at) override { struck = true; strikeAt = at; }
     void time (double bpm, double beat, bool playing) override
     {
+        if (pattern) { beatAt = beat; perSample = bpm / 60 / sr; if (pd != nullptr && (bpm != lastBpm || lastOn != 1)) { const std::shared_lock lock (instances()); libpd_set_instance (pd); if (bpm != lastBpm) libpd_float ("tl-bpm", (float) bpm); if (lastOn != 1) libpd_float ("tl-playing", 1); lastBpm = bpm; lastOn = 1; } return; }
         if (pd == nullptr) return; if (bpm == lastBpm && (int) playing == lastOn && (! playing || (long) std::floor (beat) == lastBeat)) return; const std::shared_lock lock (instances()); libpd_set_instance (pd);
         if (bpm != lastBpm) { lastBpm = bpm; libpd_float ("tl-bpm", (float) bpm); } if ((int) playing != lastOn) { lastOn = playing; libpd_float ("tl-playing", playing ? 1.0f : 0.0f); lastBeat = -1; } if (playing && (long) std::floor (beat) != lastBeat) { lastBeat = (long) std::floor (beat); libpd_float ("tl-beat", (float) lastBeat); }
     }
@@ -106,7 +117,7 @@ static std::vector<PatchExample> pdExamples() // the first comment of each says:
 }
 PatchLanguage pdLanguage()
 {
-    PatchLanguage l; l.key = "pd"; l.name = "Pure Data"; l.extension = "pd"; l.program = "Pd"; l.site = "puredata.info"; l.make = [] (const String& t, const File& h, double r) { return std::make_shared<PdCore> (t, h, r); }; l.examples = pdExamples; l.gather = [] (const String& t, const File& f) { return gather (t, f); }; l.blocks = [] { return blockFiles (".pd-block", pdExamples(), {}); }; l.holds = [] (const String& t) { return t.contains ("notein"); }; l.isInstrument = [] (const String& t) { for (auto& s : statements (patchFiles (t)[0].text)) if (s[1] == "obj" && s[4] == "adc~") return false; return true; };
+    PatchLanguage l; l.key = "pd"; l.name = "Pure Data"; l.extension = "pd"; l.program = "Pd"; l.site = "puredata.info"; l.make = [] (const String& t, const File& h, double r) { return std::make_shared<PdCore> (t, h, r); }; l.makePattern = [] (const String& t, double r) { return std::make_shared<PdCore> (t, File(), r, true); }; l.examples = pdExamples; l.gather = [] (const String& t, const File& f) { return gather (t, f); }; l.blocks = [] { return blockFiles (".pd-block", pdExamples(), {}); }; l.holds = [] (const String& t) { return t.contains ("notein"); }; l.isInstrument = [] (const String& t) { for (auto& s : statements (patchFiles (t)[0].text)) if (s[1] == "obj" && s[4] == "adc~") return false; return true; };
     l.empty = "#N canvas 200 200 560 360 12;\n#X text 20 16 A note comes in at the top. Its pitch plays the oscillator and its loudness opens the envelope.;\n#X obj 20 60 notein;\n#X obj 20 100 mtof;\n#X obj 20 140 osc~;\n#X obj 140 140 tl-env~ 5 200 0.7 300;\n#X obj 20 190 *~;\n#X obj 20 230 *~ 0.4;\n#X obj 20 270 dac~;\n#X connect 1 0 2 0;\n#X connect 1 1 4 0;\n#X connect 2 0 3 0;\n#X connect 3 0 5 0;\n#X connect 4 0 5 1;\n#X connect 5 0 6 0;\n#X connect 6 0 7 0;\n#X connect 6 0 7 1;\n"; l.blankBlock = l.empty; l.blankEffect = "#N canvas 200 200 560 320 12;\n#X text 20 16 Sound comes in at the top and leaves at the bottom. Put something between.;\n#X obj 20 60 adc~;\n#X obj 20 180 dac~;\n#X connect 1 0 2 0;\n#X connect 1 1 2 1;\n"; return l;
 }
 } // namespace tl

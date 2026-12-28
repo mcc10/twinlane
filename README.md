@@ -518,6 +518,31 @@ In the Code view, **+ Block** adds an instrument or an effect in **SuperCollider
 
 The number after the name is what you get before anybody has set it. Try **Conductor** (ChucK) on one channel and **Filter that listens to another block** (SuperCollider, under Examples) on another.
 
+## Patterns: code that plays the instruments
+
+**Patterns**, under the grid (also under Windows, or Tab+P), is a code window whose patterns play the instruments of your song: samples, synths, drum racks, the piano and VSTs. Each tab is a pattern in **SuperCollider**, **Pure Data**, **Csound** or **ChucK**. The first button switches the language, and its menu has ready-made patterns in all four. Up to twelve play at once.
+
+- **Run** (Ctrl+Enter) starts the pattern on the next bar, or at once when the song is stopped. Run it again after a change. A mistake never stops what plays. When the song stops, patterns stop with it, and Play brings them back on its first beat.
+- **To** is the channel it plays on, and **Plays** the instrument. Arps, note effects and the channel's effects work on it as they do on your keyboard.
+- **Sync** is whose tempo it follows: the master's, or that of any channel. **Own BPM** gives it a speed of its own, to drag while it plays. It stays tied to what it is synced to, so when that gets faster, so does the pattern. The button beside it has ratios such as 3:2.
+- **BANG** (Ctrl+B) sends it a bang. The menu beside it says when: at once, on the next beat or bar, by itself every so many beats, or from every note of another channel, so that a trigger lane fires your code.
+- **Record** writes what it plays onto its channel: **notes** into the grid, **audio** into the twinlane, or both. It begins at the start of a pattern of the song and ends on the end of one, then the pattern stops and the grid plays what was recorded. The menu has for how long, whether to keep the notes that are there, and recording all that play. Undo brings the old ones back. After recording both, the notes are muted there, so that you do not hear everything twice.
+
+What a pattern looks like in each language:
+
+| | Notes | A bang | Time |
+|---|---|---|---|
+| SuperCollider | An ordinary `Pbind(...)`, `Ppar`, `Pdef`: `\degree`, `\scale`, `\dur`, `\legato`, `\amp` or `\velocity`, chords, `\strum`. `\track` is another channel, `\inst` another instrument, by number. With an `\instrument` it is a SynthDef, which sounds on the channel | Runs `~bang = { \|n\| ... }`, and plays the pattern or event it gives back. Without one, the pattern starts again | The clock is the pattern's own |
+| Pure Data | `[makenote]` into `[noteout]`. Channel 1 is the pattern's own, 2 to 16 are those channels of the song | `[r tl-bang]` | `[r tl-step]` counts sixteenths, `[r tl-beat]` beats, `[r tl-bpm]` |
+| Csound | `noteondur2`, `noteondur`, `midion`, `moscil`. Channels as in Pure Data | Starts `instr bang` | `metro`, `trigseq`, `seqtime`, `schedkwhen`, or an instrument that schedules itself. The channels `bpm` and `beat` |
+| ChucK | `Part`, or `TL.note(key, loudness, length, channel)` | `TL.bang() => now` | `Part`, `TL.goTo(beat)`, and any duration `=> now` |
+
+**ChucK's Part** is a line of music with a place in time of its own. It adds up where each note belongs and goes to exactly there, so it never drifts, and it follows a tempo that is moving. Spork as many as you like: `Part p; 1.01 => p.speed; while (true) p.step(60, 0.8, 0.25);`
+
+- `step (key, loudness, beats)` plays and moves on, `play` plays without moving, `rest` or `wait` moves without playing. `chord`, `ratchet (key, loudness, beats, hits)`.
+- `join (4)` goes to the next bar. `bang()` sleeps until the next bang.
+- `speed`, `gate` (how much of its time a note sounds), `swing`, `channel` and `inst` are numbers to set.
+
 ## Code lane
 
 (The lane shows by itself on tracks that have clips. To see it on others, or on every track, use the track's **...** menu > **Code column**.)
@@ -746,6 +771,7 @@ Your guitar plays a synth, live. Select the track, open the **Channel** tab and 
 | Key | Does |
 | --- | --- |
 | Tab + 1 to 5 | Channel, Sound, Effects, Files, LFO |
+| Tab + P | Patterns: code that plays the instruments |
 | Tab + 6, 7, 8, 9, 0 | Code clips, terminal, sample editor, sheet music, SuperCollider help |
 | Tab + M | Mixer, and back to the grid |
 | Tab + V | Video, and back to the grid |

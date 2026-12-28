@@ -90,6 +90,11 @@ public:
     void stopCode (int channel, int row);
     // Blocks in other languages: what each was made from, and what became of it.
     struct MadeBlock { juce::String text, lang, error, spareOf; bool on = false, tried = false, again = false, told = false; int heard = 0; std::shared_ptr<tl::PatchCore> core; }; std::array<MadeBlock, (size_t) (tl::kCodeChannels * tl::kCodeRows)> made; double blockRate = 0; bool anyNative() const; juce::String playTerm (const juce::String& doc, const juce::String& lang, const juce::String& text, int channel); void stopTerm (const juce::String& doc = {}); int termOf (const juce::String& doc) const; std::array<juce::String, 12> termDocs; std::array<std::shared_ptr<tl::PatchCore>, 12> termCores; std::array<int, 12> termHeard {}; std::shared_ptr<tl::PatchCore> buildBlock (int channel, int row, juce::String& error); void playBlock (int channel, int row), orderBlocks (int channel), blockTick();
+    // ---- patterns: code that plays the song's instruments (PatternPlay.cpp)
+    enum PatternHow { patternNextBar, patternNow, patternWaits }; juce::String playPattern (const tl::Song::CodeText&, PatternHow = patternNextBar, bool bangToo = false); void stopPattern (const juce::String& doc = {}), bangPattern (const tl::Song::CodeText&), setPattern (const tl::Song::CodeText&), patternTick(); // playPattern: what is wrong, or nothing
+    int patternOf (const juce::String& doc) const, patternState (const juce::String& doc) const, patternChannel (const tl::Song::CodeText&) const; juce::String patternError (const juce::String& doc) const; juce::uint32 patternBangs (const juce::String& doc) const; double clockBpm (int channel) const;
+    juce::String recordPatterns (const std::vector<tl::Song::CodeText>&); void stopPatternRecord(); bool patternRecording() const { return patternRecord.stage != 0; } juce::String patternRecordText() const; // records from the start of a pattern of the song. Pressed again, it stops
+    std::pair<juce::String, juce::String> patternTrouble; // the last one that could not start, and why
     void startCode();                            // starts SuperCollider if it is not running
     bool allowed (const juce::String& code) const; void allow (const juce::String& code); void feedPads(); bool padsDirty = true; int padState = -1;
     int codeGoesTo (int channel) const { const int t = model.codeOf (channel).to; return t == tl::kMaster || (t >= 0 && model.has (t)) ? t : channel; } // the channel this strip's clips play through
@@ -147,6 +152,8 @@ private:
     void timerCallback() override;
     void publish();
     void commitTakes(); void writeNotes(); void pollRecorder(); void finishRecording(); void eraseCurves (tl::Song&, const std::function<bool (int)>&);
+    struct PatternPlay { bool on = false, waits = false, bangToo = false; tl::Song::CodeText doc; juce::String error, spareOf; int how = 0, heard = 0; std::shared_ptr<tl::PatchCore> core; }; std::array<PatternPlay, 12> playing; int patternsOf = 0; double patternRate = 0; std::shared_ptr<tl::PatchCore> buildPattern (const tl::Song::CodeText&, juce::String& error); void recordMade (const tl::NoteEvent&);
+    struct { int stage = 0, after = 0, count = 0; bool whole = false; std::vector<juce::String> docs; std::set<std::pair<int, int>> taped; juce::String says; } patternRecord; // stage: 1 getting ready, 2 it runs, 3 the end is still being written
     void recordNote (const tl::NoteEvent&); void stepNote (const tl::NoteEvent&); void addColumn (int track); std::set<int> chordKeys; // the notes of a chord still held
     void writeAutomation(); void codeReady(); void codeTick(); std::set<std::pair<int, int>> wanted; bool codeTried = false; std::vector<tl::InstPtr> codeInsts;
     void feedLibrary(); std::shared_ptr<tl::LibraryHost> library;

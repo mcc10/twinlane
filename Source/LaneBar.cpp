@@ -6,7 +6,7 @@ using namespace tl; using juce::String; using juce::PopupMenu;
 // ---------------------------------------------------------------- all of a track's notes or audio in this pattern, sent to another track or cleared
 LaneBar::LaneBar (Processor& pr, PatternView& v) : p (pr), view (v)
 {
-    for (auto* b : { &genB, &textB, &renderB, &notes, &noNotes, &gridEvery, &audio, &noAudio, &every, &noEvery }) addAndMakeVisible (b);
+    for (auto* b : { &genB, &patB, &textB, &renderB, &notes, &noNotes, &gridEvery, &audio, &noAudio, &every, &noEvery }) addAndMakeVisible (b);
     notes.onClick = [this] { sendMenu (false); }; audio.onClick = [this] { sendMenu (true); }; noNotes.onClick = [this] { clear (false); }; noAudio.onClick = [this] { clear (true); };
     notes.setTooltip ("Puts all the notes of this track in this pattern on another track, with their settings and step commands"); audio.setTooltip ("Puts all the audio on this track's twinlane in this pattern on another track's twinlane");
     every.setTooltip ("Locks each twinlane together over the patterns. Take any clip, and all the audio of its channel comes along, in every pattern, or in the patterns you have chosen in the song row. Drag it to another channel and it keeps its time. Delete, Mute, volume and the other settings reach all of it too. Press again to work on single clips");
@@ -17,6 +17,7 @@ LaneBar::LaneBar (Processor& pr, PatternView& v) : p (pr), view (v)
     };
     textB.setTooltip ("The pattern as text, in a window: type drums, notes, chords and rules, and they are on the grid"); textB.onClick = [this] { openWindow (p, textWindow); };
     genB.setTooltip ("Algorithms write the notes: drums for DrumGizmo or a drum rack, and a bass, chords and a melody to go with them, on this channel and others"); genB.onClick = [this] { openWindow (p, generateWindow); };
+    patB.setTooltip ("Code that plays the instruments: Pbinds, Pure Data, Csound or ChucK, with a Bang button and a BPM of its own. Record writes what it plays into the grid or the twinlane  (Tab+P)"); patB.onClick = [this] { openWindow (p, patternWindow); };
     renderB.setTooltip ("Turns this pattern into sound: this channel or all of them, effects included, as a new instrument, on a drum pad, or in the twinlane of a new channel. It is exactly as long as the pattern, so it loops"); renderB.onClick = [this] { carry::renderMenu (p, renderB); };
     noEvery.setTooltip ("Takes all the audio off this track's twinlane in every pattern of the song. Undo brings it back");
     noEvery.onClick = [this] { if (p.ui.master) return; const int t = p.ui.track; int k = 0; const auto ids = clipsEverywhere (p.song(), t, &k); p.edit ([&] (Song& s) { takeEverywhere (s, ids, t); }); say (p.song().tracks[(size_t) t].name + ": twinlane cleared in " + String (k) + (k == 1 ? " pattern" : " patterns") + ". Undo brings it back"); };
@@ -32,8 +33,8 @@ void LaneBar::refresh()
 }
 void LaneBar::resized()
 {
-    auto r = getLocalBounds().reduced (8, 3); name = r.removeFromLeft (juce::jlimit (0, 120, r.getWidth() - 950)); const int w = std::min (140, (r.getWidth() - 52 - 56 - 74 - 84) / 7);
-    for (auto* b : { &genB, &textB, &renderB, &notes, &noNotes, &gridEvery, &audio, &noAudio, &every, &noEvery }) { b->setBounds (r.removeFromLeft (b == &genB ? 80 : b == &textB ? 52 : b == &renderB ? 70 : w)); r.removeFromLeft (b == &gridEvery || b == &noAudio ? 14 : 4); }
+    auto r = getLocalBounds().reduced (8, 3); name = r.removeFromLeft (juce::jlimit (0, 120, r.getWidth() - 1028)); const int w = std::min (140, (r.getWidth() - 78 - 52 - 56 - 74 - 84) / 7);
+    for (auto* b : { &genB, &patB, &textB, &renderB, &notes, &noNotes, &gridEvery, &audio, &noAudio, &every, &noEvery }) { b->setBounds (r.removeFromLeft (b == &genB ? 80 : b == &patB ? 74 : b == &textB ? 52 : b == &renderB ? 70 : w)); r.removeFromLeft (b == &gridEvery || b == &noAudio ? 14 : 4); }
 }
 void LaneBar::paint (juce::Graphics& g)
 {
