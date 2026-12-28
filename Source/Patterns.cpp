@@ -31,7 +31,7 @@ void PatternRack::play (int id, Unit& u, bool speaks, const CodeClock& k, const 
         if (s.waiting) if (const double at = (next (s.wait) - from) / per; at < kBlock - 0.5) { s.waiting = false; strike ((int) std::lround (at)); }
         if (const double every = how.bangEvery; every > 0 && per > 0) for (double at = next (every); (at - from) / per < kBlock - 0.5; at += every) if (const long n = std::lround (at / every); n != u.last) { u.last = n; strike ((int) std::lround ((at - from) / per)); }
     }
-    float x[2][kBlock]; std::copy_n (live[0], kBlock, x[0]); std::copy_n (live[1], kBlock, x[1]); u.core->run (x[0], x[1], kBlock);
+    float x[2][kBlock]; std::copy_n (live[0], kBlock, x[0]); std::copy_n (live[1], kBlock, x[1]); u.core->ahead = kBlock + u.late; /* what it plays is heard a block later */ u.core->run (x[0], x[1], kBlock);
     if (speaks) for (int i = 0; i < u.core->numMade; ++i) { const auto& m = u.core->made[(size_t) i]; add ({ m.at + u.late, id, m.note, m.vel, m.lane, m.inst, m.seconds < 0 ? -1.0 : std::max (1.0, m.seconds * rate) }); } u.core->numMade = 0;
     // Its own sound, for patterns that make one too. The channel's notes are heard a block after they are played, so this waits as long.
     const int to = juce::jlimit (0, kCodeChannels - 1, how.to.load()); float* const* d = out + to * 2; const bool shut = how.muted;

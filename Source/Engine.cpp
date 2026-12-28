@@ -331,6 +331,7 @@ void Engine::shareLevel (int ch, float total)
 }
 void Engine::runCode()
 {
+    Signals::all().next();
     std::swap (codeIn, codeWas); codeIn.clear(); std::swap (codeLive, codeLiveWas); codeLive.clear();
     const float* in[kCodeChannels * 2] {}; float* out[kCodeChannels * 2] {};
     for (int t = 0; t < kTracks; ++t)

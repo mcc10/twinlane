@@ -1,6 +1,7 @@
 #include "Patch.h"
 #include "ScPatch.h"
 #include "Shared.h"
+#include <regex>
 #include "BinaryData.h"
 #include <mutex>
 #include "chuck.h"
@@ -20,6 +21,7 @@ using juce::String; using juce::File; using juce::StringArray;
 static const char* const kBefore = R"(global float tl_bpm; global float tl_beat; global float tl_frame; global int tl_on; global int tl_q[512]; global int tl_w; global Event tl_ev; global Event tl_bang;
 public class TL { fun static dur beat() { return (tl_bpm > 1 ? 60.0 / tl_bpm : 0.5)::second; } fun static dur bar() { return 4 * beat(); } fun static float bpm() { return tl_bpm; } fun static int on() { return tl_on; }
 fun static void send(string name, float value) { TLNet.send(name, value); } fun static float get(string name) { return TLNet.get(name, 0); } fun static float get(string name, float otherwise) { return TLNet.get(name, otherwise); }
+fun static void fire(string name) { TLNet.fire(name, 1); } fun static void fire(string name, float value) { TLNet.fire(name, value); }
 fun static float at() { return tl_beat + ((now / samp) - tl_frame) * (samp / beat()); }
 fun static void sync(float every) { if (every <= 0) 1 => every; at() => float here; (Math.floor(here / every + 1.01) * every - here) * beat() => dur wait; if (wait < 1::samp) 1::samp => wait; wait => now; }
 fun static Event bang() { return tl_bang; }
@@ -50,10 +52,13 @@ static String noComments (const String& t) { String o; auto p = t.getCharPointer
 
 CK_DLL_SFUN (net_send) { const std::string n = GET_NEXT_STRING_SAFE (ARGS); const auto v = (float) GET_NEXT_FLOAT (ARGS); auto& s = Shared::all(); s.set (s.find (n.c_str()), v); juce::ignoreUnused (TYPE, RETURN, VM, SHRED, API); }
 CK_DLL_SFUN (net_get) { const std::string n = GET_NEXT_STRING_SAFE (ARGS); const auto v = (float) GET_NEXT_FLOAT (ARGS); auto& s = Shared::all(); RETURN->v_float = s.get (s.find (n.c_str()), v); juce::ignoreUnused (TYPE, VM, SHRED, API); }
-CK_DLL_SFUN (net_note);
+CK_DLL_SFUN (net_note); CK_DLL_SFUN (net_fire);
+// TL.on ("hit") is an event of its own for every name, and TL.value ("hit") what came with it. This is what stands behind one: it wakes them on the right sample.
+static String signalGlobals (const String& n) { return "global Event tl_s_" + n + "; global float tl_v_" + n + "; "; }
+static String signalShred (const String& n) { return signalGlobals (n) + String ("global Event tl_b_@; global int tl_o_@[64]; global float tl_f_@[64]; global int tl_w_@; int r; while (true) { tl_b_@ => now; now => time base; while (r != tl_w_@) { base + tl_o_@[r % 64]::samp => time t; if (t > now) t => now; tl_f_@[r % 64] => tl_v_@; tl_s_@.broadcast(); r + 1 => r; me.yield(); } }").replace ("@", n); }
 static t_CKBOOL CK_DLL_CALL net_query (Chuck_DL_Query* QUERY)
 {
-    QUERY->setname (QUERY, "TLNet"); QUERY->begin_class (QUERY, "TLNet", "Object"); QUERY->add_sfun (QUERY, net_send, "void", "send"); QUERY->add_arg (QUERY, "string", "name"); QUERY->add_arg (QUERY, "float", "value"); QUERY->add_sfun (QUERY, net_get, "float", "get"); QUERY->add_arg (QUERY, "string", "name"); QUERY->add_arg (QUERY, "float", "otherwise"); QUERY->add_sfun (QUERY, net_note, "void", "note"); QUERY->add_arg (QUERY, "int", "key"); QUERY->add_arg (QUERY, "float", "vel"); QUERY->add_arg (QUERY, "float", "seconds"); QUERY->add_arg (QUERY, "int", "channel"); QUERY->add_arg (QUERY, "int", "inst"); QUERY->end_class (QUERY); return TRUE;
+    QUERY->setname (QUERY, "TLNet"); QUERY->begin_class (QUERY, "TLNet", "Object"); QUERY->add_sfun (QUERY, net_send, "void", "send"); QUERY->add_arg (QUERY, "string", "name"); QUERY->add_arg (QUERY, "float", "value"); QUERY->add_sfun (QUERY, net_get, "float", "get"); QUERY->add_arg (QUERY, "string", "name"); QUERY->add_arg (QUERY, "float", "otherwise"); QUERY->add_sfun (QUERY, net_note, "void", "note"); QUERY->add_arg (QUERY, "int", "key"); QUERY->add_arg (QUERY, "float", "vel"); QUERY->add_arg (QUERY, "float", "seconds"); QUERY->add_arg (QUERY, "int", "channel"); QUERY->add_arg (QUERY, "int", "inst"); QUERY->add_sfun (QUERY, net_fire, "void", "fire"); QUERY->add_arg (QUERY, "string", "name"); QUERY->add_arg (QUERY, "float", "value"); QUERY->end_class (QUERY); return TRUE;
 }
 struct CkCore : PatchCore
 {
@@ -69,13 +74,15 @@ struct CkCore : PatchCore
     std::unique_ptr<ChucK> ck; String out, err; mutable juce::SpinLock words; bool ins, ok = false; struct Name { std::string id; bool whole; }; std::vector<Name> names; int wrote = 0; bool pedal = false; std::array<bool, 128> down {}, held {}; std::vector<SAMPLE> in, o; double lastBpm = -1; int lastOn = -1; float bend = 0; long blocks = 0;
     const bool pattern; CkCore (const String& given, const File& home, double rate, bool block = false, bool asPattern = false) : ins (! asPattern && plays (noComments (given))), pattern (asPattern)
     {
-        static std::mutex one; std::lock_guard<std::mutex> l (one); Turn turn (this); const auto text = given.replace ("\r", ""); ChucK::enableSystemCall = FALSE; ck = std::make_unique<ChucK>(); ck->setChoutCallback (said); ck->setCherrCallback (complained); ck->setStdoutCallback (said); ck->setStderrCallback (complained);
+        static std::mutex one; std::lock_guard<std::mutex> l (one); Turn turn (this); auto text = given.replace ("\r", ""); { const std::regex on ("TL\\s*\\.\\s*(on|value)\\s*\\(\\s*\"([A-Za-z0-9_]{1,31})\"\\s*\\)"); const auto t = text.toStdString(); for (std::sregex_iterator i (t.begin(), t.end(), on), e; i != e; ++i) { const auto n = (*i)[2].str(); if (std::find (signals.begin(), signals.end(), n) == signals.end()) { signals.push_back (n); ear.names.push_back (Signals::all().find (n.c_str())); } } if (! signals.empty()) { text = String::fromUTF8 (std::regex_replace (std::regex_replace (t, std::regex ("TL\\s*\\.\\s*on\\s*\\(\\s*\"([A-Za-z0-9_]{1,31})\"\\s*\\)"), "tl_s_$1"), std::regex ("TL\\s*\\.\\s*value\\s*\\(\\s*\"([A-Za-z0-9_]{1,31})\"\\s*\\)"), "tl_v_$1").c_str()); String g; for (auto& n : signals) g << signalGlobals (n); text = g + text; } } counts.resize (signals.size()); ChucK::enableSystemCall = FALSE; ck = std::make_unique<ChucK>(); ck->setChoutCallback (said); ck->setCherrCallback (complained); ck->setStdoutCallback (said); ck->setStderrCallback (complained);
         ck->setParam (CHUCK_PARAM_SAMPLE_RATE, (t_CKINT) std::lround (rate)); ck->setParam (CHUCK_PARAM_INPUT_CHANNELS, (t_CKINT) 2); ck->setParam (CHUCK_PARAM_OUTPUT_CHANNELS, (t_CKINT) 2); ck->setParam (CHUCK_PARAM_VM_HALT, (t_CKINT) 0); ck->setParam (CHUCK_PARAM_TTY_COLOR, (t_CKINT) 0); ck->setParam (CHUCK_PARAM_CHUGIN_ENABLE, (t_CKINT) 0); if (home.isDirectory()) ck->setParam (CHUCK_PARAM_WORKING_DIRECTORY, (home.getFullPathName().replaceCharacter ('\\', '/') + "/").toStdString());
         if (! ck->init() || ! ck->bind (net_query, "TLNet") || ! ck->start() || ! ck->compileCode (kBefore, "", 1, TRUE)) { broken = true; problem = "ChucK could not be started  " + err.trim(); return; } step (64); err = {}; out = {};
-        globals()->setGlobalFloat ("tl_bpm", 120); if (pattern && (! ck->compileCode (kPattern, "", 1, TRUE) || ! ck->compileCode (kStrike, "", 1, TRUE))) { broken = true; problem = "ChucK could not be started  " + err.trim(); return; } if (pattern) { step (64); err = {}; } if (! ck->compileCode ((ins ? kNames + text + kAfter : text).toStdString(), "", 1, TRUE)) { broken = true; problem = tidy(); return; } read = true;
+        globals()->setGlobalFloat ("tl_bpm", 120); if (pattern && (! ck->compileCode (kPattern, "", 1, TRUE) || ! ck->compileCode (kStrike, "", 1, TRUE))) { broken = true; problem = "ChucK could not be started  " + err.trim(); return; } for (auto& n : signals) if (! ck->compileCode (signalShred (n).toStdString(), "", 1, TRUE)) { broken = true; problem = "ChucK could not listen to " + String (n) + "  " + err.trim(); return; } if (pattern || ! signals.empty()) { step (64); err = {}; } if (! ck->compileCode ((ins ? kNames + text + kAfter : text).toStdString(), "", 1, TRUE)) { broken = true; problem = tidy(); return; } read = true;
         if (block) { ok = true; return; } // its first moment is the one it is started for
         findKnobs (text); step (64); step (64); begun = true; if (! ins && [&] { std::vector<t_CKUINT> ids; ck->vm()->shreduler()->get_all_shred_ids (ids); return ids.empty(); }()) problem = err.isNotEmpty() ? tidy() : String ("This ended at once, so it has no sound. End an effect with:  while (true) 1::second => now;"); else if (err.isNotEmpty()) problem = tidy(); ok = true;
     }
+    std::vector<std::string> signals; std::vector<int> counts;
+    void hearSignals (int n) { ear.hear (this, ahead, n, [&] (int k, int at, float v) { auto* g = globals(); const auto& s = signals[(size_t) k]; auto& w = counts[(size_t) k]; g->setGlobalIntArrayValue (("tl_o_" + s).c_str(), (t_CKUINT) (w % 64), at); g->setGlobalFloatArrayValue (("tl_f_" + s).c_str(), (t_CKUINT) (w % 64), v); ++w; g->setGlobalInt (("tl_w_" + s).c_str(), w); told[(size_t) k] = true; }); for (size_t k = 0; k < signals.size(); ++k) if (std::exchange (told[k], false)) globals()->broadcastGlobalEvent (("tl_b_" + signals[k]).c_str()); } std::array<bool, 64> told {};
     ~CkCore() override { static std::mutex one; std::lock_guard<std::mutex> l (one); Turn turn (this); ck.reset(); }
     Chuck_Globals_Manager* globals() { return ck->globals(); }
     String tidy() const // <compiled.code>:3:12: error: ...
@@ -95,7 +102,7 @@ struct CkCore : PatchCore
     double frames = 0; void step (int n) { frames += n; in.assign ((size_t) n * 2, 0); o.assign ((size_t) n * 2, 0); ck->run (in.data(), o.data(), n); }
     void run (float* l, float* r, int n) override
     {
-        if (! ok) { if (ins) { std::fill_n (l, n, 0.0f); std::fill_n (r, n, 0.0f); } return; } Turn turn (this); if ((int) in.size() < n * 2) { in.resize ((size_t) n * 2); o.resize ((size_t) n * 2); } for (int i = 0; i < n; ++i) { in[(size_t) i * 2] = l[i]; in[(size_t) i * 2 + 1] = r[i]; } ck->run (in.data(), o.data(), n); frames += n; if (! begun) { begun = true; for (auto& e : early) put (e.first, e.second); early.clear(); } for (int i = 0; i < n; ++i) { l[i] = (float) o[(size_t) i * 2]; r[i] = (float) o[(size_t) i * 2 + 1]; }
+        if (! ok) { if (ins) { std::fill_n (l, n, 0.0f); std::fill_n (r, n, 0.0f); } return; } Turn turn (this); if ((int) in.size() < n * 2) { in.resize ((size_t) n * 2); o.resize ((size_t) n * 2); } for (int i = 0; i < n; ++i) { in[(size_t) i * 2] = l[i]; in[(size_t) i * 2 + 1] = r[i]; } if (! signals.empty()) hearSignals (n); ck->run (in.data(), o.data(), n); frames += n; if (! begun) { begun = true; for (auto& e : early) put (e.first, e.second); early.clear(); } for (int i = 0; i < n; ++i) { l[i] = (float) o[(size_t) i * 2]; r[i] = (float) o[(size_t) i * 2 + 1]; }
         if (err.isNotEmpty() && problem.isEmpty() && ++blocks % 64 == 0) problem = tidy();
     }
     String printed() const override { const juce::SpinLock::ScopedLockType l (words); return out.trimEnd(); }
@@ -111,6 +118,7 @@ struct CkCore : PatchCore
     void set (int i, float v) override { if (! ok || i >= (int) names.size()) return; if (names[(size_t) i].whole) globals()->setGlobalInt (names[(size_t) i].id.c_str(), std::lround (v)); else globals()->setGlobalFloat (names[(size_t) i].id.c_str(), v); }
     void time (double bpm, double beat, bool on) override { if (! ok) return; if (bpm != lastBpm) globals()->setGlobalFloat ("tl_bpm", lastBpm = bpm); { globals()->setGlobalFloat ("tl_beat", beat); globals()->setGlobalFloat ("tl_frame", frames); } if ((int) on != lastOn) globals()->setGlobalInt ("tl_on", lastOn = on); }
 };
+CK_DLL_SFUN (net_fire) { const std::string n = GET_NEXT_STRING_SAFE (ARGS); const auto v = (float) GET_NEXT_FLOAT (ARGS); if (auto* c = CkCore::speaking()) if (c->ok) Signals::all().fire (Signals::all().find (n.c_str()), c->ahead, std::max (0, (int) (API->vm->now (VM) - c->frames)), v, c); juce::ignoreUnused (TYPE, RETURN, SHRED); }
 CK_DLL_SFUN (net_note) { const auto key = (int) GET_NEXT_INT (ARGS); const auto vel = (float) GET_NEXT_FLOAT (ARGS), secs = (float) GET_NEXT_FLOAT (ARGS); const auto lane = (int) GET_NEXT_INT (ARGS), inst = (int) GET_NEXT_INT (ARGS); if (auto* c = CkCore::speaking()) c->played (API->vm->now (VM), key, vel, secs, lane, inst); juce::ignoreUnused (TYPE, RETURN, SHRED); }
 static std::vector<PatchExample> ckExamples()
 {

@@ -36,7 +36,7 @@ void BlockRack::obey (const Command& m, const CodeClock& k)
 }
 void BlockRack::play (Unit& u, const float* l, const float* r, float* a, float* b, const CodeClock& k, int c)
 {
-    float x[2][kBlock]; std::copy_n (l, kBlock, x[0]); std::copy_n (r, kBlock, x[1]); const auto i = (size_t) c; u.core->time (k.perSecond[i] * 60, k.beat[i] + (u.late - kBlock) * k.perSecond[i] / rate, true); /* a block that runs is playing, also when the song stands still: its beat goes on */ u.core->run (x[0], x[1], kBlock);
+    float x[2][kBlock]; std::copy_n (l, kBlock, x[0]); std::copy_n (r, kBlock, x[1]); const auto i = (size_t) c; u.core->time (k.perSecond[i] * 60, k.beat[i] + (u.late - kBlock) * k.perSecond[i] / rate, true); /* a block that runs is playing, also when the song stands still: its beat goes on */ u.core->ahead = u.late; u.core->run (x[0], x[1], kBlock);
     for (int ch = 0; ch < 2; ++ch) for (int n = 0; n < kBlock; ++n) if (const float v = std::abs (x[ch][n]); ! (v <= 2)) x[ch][n] = ! (v < 1000) ? 0.0f : std::copysign (2 + 2 * std::tanh ((v - 2) / 2), x[ch][n]);
     if (u.late > 0) for (int ch = 0; ch < 2; ++ch) { float y[kBlock]; for (int n = 0; n < kBlock; ++n) y[n] = n < u.late ? u.stash[ch][kBlock - u.late + n] : x[ch][n - u.late]; std::copy_n (x[ch], kBlock, u.stash[ch]); std::copy_n (y, kBlock, x[ch]); }
     std::copy_n (x[0], kBlock, a); std::copy_n (x[1], kBlock, b);

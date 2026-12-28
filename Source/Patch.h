@@ -1,4 +1,5 @@
 #pragma once
+#include "Signals.h"
 #include <juce_audio_processors/juce_audio_processors.h>
 #include <atomic>
 
@@ -19,6 +20,7 @@ struct PatchCore
     struct Ports { int in = 0, out = 0; juce::uint32 sigIn = 0, sigOut = 0; bool ok = true; }; virtual std::vector<Ports> ports (const std::vector<int>&) const { return {}; } virtual void poke (const std::vector<int>&, int /*box*/, bool /*bang*/, float) {}
     // What a pattern plays: notes for the song's instruments. at: samples into this run. vel 0 ends a note. lane 0: the pattern's own channel, else one by place. seconds: how long, less than 0 for until it is ended.
     struct Made { int at, note, vel, lane, inst; double seconds; }; std::array<Made, 256> made {}; int numMade = 0; void give (Made m) { if (numMade < (int) made.size() && m.note >= 0 && m.note < 128) { m.at = std::max (0, m.at); m.vel = juce::jlimit (0, 127, m.vel); made[(size_t) numMade++] = m; } }
+    SignalEar ear; int ahead = 0; // for signals: when its first sample of a run is heard, counted from the start of the block. Set before run
     virtual void bang (int /*at*/) {} // the Bang button, or its clock: for the run that comes next
     bool broken = false, /* it cannot run at all */ waiting = false; /* yet: another program is working on it */ juce::String problem; std::vector<PatchKnob> knobs; // problem: what is wrong with it; it may still run
 };
