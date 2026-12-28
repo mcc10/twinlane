@@ -85,7 +85,7 @@ void RackView::refresh()
         for (auto& x : chain()) { cards.push_back (std::make_unique<Card> (*this, x.id)); strip.addAndMakeVisible (*cards.back()); }
         repaint();
     }
-    for (auto& c : cards) { if (const auto* q = p.song().slot (c->id); q && (q->type == fxComp || q->type == fxLimit || q->type == fxMax)) { const float now2 = p.engine.playing || c->shown < 0.99f ? p.engine.turnedDown (c->id) : 1.0f; if (std::abs (now2 - c->shown) > 0.003f) { c->shown = now2; c->repaint (0, 0, c->getWidth(), titleH); } } c->update(); const auto* s = p.song().slot (c->id); const float a = s && ! s->on ? 0.4f : 1.0f; for (auto& k : c->knobs) k->setAlpha (a); if (c->graph) c->graph->setAlpha (a); }
+    for (auto& c : cards) { if (const auto* q = p.song().slot (c->id); q && (hasEar (q->type) || q->type == fxLimit || q->type == fxMax)) { const float now2 = p.engine.playing || c->shown < 0.99f ? p.engine.turnedDown (c->id) : 1.0f; if (std::abs (now2 - c->shown) > 0.003f) { c->shown = now2; c->repaint (0, 0, c->getWidth(), titleH); } } c->update(); const auto* s = p.song().slot (c->id); const float a = s && ! s->on ? 0.4f : 1.0f; for (auto& k : c->knobs) k->setAlpha (a); if (c->graph) c->graph->setAlpha (a); }
     { bool any = false; for (auto& x : chain()) any |= x.on; const bool have = ! chain().empty(); bypass.setEnabled (have); bypass.setToggleState (have && ! any, juce::dontSendNotification); bypass.setButtonText (have && ! any ? "All bypassed" : "Bypass all"); }
     const int want = cards.empty() ? 0 : cards.back()->getBottom(); if (now != laid || want != strip.getHeight() - 6) { laid = now; resized(); }
 }
@@ -109,8 +109,9 @@ RackView::Card::Card (RackView& r, int slot) : rack (r), id (slot)
     else if (s->plugin) for (size_t k = 0; k < s->plugin->knobs.size(); ++k) make (plugSlot ((int) k), s->plugin->knobs[k].name);
     else for (size_t k = 0; k < sp.knobs.size(); ++k) make ((int) k, sp.knobs[k].name);
     make (kMix, sp.mixName); if (s->type == nfArp) { steps = std::make_unique<Steps> (*this); steps->setTooltip ("The rhythm. Drag a bar for how loud that step is, click its foot for a rest, right-click for ready-made ones"); addAndMakeVisible (*steps); }
-    if (s->type == fxSend || s->type == fxReturn || s->type == fxCab || s->type == fxPlugin) { addAndMakeVisible (target); target.onClick = [this] { if (const auto* x = rack.p.song().slot (id); x && x->plugin) { if (rack.p.plugins.problem (id).isNotEmpty()) { rack.p.plugins.retry (id); rack.p.edit ([] (Song&) {}, false); } else rack.p.plugins.open (id, x->plugin->name); return; } if (rack.p.song().slot (id)->type == fxCab) rack.loadCab (id); else rack.targetMenu (id); }; }
+    if (s->type == fxSend || s->type == fxReturn || s->type == fxCab || s->type == fxPlugin || hasEar (s->type)) { addAndMakeVisible (target); target.onClick = [this] { if (hasEar (rack.p.song().slot (id)->type)) { rack.earMenu (id); return; } if (const auto* x = rack.p.song().slot (id); x && x->plugin) { if (rack.p.plugins.problem (id).isNotEmpty()) { rack.p.plugins.retry (id); rack.p.edit ([] (Song&) {}, false); } else rack.p.plugins.open (id, x->plugin->name); return; } if (rack.p.song().slot (id)->type == fxCab) rack.loadCab (id); else rack.targetMenu (id); }; }
 }
+static bool earThere (const Song&, int ear); static String earName (const Song&, int ear); // see earMenu
 void RackView::Card::update()
 {
     auto& p = rack.p; const auto* s = p.song().slot (id); if (s == nullptr) return;
@@ -133,6 +134,7 @@ shape.setButtonText ("Type: " + String (eqKindName (eqKind (graph->v.data(), ban
     }
     else if (isNoteFx (s->type)) {}
     else if (s->plugin) { const auto bad = p.plugins.problem (id); target.setButtonText (bad.isEmpty() ? "Open its window" : bad + ". Try again"); target.setColour (Btn::textColourOffId, bad.isEmpty() ? col::text : col::rec); }
+    else if (hasEar (s->type)) { const bool there = earThere (p.song(), s->ear), aloud = p.engine.listenTo == id; target.setButtonText ((aloud ? "Hearing only: " : "Listens to: ") + earName (p.song(), s->ear)); target.setColour (Btn::buttonColourId, juce::Colour (0xff585858)); target.setColour (Btn::textColourOffId, aloud || ! there ? col::rec : s->ear >= 0 ? col::play : col::text); target.setTooltip ("Side-chain: another channel, a group or one drum pad can push this sound down. A channel counts from before its volume, so one turned all the way down still works"); }
     else if (s->type == fxCab) target.setButtonText (s->ir ? s->ir->name : "Load file...");
     else if (s->type == fxSend) target.setButtonText ("to " + chainName (s->target));
     else
@@ -306,6 +308,20 @@ void RackView::Card::menu()
     m.addItem ("Remove", [=] { p->removeEffect (slot); });
     m.showMenuAsync (PopupMenu::Options());
 }
+static bool earThere (const Song& s, int e) { if (e < 0) return true; if (e < kTracks) return s.has (e); if (e < kEarPad) return e - kEarGroup < kGroups && s.groups[(size_t) (e - kEarGroup)].used; const int k = (e - kEarPad) / 64; return k < (int) s.instruments.size() && s.instruments[(size_t) k] && s.instruments[(size_t) k]->rack; }
+static String padTitle (const Song& s, int slot, int pad) { const auto& x = s.instruments[(size_t) slot]->rack->pads[(size_t) pad]; return String::charToString ((juce::juce_wchar) ('A' + pad / 16)) + String (pad % 16 + 1) + (x.sample ? "  " + x.sample->name.substring (0, 24) : String()); }
+static String earName (const Song& s, int e)
+{
+    if (e < 0) return "itself"; if (! earThere (s, e)) return "something that is gone"; if (e < kTracks) return String (s.posOf (e) + 1) + " " + s.tracks[(size_t) e].name; if (e < kEarPad) return "group " + s.groups[(size_t) (e - kEarGroup)].name; return "pad " + padTitle (s, (e - kEarPad) / 64, (e - kEarPad) % 64);
+}
+void RackView::earMenu (int id)
+{
+    const auto& s = p.song(); const int now = s.slot (id)->ear; PopupMenu m; auto put = [this, id] (int e) { return [this, id, e] { p.edit ([=] (Song& g) { if (auto* x = g.slot (id)) x->ear = e; }); }; };
+    m.addItem ("Itself", true, now < 0, put (-1)); m.addSectionHeader ("Channels"); for (int t : s.layout) if (sel >= kPaths || t != p.ui.track) m.addItem (earName (s, t), true, now == t, put (t));
+    bool any = false; for (int g = 0; g < kGroups; ++g) if (s.groups[(size_t) g].used) { if (! std::exchange (any, true)) m.addSectionHeader ("Groups"); m.addItem (s.groups[(size_t) g].name, true, now == kEarGroup + g, put (kEarGroup + g)); } any = false;
+    for (int k = 0; k < (int) s.instruments.size(); ++k) if (s.instruments[(size_t) k] && s.instruments[(size_t) k]->rack) { PopupMenu q; int n = 0; for (int pad = 0; pad < kPads; ++pad) if (const auto& x = s.instruments[(size_t) k]->rack->pads[(size_t) pad]; x.sample || x.synthOn() || x.useCode || now == earPad (k, pad)) { ++n; q.addItem (padTitle (s, k, pad), true, now == earPad (k, pad), put (earPad (k, pad))); } if (n == 0) continue; if (! std::exchange (any, true)) m.addSectionHeader ("One drum pad"); m.addSubMenu (hex2 (k) + "  " + s.instruments[(size_t) k]->name, q); }
+    m.addSeparator(); m.addItem ("Hear only what it listens to", true, p.engine.listenTo == id, [this, id] { p.engine.listenTo = p.engine.listenTo == id ? 0 : id; }); m.showMenuAsync (PopupMenu::Options());
+}
 void RackView::targetMenu (int id)
 {
     const auto* s = p.song().slot (id); PopupMenu m; const bool send = s->type == fxSend;
@@ -330,7 +346,7 @@ struct RackView::Finder : juce::Component, juce::ListBoxModel, juce::KeyListener
         const char *dirt = "Amps, dirt and cabinets", *tone = "Tone", *level = "Level", *pitch = "Pitch", *move = "Movement", *space = "Space and stereo";
         more ("Distortion", dirt); fx (fxDrive, dirt, "tube, hard clip, fuzz, fold, distortion"); fx (fxCrush, dirt, "bits and sample rate"); fx (fxCab, dirt, "guitar and bass cabinets, or your own impulse file");
         fx (fxFilter, tone, "low, high and band pass, with an LFO in lines"); more ("Filter", tone); fx (fxEq10, tone, "equalizer, 10 bands on a graph"); fx (fxEq, tone, "equalizer, 4 bands");
-        fx (fxComp, level, "compressor: level control"); more ("Dynamics", level); fx (fxLimit, level, "nothing gets louder than the ceiling"); fx (fxMax, level, "louder, without clipping");
+        fx (fxComp, level, "compressor: level control"); all.push_back ({ "Side-chain duck", level, "goes down when another channel plays: a kick, a voice", [this, t, sel, top] { r.p.addEffect (t, sel, fxComp); auto& ch = r.p.song().chain (t, sel); if (ch.empty()) return; const int id = ch.back().id; r.p.edit ([=] (Song& g) { auto* x = g.slot (id); if (! x) return; x->v[0] = 0.4f; x->v[1] = 0.7f; x->v[2] = 0.1f; x->v[3] = 0.55f; for (int k : g.layout) if (k != t || sel >= kPaths) if (const auto n = g.tracks[(size_t) k].name.toLowerCase(); n.contains ("kick") || n.contains ("drum") || n.contains ("beat")) { x->ear = k; break; } }, false); top(); if (r.p.song().slot (id)->ear < 0) r.earMenu (id); }, colourOf (fxComp) }); more ("Dynamics", level); fx (fxLimit, level, "nothing gets louder than the ceiling"); fx (fxMax, level, "louder, without clipping");
         more ("Pitch", pitch); fx (fxTune, pitch, "pitch correction for a voice, auto tune");
         fx (fxChop, move, "rhythmic gate on the lane's clock"); fx (fxChorus, move, "chorus and flanger"); fx (fxPhaser, move, "6 stages"); more ("Movement", move);
         fx (fxDelay, space, "echo in lines, with ping-pong"); fx (fxReverb, space, "room and hall, with pre-delay"); more ("Space and stereo", space); fx (fxStereo, space, "pan, width and surround");

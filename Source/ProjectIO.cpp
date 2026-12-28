@@ -89,7 +89,7 @@ void saveSong (const Song& s, juce::OutputStream& out)
         for (auto& x : chain)
         {
             ValueTree v ("FX");
-            v.setProperty ("t", t, nullptr).setProperty ("c", c, nullptr).setProperty ("type", x.type, nullptr).setProperty ("id", x.id, nullptr).setProperty ("on", x.on, nullptr).setProperty ("to", x.target, nullptr);
+            v.setProperty ("t", t, nullptr).setProperty ("c", c, nullptr).setProperty ("type", x.type, nullptr).setProperty ("id", x.id, nullptr).setProperty ("on", x.on, nullptr).setProperty ("to", x.target, nullptr); if (x.ear >= 0) v.setProperty ("ear", x.ear, nullptr);
             for (int k = 0; k < fxIds (x.type) * 8; ++k) v.setProperty (Identifier ("v" + String (k)), x.v[(size_t) k], nullptr);
             if (x.ir) v.setProperty ("ir", idOf (x.ir), nullptr); if (x.plugin) savePlug (v, *x.plugin);
             root.appendChild (v, nullptr);
@@ -244,7 +244,7 @@ std::shared_ptr<Song> loadSong (juce::InputStream& in)
         {
             const int t = v["t"], raw = v["c"], c = raw >= kPadChain && raw < padChain (kMaxInst, 0) ? raw : juce::jlimit ((int) kNoteChain, (int) kMasterChain, raw);
             FxSlot x; x.type = v["type"]; if (x.type < 0 || (c < 0 ? ! isNoteFx (x.type) : x.type >= kFxTypes) || (c < kPaths && (t < 0 || t >= kTracks))) continue; // from a newer version: skip it
-            x.id = juce::jmax (1, (int) v["id"]); x.on = v["on"]; x.target = juce::jlimit (1, kPaths + kReturns - 1, (int) v["to"]);
+            x.id = juce::jmax (1, (int) v["id"]); x.on = v["on"]; { const int e = v.getProperty ("ear", -1); x.ear = hasEar (x.type) && ((e >= 0 && e < kTracks) || (e >= kEarGroup && e < kEarGroup + kGroups) || (e >= kEarPad && e < earPad (kMaxInst, 0))) ? e : -1; } x.target = juce::jlimit (1, kPaths + kReturns - 1, (int) v["to"]);
             for (int k = 0; k < fxIds (x.type) * 8; ++k) x.v[(size_t) k] = juce::jlimit (0.0f, 1.0f, (float) v[Identifier ("v" + String (k))]);
             if (v.hasProperty ("ir")) x.ir = sampleAt (v["ir"]); x.plugin = loadPlug (v); if (x.type == fxPlugin && ! x.plugin) continue;
             if (s->slot (x.id) != nullptr) x.id = s->nextFx;
@@ -559,7 +559,7 @@ int exportFiles (const Song& whole, const juce::File& folder, double rate, const
         }
         if (job.stems) for (int t : s.layout) if (want (t)) for (int half = job.split ? 0 : -1; half < (job.split ? 2 : 0); ++half)
         {
-            auto c = std::make_shared<Song> (s); for (int k = 0; k < kTracks; ++k) { c->tracks[(size_t) k].solo = false; if (k != t) c->tracks[(size_t) k].mute = true; } for (auto& g : c->groups) g.solo = false; auto& tr = c->tracks[(size_t) t]; if (half == 0) tr.audio = false; if (half == 1) tr.triggers = false; if (! job.tracks.empty()) tr.mute = false; // you asked for it by name
+            auto c = std::make_shared<Song> (s); for (int k = 0; k < kTracks; ++k) { c->tracks[(size_t) k].solo = false; if (k != t) { if (! c->tracks[(size_t) k].mute) c->ghosts |= 1u << k; c->tracks[(size_t) k].mute = true; } } for (auto& g : c->groups) g.solo = false; auto& tr = c->tracks[(size_t) t]; if (half == 0) tr.audio = false; if (half == 1) tr.triggers = false; if (! job.tracks.empty()) tr.mute = false; // you asked for it by name
             if (job.dry) { for (int k = 0; k < kPaths; ++k) tr.fx[(size_t) k].clear(); tr.group = -1; c->master.fx.clear(); } const auto name = safeName (s.posOf (t), s.tracks[(size_t) t].name) + (half == 0 ? " grid" : half == 1 ? " twinlane" : ""); say (name); auto b = render (c); if (b.getMagnitude (0, b.getNumSamples()) > 1.0e-5f && write (folder.getChildFile (name + suffix + ".wav"), b, rate)) ++written;
         }
         if (job.midi) { say ("MIDI"); if (suffix.isEmpty()) written += exportMidi (s, folder, midiPerTrack, job.tracks); else written += exportMidi (s, folder.getChildFile ("MIDI" + suffix), midiPerTrack, job.tracks); }

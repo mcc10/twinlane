@@ -327,7 +327,7 @@ private:
         }; std::unique_ptr<Steps> steps;
     };
     tl::FxChain chain() const { return p.song().chain (p.ui.track, sel); }
-    void targetMenu (int id); void loadCab (int id); void stack (int which); int slotAt (int y) const; void nudge (int slot, int by);
+    void targetMenu (int id); void earMenu (int id); void loadCab (int id); void stack (int which); int slotAt (int y) const; void nudge (int slot, int by);
     Processor& p; std::function<void (int)> automate; int sel = 0, dropAt = -1; Btn notesTab { "Notes", col::play }, write { "Write into the grid", col::play }; void writeNotes(); juce::String built, laid;
     std::map<int, std::set<int>> resting; Btn bypass { "Bypass all", col::rec }; juce::OwnedArray<Btn> tabs; Btn add { "+ Add effect" }, mute { "Mute", col::rec }; Knob level; int busKey() const { return sel == tl::kMasterChain ? (int) tl::kMasterVolKey : sel >= tl::kGroupChain ? tl::kGroupVolKey + sel - tl::kGroupChain : tl::kReturnVolKey + sel - tl::kPaths; } bool isBus() const { return sel >= tl::kPaths; } float& busLevel (tl::Song&) const; bool& busMute (tl::Song&) const; juce::Viewport port; juce::Component strip; std::vector<std::unique_ptr<Card>> cards;
     std::unique_ptr<juce::FileChooser> chooser; std::unique_ptr<juce::Component> finder; int findFor = 0; struct Finder; // the search over everything that can be added

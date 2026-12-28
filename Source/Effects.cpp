@@ -35,6 +35,8 @@ static std::vector<KnobSpec> eq10Knobs()
     return k;
 }
 
+String earLowText (float v) { const float hz = Ear::lowHz (v); return hz <= 0 ? String ("Off") : "below " + hzText (hz); }
+String earHighText (float v) { const float hz = Ear::highHz (v); return hz <= 0 ? String ("Off") : "above " + hzText (hz); }
 const FxSpec& fxSpec (int type)
 {
     if (type >= kNoteFx) return noteSpec (type);
@@ -46,7 +48,7 @@ const FxSpec& fxSpec (int type)
         { "EQ", { { "Low cut", 0, [] (float v) { return v <= 0 ? String ("Off") : hzText (lowCutHz (v)); } }, { "Low", 0.5f, db18 }, { "Mid", 0.5f, db18 }, { "Mid freq", 0.5f, [] (float v) { return hzText (midHz (v)); } }, { "High", 0.5f, db18 } }, "Mix", 1 },
         { "Compressor", { { "Thresh", 0.6f, [] (float v) { return String (-50 + 50 * v, 1) + " dB"; } }, { "Ratio", 0.4f, [] (float v) { return String (1 + 19 * v * v, 1) + ":1"; } },
                           { "Attack", 0.4f, [] (float v) { return String (0.1 * std::pow (1000.0, (double) v), 1) + " ms"; } }, { "Release", 0.5f, [] (float v) { return String ((int) (10 * std::pow (100.0, (double) v))) + " ms"; } },
-                          { "Makeup", 0, [] (float v) { return String (24 * v, 1) + " dB"; } } }, "Mix", 1 },
+                          { "Makeup", 0, [] (float v) { return String (24 * v, 1) + " dB"; } }, { "Hears no lows", 0, earLowText }, { "Hears no highs", 0, earHighText } }, "Mix", 1 },
         { "Chop", { { "Length", 0.2f, [] (float v) { return linesText (lineRate (v)); }, 11 }, { "Depth", 1, pct }, { "Shape", 1, [] (float v) { return v < 0.1f ? String ("Sine") : v > 0.9f ? String ("Square") : pct (v); } }, { "Open", 0.5f, pct } }, "Mix", 1 },
         { "Chorus", { { "Rate", 0.4f, [] (float v) { return String (rateHz (v), 2) + " Hz"; } }, { "Depth", 0.4f, pct }, { "Delay", 0.5f, [] (float v) { return String (0.5 + 19.5 * v, 1) + " ms"; } }, { "Feedback", 0, pct } }, "Mix", 0.5f },
         { "Phaser", { { "Rate", 0.35f, [] (float v) { return String (rateHz (v), 2) + " Hz"; } }, { "Depth", 0.7f, pct }, { "Feedback", 0.4f, pct } }, "Mix", 0.5f },
@@ -264,25 +266,35 @@ struct Eq : Device
     }
 };
 
+void Ear::hear (const float* l, const float* r, int n, const float* v, const Context& cx, float* a, float* b)
+{
+    const float* in[2] { cx.ear[0] ? cx.ear[0] : l, cx.ear[1] ? cx.ear[1] : r }; float* out[2] { a, b }; for (int c = 0; c < 2; ++c) std::copy (in[c], in[c] + n, out[c]);
+    for (int f = 0; f < 2; ++f) // 12 dB for each octave
+    {
+        const float hz = f == 0 ? lowHz (v[kEarLow]) : highHz (v[kEarHigh]); if (hz <= 0) continue; const float g = std::tan (juce::MathConstants<float>::pi * std::min (0.45f, hz / (float) rate)), k = 1.4142f, d = 1 / (1 + g * (g + k));
+        for (int c = 0; c < 2; ++c) { auto& z = s[f][c]; for (int i = 0; i < n; ++i) { const float x = out[c][i], hp = (x - z[0] * (g + k) - z[1]) * d, bp = g * hp + z[0], lp = g * bp + z[1]; z[0] = g * hp + bp; z[1] = g * bp + lp; out[c][i] = f == 0 ? hp : lp; } if (! std::isfinite (z[0] + z[1])) z[0] = z[1] = 0; }
+    }
+}
 struct Compressor : Device
 {
-    double rate = 44100; float env = 0; // gain reduction in dB
-    void prepare (double r) override { rate = r; reset(); }
-    void reset() override { env = 0; }
-    void process (float* l, float* r, int n, const float* v, const Context&) override
+    double rate = 44100; float env = 0; Ear ear; // env: gain reduction in dB
+    void prepare (double r) override { rate = ear.rate = r; reset(); }
+    void reset() override { env = 0; ear.reset(); }
+    void process (float* l, float* r, int n, const float* v, const Context& cx) override
     {
+        float a[kChunk], b[kChunk]; ear.hear (l, r, n, v, cx, a, b);
         const float th = -50 + 50 * v[0], slope = 1 - 1 / (1 + 19 * v[1] * v[1]);
         const float at = 1 - std::exp ((float) (-1 / (0.0001 * std::pow (1000.0, (double) v[2]) * rate))), re = 1 - std::exp ((float) (-1 / (0.01 * std::pow (100.0, (double) v[3]) * rate)));
         const float knee = 6;
         for (int i = 0; i < n; ++i)
         {
-            const float over = 20 * std::log10 (std::max ({ std::abs (l[i]), std::abs (r[i]), 1.0e-6f })) - th;
+            const float over = 20 * std::log10 (std::max ({ std::abs (a[i]), std::abs (b[i]), 1.0e-6f })) - th;
             const float want = over <= -knee / 2 ? 0 : over >= knee / 2 ? over * slope : slope * (over + knee / 2) * (over + knee / 2) / (2 * knee);
             env += (want > env ? at : re) * (want - env);
             const float g = std::pow (10.0f, (24 * v[4] - env) / 20);
             l[i] *= g; r[i] *= g;
         }
-        cut = std::pow (10.0f, -env / 20);
+        cut = std::pow (10.0f, -env / 20); if (cx.listen) { std::copy (a, a + n, l); std::copy (b, b + n, r); }
     }
 };
 
@@ -659,17 +671,17 @@ void runDevice (Device& d, bool on, const float* values, float* l, float* r, int
         d.smooth[k] = sp.knobs[k].steps > 0 || std::abs (values[k] - d.smooth[k]) < 1.0e-4f ? values[k] : d.smooth[k] + c * (values[k] - d.smooth[k]);
 
     const float mixFrom = d.mix; d.mix = mixTo;
-    float dl[kChunk], dr[kChunk]; std::copy (l, l + n, dl); std::copy (r, r + n, dr);
-    cx.sendFrom = mixFrom; cx.sendTo = mixTo;
+    float hl[kChunk], hr[kChunk]; float dl[kChunk], dr[kChunk]; std::copy (l, l + n, dl); std::copy (r, r + n, dr);
+    cx.sendFrom = mixFrom; cx.sendTo = mixTo; if (! hasEar (d.type)) cx.listen = false;
     if (sp.send || d.type == fxPlugin || d.late() > 0) d.process (l, r, n, d.smooth, cx); // a plug-in mixes for itself, because its dry sound has to wait for it
     else
     {
-        d.process (l, r, n, d.smooth, cx); // kept running at zero mix, so bringing it in never clicks
+        d.process (l, r, n, d.smooth, cx); if (cx.listen) { std::copy (l, l + n, hl); std::copy (r, r + n, hr); } // kept running at zero mix, so bringing it in never clicks
         if (mixFrom < 1 || mixTo < 1)
             for (int i = 0; i < n; ++i) { const float m = mixFrom + (mixTo - mixFrom) * (float) (i + 1) / (float) n; l[i] = dl[i] + m * (l[i] - dl[i]); r[i] = dr[i] + m * (r[i] - dr[i]); }
     }
     if (d.on < 1 || onTo < 1)
         for (int i = 0; i < n; ++i) { const float m = d.on + (onTo - d.on) * (float) (i + 1) / (float) n; l[i] = dl[i] + m * (l[i] - dl[i]); r[i] = dr[i] + m * (r[i] - dr[i]); }
-    d.on = onTo;
+    d.on = onTo; if (cx.listen) { std::copy (hl, hl + n, l); std::copy (hr, hr + n, r); }
 }
 } // namespace tl

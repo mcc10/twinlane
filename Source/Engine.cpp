@@ -26,7 +26,7 @@ void Engine::prepare (double newRate, int block)
     {
         const juce::ScopedLock sl (buildLock);
         rate = newRate; block = std::max (block, 16);
-        for (auto& l : lfoState) { l.now.assign ((size_t) block / 32 + 2, l.value); l.depth.assign (l.now.size(), 0.0f); } work.setSize (2, block); guitarIn.setSize (2, block); twinFade.setSize (2, block); post.setSize (2, block); for (auto& b : sends) { b.setSize (2, block); b.clear(); } for (auto& b : groupBus) { b.setSize (4, block); b.clear(); }
+        for (auto& l : lfoState) { l.now.assign ((size_t) block / 32 + 2, l.value); l.depth.assign (l.now.size(), 0.0f); } work.setSize (2, block); guitarIn.setSize (2, block); twinFade.setSize (2, block); post.setSize (2, block); tapWork.setSize (kTaps * 2, block); tapWork.clear(); for (auto& b : sends) { b.setSize (2, block); b.clear(); } for (auto& b : groupBus) { b.setSize (4, block); b.clear(); }
         for (auto& t : tracks)
         {
             t.filter.rate = newRate; t.filter.reset(); t.space.prepare (newRate);
@@ -85,6 +85,11 @@ void Engine::buildGraph (Graph& g)
     for (size_t c = 0; c < kGroups; ++c) build (g.song->groups[c].fx, g.groups[c]);
     build (g.song->master.fx, g.master);
     for (auto& [c, x] : g.song->padFx) { const int slot = (c - kPadChain) / 64, pad = (c - kPadChain) % 64; if (x.empty() || g.pads.size() >= (size_t) kPadBuses || slot >= (int) g.song->instruments.size() || ! g.song->instruments[(size_t) slot] || ! g.song->instruments[(size_t) slot]->rack) continue; g.pads.push_back ({ slot, pad, {} }); build (x, g.pads.back().nodes); }
+    // Side-chains. A drum pad that is listened to is put together apart from the others, like one with effects of its own.
+    auto hears = [&] (const FxSlot& x, std::vector<int>* who) { if (! hasEar (x.type) || x.ear < 0) return; if (who) who->push_back (x.ear); if (g.tapOf (x.ear) >= 0 || g.taps.size() >= (size_t) kTaps) return; g.taps.push_back (x.ear); if (x.ear >= kEarPad) { const int slot = (x.ear - kEarPad) / 64, pad = (x.ear - kEarPad) % 64; if (slot < (int) g.song->instruments.size() && g.song->instruments[(size_t) slot] && g.song->instruments[(size_t) slot]->rack && g.pads.size() < (size_t) kPadBuses && std::none_of (g.pads.begin(), g.pads.end(), [&] (auto& b) { return b.slot == slot && b.pad == pad; })) g.pads.push_back ({ slot, pad, {} }); } };
+    for (int t : g.song->layout) for (int c = 0; c < kPaths; ++c) for (auto& x : g.song->tracks[(size_t) t].fx[(size_t) c]) hears (x, &g.ears[(size_t) t]);
+    for (auto& b : g.song->groups) for (auto& x : b.fx) hears (x, nullptr); for (auto& b : g.song->returns) for (auto& x : b.fx) hears (x, nullptr); for (auto& x : g.song->master.fx) hears (x, nullptr);
+    for (size_t k = 0; k < g.pads.size(); ++k) for (size_t i = 0; i < g.pads[k].nodes.size(); ++i) hears (*g.pads[k].nodes[i].slot, &g.padEars[k]);
     for (int t = 0; t < kTracks; ++t) { auto& to = g.incoming[(size_t) t]; if (const auto& tr = g.song->tracks[(size_t) t]; tr.overflow != ovStay && (tr.overflow == ovWrap || tr.sendTo > 0)) for (int k = 0; k < (int) g.song->patterns.size(); ++k) to.push_back (arrivals (*g.song, t, k)); }
     for (int t : g.song->layout) for (auto& p : g.song->patterns) g.speedy[(size_t) t].push_back (p->tracks[(size_t) t].hasSpeed());
     std::map<SamplePtr, std::shared_ptr<const std::vector<int>>> found; bool moved = false;
@@ -376,7 +381,7 @@ void Engine::process (juce::AudioBuffer<float>& out, const juce::AudioBuffer<flo
     }
     const int n = out.getNumSamples();
     out.clear();
-    if (work.getNumSamples() < n) { work.setSize (2, n); guitarIn.setSize (2, n); twinFade.setSize (2, n); post.setSize (2, n); for (auto& b : sends) b.setSize (2, n); for (auto& b : groupBus) b.setSize (4, n); } // only if a host breaks its own block size promise
+    if (work.getNumSamples() < n) { work.setSize (2, n); guitarIn.setSize (2, n); twinFade.setSize (2, n); post.setSize (2, n); tapWork.setSize (kTaps * 2, n); tapWork.clear(); for (auto& b : sends) b.setSize (2, n); for (auto& b : groupBus) b.setSize (4, n); } // only if a host breaks its own block size promise
     post.clear (0, n); for (auto& b : sends) b.clear (0, n); for (auto& b : groupBus) b.clear (0, n);
 
     inc = (host.valid ? host.bpm : song->bpm) / 60.0 * song->lpb / rate;
@@ -566,7 +571,12 @@ void Engine::segment (juce::AudioBuffer<float>& out, const juce::AudioBuffer<flo
         int t = h.track; if (! song->has (t)) t = song->instruments[(size_t) slot]->rack->home; if (! song->has (t)) t = song->layout.front(); hitPad (t, h.offset, slot, h.pad, h.velocity, {});
     }
     runLfos (n, false);
-    for (int t : song->layout) renderTrack (t, out, in, pos, n, endsAt);
+    if (graph->taps.empty()) for (int t : song->layout) renderTrack (t, out, in, pos, n, endsAt);
+    else
+    {
+        for (size_t k = 0; k < graph->taps.size(); ++k) if (const int e = graph->taps[k]; e >= kEarGroup) { const int bus = e >= kEarPad ? padBusOf ((e - kEarPad) / 64, (e - kEarPad) % 64) : -1; if (e < kEarPad || bus < 0 || ! song->has (padOwner[(size_t) (e - kEarPad)] - 1)) for (int c = 0; c < 2; ++c) tapWork.clear ((int) k * 2 + c, pos, n); } else if (! song->has (e)) for (int c = 0; c < 2; ++c) tapWork.clear ((int) k * 2 + c, pos, n);
+        std::array<int, kTracks> order; const int count = inOrder (order); for (int k = 0; k < count; ++k) renderTrack (order[(size_t) k], out, in, pos, n, endsAt); // those that are listened to go first, so that nothing is late
+    }
     renderGroups (out, pos, n);
     renderReturns (out, pos, n);
     renderMaster (out, pos, n);
@@ -1286,6 +1296,21 @@ void Engine::gather (int t, int n, double endsAt)
     }
 }
 
+int Engine::inOrder (std::array<int, kTracks>& order) const
+{
+    int count = 0; std::array<char, kTracks> seen {}; auto visit = [&] (auto&& self, int t) -> void
+    {
+        if (! song->has (t) || seen[(size_t) t]) return; seen[(size_t) t] = 1; // two that listen to each other: the second hears the block before
+        auto before = [&] (int e) { if (e >= kEarPad) { for (int x : song->layout) { const auto& ts = tracks[(size_t) x]; for (int i = 0; i < ts.numEvents; ++i) if (const auto& v = ts.events[(size_t) i]; v.type == 3 && earPad (v.inst, v.note) == e) { self (self, x); break; } } /* struck in this block, maybe for the first time */ self (self, padOwner[(size_t) (e - kEarPad)] - 1); } else if (e >= kEarGroup) { for (int x : song->layout) if (song->tracks[(size_t) x].group == e - kEarGroup) self (self, x); } else self (self, e); };
+        for (int e : graph->ears[(size_t) t]) before (e); for (size_t k = 0; k < graph->pads.size(); ++k) if (padOwner[(size_t) (graph->pads[k].slot * kPads + graph->pads[k].pad)] == t + 1) for (int e : graph->padEars[k]) before (e); order[(size_t) count++] = t;
+    };
+    for (int t : song->layout) visit (visit, t); return count;
+}
+void Engine::earOf (const FxSlot& s, int offset, Context& cx) const
+{
+    if (! hasEar (s.type)) return; cx.listen = listenTo == s.id; if (s.ear < 0) return; if (const int k = graph->tapOf (s.ear); k >= 0) for (int c = 0; c < 2; ++c) cx.ear[c] = tapWork.getReadPointer (k * 2 + c, offset);
+}
+
 void Engine::renderTrack (int t, juce::AudioBuffer<float>& out, const juce::AudioBuffer<float>& in, int pos, int n, double endsAt)
 {
     auto& ts = tracks[(size_t) t];
@@ -1367,7 +1392,7 @@ void Engine::renderTrack (int t, juce::AudioBuffer<float>& out, const juce::Audi
 
     for (size_t k = 0; k < graph->pads.size(); ++k) if (const auto& b = graph->pads[k]; padOwner[(size_t) (b.slot * kPads + b.pad)] == t + 1)
     {
-        float* x = padWork.getWritePointer ((int) k * 2); float* y = padWork.getWritePointer ((int) k * 2 + 1); for (int i = 0; i < n; i += kChunk) runBus (b.nodes, padChain (b.slot, b.pad), x + i, y + i, pos + i, i, std::min (kChunk, n - i), 1); juce::FloatVectorOperations::add (wl, x, n); juce::FloatVectorOperations::add (wr, y, n);
+        float* x = padWork.getWritePointer ((int) k * 2); float* y = padWork.getWritePointer ((int) k * 2 + 1); if (const int q = graph->tapOf (earPad (b.slot, b.pad)); q >= 0) { const float g = tr.mute && ! (song->ghosts >> t & 1u) ? 0.0f : 1.0f; tapWork.copyFrom (q * 2, pos, x, n, g); tapWork.copyFrom (q * 2 + 1, pos, y, n, g); } for (int i = 0; i < n; i += kChunk) runBus (b.nodes, padChain (b.slot, b.pad), x + i, y + i, pos + i, i, std::min (kChunk, n - i), 1); juce::FloatVectorOperations::add (wl, x, n); juce::FloatVectorOperations::add (wr, y, n);
     }
     if (! guitarOn) clean (wl, wr);
     float tapeL[CodeSource::kBlock], tapeR[CodeSource::kBlock]; const bool codeOnly = taping && tr.recordCode;
@@ -1388,7 +1413,7 @@ void Engine::renderTrack (int t, juce::AudioBuffer<float>& out, const juce::Audi
     ts.from = ts.local;
     const bool silent = song->silent (t);
     const bool multi = out.getNumChannels() >= 6; auto* bus = tr.group >= 0 ? &groupBus[tr.group] : nullptr; float rearL[kChunk], rearR[kChunk];
-    float peak = 0;
+    const int tap = graph->tapOf (t), groupTap = tr.group >= 0 ? graph->tapOf (kEarGroup + tr.group) : -1; const float tapGain = tr.mute && ! (song->ghosts >> t & 1u) ? 0.0f : 1.0f; float peak = 0;
     for (int i = 0; i < n; i += 32)
     {
         const int m = std::min (32, n - i);
@@ -1401,6 +1426,8 @@ void Engine::renderTrack (int t, juce::AudioBuffer<float>& out, const juce::Audi
         ts.sendGain = g; fxRear[0] = fxRear[1] = nullptr; const bool fromFx = fxRearUsed;
         ts.space.process (wl + i, wr + i, multi ? rearL : nullptr, multi ? rearR : nullptr, m, p[pWidth], p[pSurround]);
         const bool rear = multi && (ts.space.awake || fromFx); if (rear) { if (! ts.space.awake) { std::fill_n (rearL, m, 0.0f); std::fill_n (rearR, m, 0.0f); } if (fromFx) for (int j = 0; j < m; ++j) { rearL[j] += backL[j]; rearR[j] += backR[j]; } }
+        if (tap >= 0) { tapWork.copyFrom (tap * 2, pos + i, wl + i, m, tapGain); tapWork.copyFrom (tap * 2 + 1, pos + i, wr + i, m, tapGain); } // before the volume: a channel turned all the way down can still push others down
+        if (groupTap >= 0) { const float q = tapGain * (p[pVolume] / 0.8f) * (p[pVolume] / 0.8f); tapWork.addFrom (groupTap * 2, pos + i, wl + i, m, q); tapWork.addFrom (groupTap * 2 + 1, pos + i, wr + i, m, q); }
         const float tl_ = g * std::min (1.0f, 2.0f * (1.0f - p[pPan])), tr_ = g * std::min (1.0f, 2.0f * p[pPan]);
         if (ts.gL < 0) { ts.gL = tl_; ts.gR = tr_; }
         const float dL = (tl_ - ts.gL) / (float) m, dR = (tr_ - ts.gR) / (float) m;
@@ -1488,7 +1515,7 @@ void Engine::runLane (int t, const PatternTrack& pt, float* l, float* r, int off
                 done[c] = true; self (self, c, bus[c][0], bus[c][1]);
                 if (s.on) for (int i = 0; i < n; ++i) { x[i] += v[kMix] * bus[c][0][i]; y[i] += v[kMix] * bus[c][1][i]; }
             }
-            else if (node.dev) runDevice (*node.dev, s.on, v, x, y, n, rate, { linc, line, 0, 0, node.ir.get(), song->bpm, absLines / song->lpb, playing, { fxRear[0], fxRear[1] }, &fxRearUsed });
+            else if (node.dev) { Context cx { linc, line, 0, 0, node.ir.get(), song->bpm, absLines / song->lpb, playing, { fxRear[0], fxRear[1] }, &fxRearUsed }; earOf (s, offset, cx); runDevice (*node.dev, s.on, v, x, y, n, rate, cx); }
         }
     };
     run (run, 0, l, r);
@@ -1512,7 +1539,7 @@ void Engine::runBus (const std::vector<Node>& nodes, int chain, float* l, float*
             if (to >= kPaths && to < kGroupChain && chain != kMasterChain && (chain >= kGroupChain || to > chain)) { sends[to - kPaths].addFrom (0, offset, l, n, v[kMix] * sendGain); sends[to - kPaths].addFrom (1, offset, r, n, v[kMix] * sendGain); }
             for (int j = 0; j < n; ++j) { l[j] *= v[0]; r[j] *= v[0]; }
         }
-        else if (node.dev) runDevice (*node.dev, s.on, v, l, r, n, rate, { inc, playing ? free + inc * i : -1.0, 0, 0, node.ir.get(), song->bpm, absLines / song->lpb, playing, { fxRear[0], fxRear[1] }, &fxRearUsed });
+        else if (node.dev) { Context cx { inc, playing ? free + inc * i : -1.0, 0, 0, node.ir.get(), song->bpm, absLines / song->lpb, playing, { fxRear[0], fxRear[1] }, &fxRearUsed }; earOf (s, offset, cx); runDevice (*node.dev, s.on, v, l, r, n, rate, cx); }
     }
 }
 

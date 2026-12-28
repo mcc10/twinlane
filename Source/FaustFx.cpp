@@ -51,28 +51,41 @@ FxSpec faustSpec (int type)
 {
     static const auto texts = says (std::make_integer_sequence<int, kCount * kMost>()); const int e = type - fxAmp; const auto& f = faust::effects[e];
     FxSpec s { f.title, {}, f.send ? "Send" : "Mix", f.send ? 0.3f : 1.0f, f.send };
-    for (int k = 0; k < f.knobs; ++k) s.knobs.push_back ({ f.knob[k].label, placeOf (f.knob[k]), texts[(size_t) (e * kMost + k)], f.knob[k].steps });
+    for (int k = 0; k < f.knobs; ++k) s.knobs.push_back ({ f.knob[k].label, placeOf (f.knob[k]), texts[(size_t) (e * kMost + k)], f.knob[k].steps }); if (type == fxGate) { s.knobs.push_back ({ "Hears no lows", 0, earLowText }); s.knobs.push_back ({ "Hears no highs", 0, earHighText }); }
     return s;
 }
 const char* faustGroup (int type) { return faust::effects[type - fxAmp].group; }
 const char* faustAbout (int type) { return faust::effects[type - fxAmp].about; }
 int faustDry (int type) { if (type >= fxAmp && type < kFxTypes) { const auto& f = faust::effects[type - fxAmp]; for (int k = 0; k < f.knobs; ++k) if (std::strcmp (f.knob[k].id, "dry") == 0) return k; } return -1; }
 
+// The noise gate with a side-chain: the same settings, opened by another sound.
+struct EarGate
+{
+    Ear ear; double rate = 44100; float size = 0, gain = 0; int left = 0; void prepare (double r) { rate = ear.rate = r; reset(); } void reset() { ear.reset(); size = gain = 0; left = 0; }
+    float process (const faust::Effect& f, float* l, float* r, int n, const float* v, const Context& cx)
+    {
+        float a[kChunk], b[kChunk]; ear.hear (l, r, n, v, cx, a, b); const float open = juce::Decibels::decibelsToGain (valueOf (f.knob[0], v[0])), shutDb = valueOf (f.knob[4], v[4]), shut = shutDb <= -79 ? 0.0f : juce::Decibels::decibelsToGain (shutDb);
+        auto speed = [&] (float ms) { return 1 - (float) std::exp (-1 / (0.0003 * ms * rate)); }; const float up = speed (valueOf (f.knob[1], v[1])), down = speed (valueOf (f.knob[3], v[3])), fall = (float) std::exp (-1 / (0.012 * rate)); const int hold = (int) (0.001 * valueOf (f.knob[2], v[2]) * rate);
+        for (int i = 0; i < n; ++i) { const float x = std::max (std::abs (a[i]), std::abs (b[i])); size = std::max (x, size * fall); if (size > open) left = hold + 1; else if (left > 0) --left; const float to = left > 0 ? 1.0f : 0.0f; gain += (to > gain ? up : down) * (to - gain); const float g = std::max (gain, shut); l[i] *= g; r[i] *= g; }
+        if (cx.listen) { std::copy (a, a + n, l); std::copy (b, b + n, r); } return std::max (gain, shut);
+    }
+};
 struct FaustDevice : Device
 {
-    explicit FaustDevice (int e) : f (faust::effects[e]) {}
+    explicit FaustDevice (int e) : f (faust::effects[e]) {} EarGate gate; bool byEar = false;
     const faust::Effect& f; std::unique_ptr<faust::dsp> code; float* zone[kMost] {}; float nothing = 0, last[kMost] {}; int quiet = 0, enough = 44100;
     std::unique_ptr<juce::dsp::Oversampling<float>> over; // for those that distort: run at 4 times the rate, so that what they add above hearing doesn't fold back down
     void prepare (double rate) override
     {
         const int type = fxAmp + (int) (&f - faust::effects), times = type != fxAmp && type != fxFuzz && type != fxTape ? 0 : rate > 100000 ? 0 : rate > 50000 ? 1 : 2;
         over.reset(); if (times > 0) { over = std::make_unique<juce::dsp::Oversampling<float>> (2, times, juce::dsp::Oversampling<float>::filterHalfBandPolyphaseIIR, true); over->initProcessing (kChunk); }
-        code.reset (f.make ((int) rate << times)); enough = (int) rate * 2; quiet = enough; const char* ids[kMost] {}; for (int k = 0; k < f.knobs; ++k) { ids[k] = f.knob[k].id; zone[k] = &nothing; last[k] = -1; }
+        gate.prepare (rate); code.reset (f.make ((int) rate << times)); enough = (int) rate * 2; quiet = enough; const char* ids[kMost] {}; for (int k = 0; k < f.knobs; ++k) { ids[k] = f.knob[k].id; zone[k] = &nothing; last[k] = -1; }
         faust::UI ui; ui.names = ids; ui.zones = zone; ui.n = f.knobs; code->buildUserInterface (&ui);
     }
-    void reset() override { code->instanceClear(); if (over) over->reset(); quiet = enough; }
+    void reset() override { code->instanceClear(); if (over) over->reset(); quiet = enough; gate.reset(); }
     void process (float* l, float* r, int n, const float* v, const Context& cx) override
     {
+        if (type == fxGate) { const bool now = cx.ear[0] != nullptr || cx.listen || v[kEarLow] > 0.001f || v[kEarHigh] > 0.001f; if (now) { byEar = true; cut = gate.process (f, l, r, n, v, cx); return; } if (std::exchange (byEar, false)) gate.reset(); cut = 1; }
         float il[kChunk], ir[kChunk], ol[kChunk], orr[kChunk], in = 0, peak = 0; const float dry = f.send ? v[f.knobs - 1] : 0;
         for (int i = 0; i < n; ++i) { const float s = f.send ? cx.sendFrom + (cx.sendTo - cx.sendFrom) * (float) (i + 1) / (float) n : 1.0f; il[i] = l[i] * s; ir[i] = r[i] * s; in = std::max ({ in, std::abs (il[i]), std::abs (ir[i]) }); }
         if (in > 1.0e-6f) quiet = 0;

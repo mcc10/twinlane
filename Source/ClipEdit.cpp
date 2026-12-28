@@ -115,6 +115,6 @@ void moveInstrument (Song& s, int from, int to)
         for (auto& t : n->tracks) { for (auto& c : t.cells) c.inst = now (c.inst); if (t.curves.hasSynth()) { CurveSet moved; for (auto& [k, v] : t.curves) moved[key (k)] = v; t.curves = moved; } } p = n;
     }
     for (auto& m : s.ccMap) m.param = key (m.param); for (auto& l : s.lfos) for (auto& x : l.to) x.key = key (x.key); for (auto& t : s.tracks) { t.synth.inst = now (t.synth.inst); t.synth.plays = now (t.synth.plays); } for (auto& b : s.boards) b.inst = now (b.inst);
-    decltype (s.padFx) fx; for (auto& [c, x] : s.padFx) { const int slot = (c - kPadChain) / 64, pad = (c - kPadChain) % 64; fx[padChain (now (slot), pad)] = x; } s.padFx = fx;
+    decltype (s.padFx) fx; for (auto& [c, x] : s.padFx) { const int slot = (c - kPadChain) / 64, pad = (c - kPadChain) % 64; fx[padChain (now (slot), pad)] = x; } s.padFx = fx; s.eachChain ([&] (int, int, FxChain& c) { for (auto& x : c) if (x.ear >= kEarPad) x.ear = earPad (now ((x.ear - kEarPad) / 64), (x.ear - kEarPad) % 64); });
 }
 }

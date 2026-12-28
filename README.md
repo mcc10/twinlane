@@ -448,6 +448,19 @@ A whole wall of modules, patched with cables, played by your guitar or by the no
 
 **Mixer** on the master channel, or Tab + M, puts a fader for every track, group, return and the master side by side, with meters, pan, mute, solo and a button to the effects. Shift drags in fine steps, double-click goes to 0 dB, and double-clicking the number lets you type it. A move while recording is written as automation, and Alt+click opens the automation menu, as on any other control.
 
+## Side-chain
+
+The **Compressor** and the **Noise gate** can listen to something else than the sound they work on. The **Listens to** button on the effect picks a channel, a group, or one pad of a drum rack. The usual use: a bass or a pad goes down each time the kick plays.
+
+- Quickest: **+ Add effect** > **Side-chain duck** on the bass. It looks for a channel with kick, drum or beat in its name, and asks if there is none.
+- **Thresh** and **Ratio** set how far it goes down, **Release** how fast it comes back.
+- A channel counts from before its volume. Turn it all the way down and it still works, for a kick that is only felt. Muted, it does nothing.
+- **Hears no lows** and **Hears no highs** leave out part of what it listens to. They also work when it listens to itself, so that a kick does not make a whole mix pump.
+- **Hear only what it listens to**, at the end of the same menu, plays you that signal. The button is red meanwhile.
+- It goes down on the very sample the other sound begins, wherever the channels stand. Only when two channels listen to each other, one of them is a moment late.
+
+VST effects with a side-chain input of their own do not get one yet.
+
 ## Limiter and Maximizer
 
 Both are under + Add effect > Tone, level and pitch, and look 1.5 ms ahead, so nothing gets past the ceiling, not even between the samples. The bar on the effect's title shows how far it is turning down, on the compressor too.

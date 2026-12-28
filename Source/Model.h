@@ -416,8 +416,11 @@ constexpr int kGroups = 8;
 constexpr int kPaths = 3, kReturns = 4;   // chain numbers: 0 main, 1 path B, 2 path C, 3..6 returns 1-4, 7.. groups
 constexpr int kGroupChain = kPaths + kReturns, kMasterChain = kGroupChain + kGroups;
 constexpr int kPadChain = 1000, kPadBuses = 24; inline int padChain (int slot, int pad) { return kPadChain + slot * 64 + pad; } // a drum pad's own effects; so many pads at once may have some
+// Side-chain: what a compressor or gate listens to instead of its own sound. -1 = itself, a channel, a group, or one drum pad.
+constexpr int kEarGroup = 1000, kEarPad = 2000; inline int earPad (int slot, int pad) { return kEarPad + slot * 64 + pad; } inline bool hasEar (int type) { return type == fxComp || type == fxGate; } constexpr int kEarLow = 5, kEarHigh = 6; // its two settings: how much of the lows and highs it does not hear
 struct FxSlot
 {
+    int ear = -1;
     int type = 0, id = 0; bool on = true;
     std::array<float, kFxKnobs> v {};     // knobs, with kMix among them
     bool owns (int key) const { return isFxKey (key) && key >= fxKey (id, 0) && key < fxKey (id + fxIds (type), 0); }
@@ -667,6 +670,7 @@ struct Song
     }
     const Group* groupOf (int t) const { const int g = tracks[(size_t) t].group; return g >= 0 ? &groups[(size_t) g] : nullptr; }
     bool soloed() const { bool any = false; for (int k : layout) any |= tracks[(size_t) k].solo; for (auto& x : groups) any |= x.used && x.solo; return any; }
+    juce::uint32 ghosts = 0; // channels that are muted only while something is exported: side-chains still hear them
     bool silent (int t) const
     {
         const auto& tr = tracks[(size_t) t]; const auto* g = groupOf (t); if (tr.mute || (g && g->mute)) return true;

@@ -21,7 +21,7 @@ struct FxSpec
     const char* name; std::vector<KnobSpec> knobs; const char* mixName; float mixDef;
     bool send = false;   // Mix feeds the effect, and turning it down lets the tail ring
 };
-const FxSpec& fxSpec (int type);
+const FxSpec& fxSpec (int type); juce::String earLowText (float), earHighText (float);
 FxSpec faustSpec (int type); const char* faustGroup (int type); const char* faustAbout (int type); int faustDry (int type); // the ones from fxAmp on, in FaustFx.cpp. faustDry: which knob is Dry, or -1
 double eqBandQ (float width);                               // what a band's width is as Q
 double eq10Db (const float* v, double hz, double rate);   // the 10-band EQ's curve, for drawing
@@ -46,9 +46,15 @@ struct Context
     double line;                // position on it, or -1 when stopped
     float sendFrom, sendTo;     // the Mix knob at both ends of this piece (send effects only)
     const CabIR* ir;
-    double bpm = 120, beat = 0; bool playing = false; float* rear[2] {}; bool* rearUsed = nullptr; // rear: where sound for the back speakers is added, if there are any // the song's own clock, for plug-ins
+    double bpm = 120, beat = 0; bool playing = false; float* rear[2] {}; bool* rearUsed = nullptr; const float* ear[2] {}; bool listen = false; /* ear: the side-chain, if it listens to something else; listen: let that be heard instead */ // rear: where sound for the back speakers is added, if there are any // the song's own clock, for plug-ins
 };
 
+// What a compressor or gate hears: the side-chain or its own sound, without the lows and highs it should not mind.
+struct Ear
+{
+    double rate = 44100; float s[2][2][2] {}; void reset() { for (auto& a : s) for (auto& b : a) b[0] = b[1] = 0; } static float lowHz (float v) { return v <= 0.001f ? 0.0f : 20 * std::pow (100.0f, v); } static float highHz (float v) { return v <= 0.001f ? 0.0f : 20000 * std::pow (200.0f, -v); }
+    void hear (const float* l, const float* r, int n, const float* v, const Context&, float* a, float* b);
+};
 struct Device
 {
     virtual ~Device() = default;

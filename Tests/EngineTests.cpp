@@ -51,6 +51,28 @@ struct Rig
     }
 };
 
+// One channel pushes another down.
+static void testSideChain()
+{
+    std::cout << "Side-chain\n"; const double sr = 48000; auto flat = [&] (float v, int n) { auto d = std::make_shared<SampleData>(); d->rate = sr; d->audio.setSize (1, n); for (int i = 0; i < n; ++i) d->audio.setSample (0, i, v); d->buildPeaks(); return d; };
+    auto song = [&] (int type, std::initializer_list<std::pair<int, float>> v, int ear)
+    {
+        auto s = std::make_shared<Song>(); s->bpm = 120; s->lpb = 4; s->layout = { 0, 1 }; auto one = [&] (SamplePtr d) { auto i = std::make_shared<Instrument>(); i->sample = d; i->gain = 1; return i; }; s->instruments = { one (flat (0.5f, 200000)), one (flat (0.9f, 4800)) }; auto p = std::make_shared<Pattern> (16); for (int k = 0; k < 2; ++k) { auto& c = p->tracks[(size_t) k].cells[(size_t) (k == 0 ? 0 : 4 * kCols)]; c.note = 60; c.inst = k; c.vol = 127; } s->patterns = { p }; s->order = { 0 };
+        auto x = makeFx (type, 40); for (auto [k, y] : v) x.v[(size_t) k] = y; x.ear = ear; s->tracks[0].fx[0] = { x }; s->tracks[1].params[pVolume] = 0; return s; // the second is never heard itself
+    };
+    auto play = [&] (std::shared_ptr<Song> s, int block = 256, int listen = 0) { auto g = std::make_unique<Rig>(); g->e.prepare (sr, block); g->e.listenTo = listen; g->e.setSong (s); g->e.play(); g->run (48000, block); return g; }; auto first = [] (const Rig& g, float from) { for (int i = 2000; i < 48000; ++i) if (std::abs (g.out.getSample (0, i) - from) > 0.01f * from) return i; return -1; };
+    const std::initializer_list<std::pair<int, float>> duck { { 0, 0.6f }, { 1, 1 }, { 2, 0 }, { 3, 0.2f } }; const auto free = play (song (fxStereo, {}, -1)); const float full = free->out.getSample (0, 20000);
+    for (int block : { 64, 256, 1000 }) { auto g = play (song (fxComp, { { 0, 1 }, { 1, 1 }, { 2, 0 }, { 3, 0.2f } }, 1), block); juce::ignoreUnused (g); auto s = song (fxComp, duck, 1); g = play (s, block); const int at = first (*g, g->out.getSample (0, 20000)); std::cout << "        blocks of " << block << ": the kick starts at 24000, the bass goes down at " << at << ", by " << juce::Decibels::gainToDecibels (g->out.getSample (0, 28000) / full) << " dB\n"; CHECK (std::abs (at - 24000) <= 1 && std::abs (g->out.getSample (0, 20000) - full) < 0.002f && g->out.getSample (0, 28000) < 0.15f * full && g->out.getSample (0, 47000) > 0.95f * full); }
+    { auto s = song (fxComp, duck, 1); s->tracks[1].mute = true; auto g = play (s); CHECK (first (*g, full) < 0); s = std::make_shared<Song> (*s); s->ghosts = 2; g = play (s); CHECK (first (*g, full) == 24000); } // muted, it pushes nothing down, except in a file of single channels
+    { auto s = song (fxComp, duck, kEarGroup + 3); s->groups[3].used = true; s->tracks[1].group = 3; s->tracks[1].params[pVolume] = 0.8f; s->groups[3].level = 0; auto g = play (s); CHECK (first (*g, full) == 24000); }
+    { auto s = song (fxComp, duck, earPad (1, 5)); auto i = std::make_shared<Instrument> (*makeRack (false)); auto r = std::make_shared<Rack> (*i->rack); for (auto& x : r->pads) x.sample = nullptr; r->pads[5].sample = flat (0.9f, 4800); r->pads[9].sample = flat (0.9f, 4800); i->rack = r; s->instruments[1] = i; int note[2] { -1, -1 }; for (int n = 0; n < 128; ++n) { if (r->padFor (n) == 5) note[0] = n; if (r->padFor (n) == 9) note[1] = n; } auto p = std::make_shared<Pattern> (*s->patterns[0]); p->tracks[1].cells[4 * kCols].note = note[1]; auto& c = p->tracks[1].cells[(size_t) (6 * kCols)]; c.note = note[0]; c.inst = 1; c.vol = 127; s->patterns = { p }; auto g = play (s); std::cout << "        another pad at 24000, the one it listens to at 36000: down at " << first (*g, full) << "\n"; CHECK (first (*g, full) == 36000);
+      moveInstrument (*s, 1, 4); CHECK (s->tracks[0].fx[0][0].ear == earPad (4, 5)); g = play (std::make_shared<Song> (*s)); CHECK (first (*g, full) == 36000); s = std::make_shared<Song> (*s); s->tracks[0].fx[0][0].ear = earPad (9, 5); g = play (s); CHECK (first (*g, full) < 0); }
+    { auto g = play (song (fxGate, { { 4, 0 } }, 1)); std::cout << "        gate: " << g->out.getSample (0, 20000) << " before the kick, " << g->out.getSample (0, 26000) << " with it, " << g->out.getSample (0, 47900) << " long after\n"; CHECK (std::abs (g->out.getSample (0, 20000)) < 0.001f && std::abs (g->out.getSample (0, 26000) - full) < 0.01f && g->out.getSample (0, 47900) < 0.3f * full); }
+    { auto g = play (song (fxComp, duck, 1), 256, 40); CHECK (std::abs (g->out.getSample (0, 20000)) < 0.001f && g->out.getSample (0, 26000) > 0.5f); std::vector<std::pair<int, float>> v (duck); v.push_back ({ kEarLow, 1.0f }); auto s = song (fxComp, duck, 1); s->tracks[0].fx[0][0].v[kEarLow] = 1; g = play (s); CHECK (g->out.getSample (0, 28000) > 0.95f * full); } // a sound without highs does nothing once the lows are not heard
+    { auto s = song (fxComp, duck, 1); auto y = makeFx (fxComp, 60); y.v = s->tracks[0].fx[0][0].v; y.ear = 0; s->tracks[1].fx[0] = { y }; s->tracks[1].params[pVolume] = 0.8f; auto g = play (s); CHECK (std::isfinite (g->out.getMagnitude (0, 0, 48000)) && g->out.getMagnitude (0, 0, 48000) < 2); } // two that listen to each other
+    { auto s = song (fxComp, duck, earPad (1, 5)); juce::MemoryOutputStream o; saveSong (*s, o); juce::MemoryInputStream i (o.getData(), o.getDataSize(), false); auto z = loadSong (i); CHECK (z && z->tracks[0].fx[0][0].ear == earPad (1, 5)); }
+}
+
 // Twinlanes that follow the tempo, stay the same, or run at their own fraction of it; and what can be done to their clips.
 static void testTwins()
 {
@@ -1202,6 +1224,7 @@ int main (int argc, char** argv)
     if (argc > 1 && juce::String (argv[1]) == "--measure") return measureLibrary (argc > 2 ? juce::String (argv[2]).getIntValue() : 0, argc > 3 ? juce::String (argv[3]).getIntValue() : 9999);
     if (argc > 2 && juce::String (argv[1]) == "--run") return runFile (juce::StringArray (argv + 2, argc - 2));
     std::cout << std::unitbuf; // so a crash does not swallow what came before it
+    if (argc > 1 && juce::String (argv[1]) == "--sidechain") { testSideChain(); std::cout << (failures ? "FAILURES" : "All passed") << "\n"; return failures; }
     if (argc > 1 && juce::String (argv[1]) == "--twins") { testTwins(); std::cout << (failures ? "FAILURES" : "All passed") << "\n"; return failures; }
     if (argc > 2 && juce::String (argv[1]) == "--songs") { void writeSongs (const juce::File&); writeSongs (juce::File::getCurrentWorkingDirectory().getChildFile (argv[2])); return 0; }
     if (argc > 1 && juce::String (argv[1]) == "--guitar") { testGuitarSynth(); std::cout << (failures ? "FAILURES" : "All passed") << "\n"; return failures; }
@@ -1211,7 +1234,7 @@ int main (int argc, char** argv)
     if (argc > 1 && juce::String (argv[1]) == "--guides") { testGuides(); std::cout << (failures ? "FAILURES" : "All passed") << "\n"; return failures; }
     if (argc > 1 && juce::String (argv[1]) == "--code") { CodeBridge::onlyBuiltIn = argc > 2 && juce::String (argv[2]) == "built-in"; testCode(); std::cout << (failures ? "FAILURES" : "All passed") << "\n"; return failures; }
     const double sr = 48000; // 120 bpm, 4 lines per beat -> 6000 samples per line
-    testSampleEdit(); testChords(); testArp(); testLimits(); testTune(); testRun(); testCues(); testLfo(); testGuitarSynth(); testMutes(); testRendering(); testPatternText(); testMidiIn(); testTracks (false); testGenerators(); testLoopsAndHand(); testRepeats(); testSending(); testPoints(); testScore(); testPads(); testTwins(); testCommands(); testNoteFx(); testSlices(); testPlugins();
+    testSampleEdit(); testChords(); testArp(); testLimits(); testTune(); testRun(); testCues(); testLfo(); testGuitarSynth(); testMutes(); testRendering(); testPatternText(); testMidiIn(); testTracks (false); testGenerators(); testLoopsAndHand(); testRepeats(); testSending(); testPoints(); testScore(); testPads(); testTwins(); testSideChain(); testCommands(); testNoteFx(); testSlices(); testPlugins();
     std::cout << "Names, hints and help for code\n";
     {
         auto n = Symbols::read ("C Object\t\nS new\tmaxSize = 0\nC UGen\tObject\nM lpf\tfreq = 440, rq = 1\nM range\tlo = 0, hi = 1\nC SinOsc\tUGen\nS ar\tfreq = 440, phase = 0, mul = 1, add = 0\nS kr\tfreq = 440, phase = 0, mul = 1, add = 0\nC Saw\tUGen\nS ar\tfreq = 440, mul = 1, add = 0\nC Synth\tObject\nS new\tdefName, args, target, addAction = 'addToHead'\n");

@@ -44,6 +44,7 @@ struct Graph
     std::array<std::vector<char>, kTracks> speedy;                   // by lane and pattern: some step changes the speed
     std::shared_ptr<TwinPool> twins; std::map<const SampleData*, std::shared_ptr<const std::vector<int>>> hits; // for audio that plays at another speed (see Twin.cpp)
     std::vector<std::shared_ptr<const SynthPlan>> synths; // by instrument number; null for samples
+    std::vector<int> taps; std::array<std::vector<int>, kTracks> ears; std::array<std::vector<int>, kPadBuses> padEars; int tapOf (int ear) const { for (size_t i = 0; i < taps.size(); ++i) if (taps[i] == ear) return (int) i; return -1; } // side-chains: what is listened to, and who needs what
 };
 using GraphPtr = std::shared_ptr<const Graph>;
 
@@ -253,11 +254,12 @@ private:
     SongPtr song, latest; GraphPtr graph, pending;
     juce::CriticalSection buildLock; std::map<int, std::shared_ptr<Device>> devices; std::map<int, std::shared_ptr<NoteStage>> noteStages;
 public:
+    std::atomic<int> listenTo { 0 }; // the effect whose side-chain is heard
     float turnedDown (int slot) { const juce::ScopedLock sl (buildLock); const auto it = devices.find (slot); return it != devices.end() && it->second ? it->second->cut.load() : 1.0f; } // 1 = not at all
 private:
     std::vector<std::pair<SamplePtr, std::shared_ptr<const CabIR>>> irs; std::vector<std::shared_ptr<const SynthPlan>> plans;
     SamplePtr clip, nextClip; bool hasNextClip = false; double clipPos = 0;
-    juce::AudioBuffer<float> post, sends[kReturns]; juce::AudioBuffer<float> groupBus[kGroups]; std::array<float, kGroups> groupGain { -1, -1, -1, -1, -1, -1, -1, -1 };
+    static constexpr int kTaps = 24; juce::AudioBuffer<float> tapWork; void earOf (const FxSlot&, int offset, Context&) const; int inOrder (std::array<int, kTracks>&) const; juce::AudioBuffer<float> post, sends[kReturns]; juce::AudioBuffer<float> groupBus[kGroups]; std::array<float, kGroups> groupGain { -1, -1, -1, -1, -1, -1, -1, -1 };
     std::array<float, kReturns> returnGain { -1, -1, -1, -1 };
     juce::AbstractFifo capFifo { 1 << 19 }; juce::AudioBuffer<float> capBuf { 2, 1 << 19 }; bool wasCapturing = false;
     bool hasPending = false;
