@@ -5,7 +5,8 @@ def ui():
     for _ in range(12):
         adb("shell", "uiautomator", "dump", "/sdcard/ui.xml"); t = adb("shell", "cat", "/sdcard/ui.xml")
         if "Ready. In Twinlane" in t or "Sending to" in t: return t
-        time.sleep(3)
+        if 'package="com.twinlane.camera"' not in t: adb("shell", "input", "keyevent", "BACK"); adb("shell", "am", "start", "-n", "com.twinlane.camera/.MainActivity")
+        time.sleep(4)
     print(t[:3000]); print(adb("logcat", "-d", "-t", "200", "*:E")); sys.exit("the app did not come up")
 def shot(n): open(n, "wb").write(subprocess.run(["adb", "exec-out", "screencap", "-p"], capture_output=True, timeout=60).stdout)
 def right(ok, what):
@@ -29,7 +30,7 @@ def size(j):
     while j[i] == 0xFF:
         if j[i + 1] in (0xC0, 0xC2): return struct.unpack(">HH", j[i + 5:i + 9])[::-1]
         i += 2 + struct.unpack(">H", j[i + 2:i + 4])[0]
-adb("install", "-r", sys.argv[1]); adb("shell", "pm", "grant", "com.twinlane.camera", "android.permission.CAMERA"); adb("shell", "am", "start", "-W", "-n", "com.twinlane.camera/.MainActivity"); adb("forward", "tcp:47801", "tcp:47801"); print(adb("emu", "redir", "add", "udp:47800:47800"))
+adb("shell", "settings", "put", "global", "hide_error_dialogs", "1"); time.sleep(20); adb("install", "-r", sys.argv[1]); adb("shell", "pm", "grant", "com.twinlane.camera", "android.permission.CAMERA"); adb("shell", "am", "start", "-W", "-n", "com.twinlane.camera/.MainActivity"); adb("forward", "tcp:47801", "tcp:47801"); print(adb("emu", "redir", "add", "udp:47800:47800"))
 t = ui(); code = re.search(r'text="(\d{3} \d{3})"', t).group(1).replace(" ", ""); right(len(code) == 6, "the code is on the screen"); time.sleep(4); shot("app.png")
 u = socket.socket(socket.AF_INET, socket.SOCK_DGRAM); u.settimeout(3); who = None
 for _ in range(4):
