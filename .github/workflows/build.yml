@@ -62,7 +62,7 @@ jobs:
           # One commit, replaced every time, so the repo does not grow with each build.
           out="$RUNNER_TEMP/out"; mkdir -p "$out"
           cp -r build/Twinlane_artefacts/Release/Standalone build/Twinlane_artefacts/Release/VST3 "$out"
-          cp README.md LICENSES.txt SuperCollider/workstation.scd "$out"
+          cp README.md LICENSES.txt SuperCollider/workstation.scd "$out"; if [ "$GITHUB_REF_NAME" = build-video ] && [ -d build/video-inside ]; then mkdir "$out/pictures" && cp build/video-inside/*.png "$out/pictures"; fi
           cd "$out"
           printf '* -text\n' > .gitattributes
           git init -q -b twinlane-build
@@ -70,6 +70,6 @@ jobs:
           git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
           git add -A
           git commit -qm "Twinlane Windows build of $GITHUB_SHA"
-          git -c http.extraheader="AUTHORIZATION: basic $(printf 'x-access-token:%s' "$TOKEN" | base64 -w0)" push -q --force "https://github.com/$GITHUB_REPOSITORY.git" twinlane-build
+          git -c http.extraheader="AUTHORIZATION: basic $(printf 'x-access-token:%s' "$TOKEN" | base64 -w0)" push -q --force "https://github.com/$GITHUB_REPOSITORY.git" "twinlane-build:$([ "$GITHUB_REF_NAME" = build-video ] && echo twinlane-build-try || echo twinlane-build)"
         env:
           TOKEN: ${{ github.token }}
