@@ -1,0 +1,13 @@
+name: Try the webcam on Windows
+on: { push: { branches: [try-webcam] } }
+jobs:
+  t:
+    if: ${{ ! github.event.repository.private }}
+    runs-on: windows-latest
+    defaults: { run: { shell: bash } }
+    steps:
+      - uses: actions/checkout@v4
+      - run: cmake -S Video -B b -DVIDEO_TESTS=ON
+      - run: cmake --build b --config Release --parallel --target VideoTests
+      - run: $(find b -name VideoTests.exe | head -1) --windows
+        timeout-minutes: 5
