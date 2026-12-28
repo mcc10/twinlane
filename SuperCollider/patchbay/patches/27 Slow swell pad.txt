@@ -1,0 +1,30 @@
+# group: Your patches
+gtr.out > track.in
+gtr.out > out.clean
+track.pitch > vco1.pitch
+track.pitch > vco2.pitch
+lfo1.sin > vco1.pitch 0.006
+lfo2.sin > vcf1.cv 0.3
+vco1.saw > mix.in1
+vco2.pulse > mix.in2
+vco1.sub > mix.in3
+mix.out > vcf1.in
+env2.out > vcf1.cv 0.7
+track.gate > env1.gate
+track.gate > env2.gate
+vcf1.lp > vca1.in
+env1.out > vca1.cv
+vca1.out > reverb.l
+reverb.l > out.l
+reverb.r > out.r
+track.glide = 0.05
+env1.a = 0.7
+env1.s = 1
+env1.r = 3
+env2.a = 1.5
+env2.s = 0.6
+env2.r = 3
+mix.in3 = 0.3
+vcf1.cutoff = 500
+reverb.mix = 0.5
+reverb.size = 0.9

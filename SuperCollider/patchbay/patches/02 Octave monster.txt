@@ -1,0 +1,30 @@
+# group: Beefed up
+gtr.out > track.in
+gtr.out > out.clean
+# the string itself and the tracked saws, an octave apart, through one amp
+gtr.out > divide.in
+divide.sub1 > mix.in1
+divide.fuzz > mix.in2
+track.pitch > uni.pitch
+uni.mono > mix.in3
+track.gate > env1.gate
+mix.out > vcf1.in
+track.env > vcf1.cv 0.8
+vcf1.lp > vca1.in
+env1.out > vca1.cv
+vca1.out > amp.in
+amp.cab > ens.l
+ens.l > out.l
+ens.r > out.r
+uni.semis = -12
+uni.detune = 0.3
+mix.in1 = 0.9
+mix.in2 = 0.35
+vcf1.cutoff = 700
+vcf1.res = 0.25
+amp.drive = 14
+amp.bass = 5
+ens.mix = 0.3
+env1.s = 1
+out.beef = 0.85
+out.blend = 0.75

@@ -1,0 +1,25 @@
+# group: Your patches
+gtr.out > track.in
+gtr.out > out.clean
+track.pitch > vco1.pitch
+track.pitch > vco2.pitch
+vco1.saw > mix.in1
+vco2.pulse > mix.in2
+mix.out > vcf1.in
+noise.hold > vcf1.cv 0.8
+track.env > vcf1.cv 0.5
+track.gate > env1.gate
+vcf1.lp > vca1.in
+env1.out > vca1.cv
+vca1.out > delay.in
+delay.l > reverb.l
+delay.r > reverb.r
+reverb.l > out.l
+reverb.r > out.r
+vco2.semis = -12
+noise.clock = 8
+noise.slew = 0.005
+vcf1.cutoff = 900
+vcf1.res = 0.75
+delay.time = 0.375
+delay.mix = 0.35

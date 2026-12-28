@@ -1,0 +1,16 @@
+name: Try sclang on Windows
+on: { push: { branches: ["try-sclang"] } }
+jobs:
+  windows:
+    runs-on: windows-latest
+    defaults: { run: { shell: bash } }
+    steps:
+      - uses: actions/checkout@v4
+      - run: cmake -B b
+      - run: cmake --build b --config Release --parallel --target twinlane_language -- -v:m
+      - run: |
+          mkdir x && cd x && unzip -q ../b/SuperCollider/sclang.zip && ls -la
+          printf '"hello from the language".postln; { SinOsc.ar(440) }.asSynthDef.asBytes.size.postln; "echo hi".unixCmdGetStdOut.postln; Platform.userExtensionDir.postln; 0.exit;\n' > t.scd
+          timeout 60 ./sclang.exe -D t.scd | tee out.txt; grep -q "hello from the language" out.txt
+      - uses: actions/upload-artifact@v4
+        with: { name: sclang, path: b/SuperCollider/sclang.zip }

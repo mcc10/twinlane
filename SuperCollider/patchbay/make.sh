@@ -1,0 +1,4 @@
+#!/bin/sh
+# Compiles the modules and packs them with the patches: patchbay.zip. Needs SuperCollider's sclang.
+set -e; h=$(cd "$(dirname "$0")" && pwd); export PATCHBAY_OUT=$(mktemp -d) QT_QPA_PLATFORM=offscreen QTWEBENGINE_DISABLE_SANDBOX=1; export PATCHBAY_IN="$h/patchbay.scd"; echo 'var f = File.readAllString("PATCHBAY_IN".getenv).compile; f !? { try { f.value } { |e| e.reportError } }; 0.exit;' > "$PATCHBAY_OUT/go.scd"; timeout 100 sclang -D "$PATCHBAY_OUT/go.scd" < /dev/null > "$PATCHBAY_OUT/log" 2>&1 || true; grep -q "PATCHBAY DONE" "$PATCHBAY_OUT/log" || { tail -60 "$PATCHBAY_OUT/log"; exit 1; }
+rm "$PATCHBAY_OUT/log" "$PATCHBAY_OUT/go.scd"; cp "$h"/patches/*.txt "$PATCHBAY_OUT/"; cd "$PATCHBAY_OUT"; rm -f "$h/patchbay.zip"; TZ=UTC find . -type f -exec touch -t 202601010000 {} +; ls | sort | grep -v "^$" | TZ=UTC zip -q -X "$h/patchbay.zip" -@; ls | wc -l
