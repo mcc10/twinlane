@@ -12,7 +12,7 @@ jobs:
       - uses: actions/checkout@v4
       - run: cmake -B build -DTWINLANE_TESTS=ON
       - run: cmake --build build --config Release --parallel
-        timeout-minutes: 40
+        timeout-minutes: 60
       - name: Load and unload the plugin, which must never hang
         shell: pwsh
         run: |

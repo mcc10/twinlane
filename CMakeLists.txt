@@ -1,5 +1,5 @@
 cmake_minimum_required(VERSION 3.22)
-project(Twinlane VERSION 0.42.1 LANGUAGES C CXX)
+project(Twinlane VERSION 0.43.1 LANGUAGES C CXX)
 # Build the Microsoft runtime in, so the program runs without installing it separately.
 set(CMAKE_MSVC_RUNTIME_LIBRARY "MultiThreaded$<$<CONFIG:Debug>:Debug>")
 set(CMAKE_CXX_STANDARD 20)

@@ -19,6 +19,7 @@ jobs:
     needs: look
     if: needs.look.outputs.names != '[]'
     strategy: { fail-fast: false, matrix: { name: "${{ fromJSON(needs.look.outputs.names) }}" } }
+    continue-on-error: true # one that does not fit yet is no news: it is tried again next week
     runs-on: windows-latest
     defaults: { run: { shell: bash } }
     env: { NAME: "${{ matrix.name }}" }

@@ -1,7 +1,7 @@
 # Pure Data's engine, through libpd, with many patches at once. Only its sources are taken; it is built here as one static library.
 include (FetchContent)
-FetchContent_Declare (puredata URL https://github.com/pure-data/pure-data/archive/f009fd8d7b537e209e09898d487fdf1bf547da2b.tar.gz
-    URL_HASH SHA256=29ad07f1f13dd199e2ebcd3c486dca4c496e4874dd856c925dc3891e11e58267 SOURCE_SUBDIR do-not-build)
+FetchContent_Declare (puredata URL https://github.com/pure-data/pure-data/archive/refs/tags/0.57-1.tar.gz
+    URL_HASH SHA256=0415a25a3fb7c6682eb9b66dad5e7fd06d9410c13f17fcd6eda7f63ccb9c4ca5 SOURCE_SUBDIR do-not-build)
 FetchContent_Declare (libpd URL https://github.com/libpd/libpd/archive/ba0dc63262901d658af8bbda5e619a60fa975e78.tar.gz
     URL_HASH SHA256=7432b9108d6741f8ca5fd786ce83ed391d92b5197e93fd3762a5e81ae663095d SOURCE_SUBDIR do-not-build)
 FetchContent_MakeAvailable (puredata libpd)
@@ -20,7 +20,7 @@ endforeach()
 foreach (n bob~ bonk~ choice fiddle~ loop~ lrshift~ pique sigmund~ stdout)
   list (APPEND files ${X}/${n}/${n}.c)
 endforeach()
-list (APPEND files ${X}/pd~/pdsched.c ${X}/pd~/pd~.c ${W}/s_libpdmidi.c ${W}/x_libpdreceive.c ${W}/z_hooks.c ${W}/z_libpd.c)
+list (APPEND files ${X}/pd~/pdsched.c ${X}/pd~/pd~.c ${S}/s_libpdmidi.c ${W}/x_libpdreceive.c ${W}/z_hooks.c ${W}/z_libpd.c)
 # Pd keeps a list of the libraries it has loaded, by the address of their names. Names belong to one copy of Pd and go when it goes, so an old
 # address could later be another object's name, which was then taken for loaded. Nothing is loaded from outside here, so the list is not asked.
 file (READ ${S}/s_loader.c loader)
