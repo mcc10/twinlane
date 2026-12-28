@@ -1310,14 +1310,14 @@ void SamplerView::channelMenu (int slot)
 void SamplerView::itemDropped (const SourceDetails& d)
 {
     const auto at = d.localPosition; if (! carry::isOurs (d.description)) return filesDropped (juce::StringArray (d.description.toString()), at.x, at.y);
-    const bool onto = ontoRack (d); const int from = carry::slotOf (d.description); dropAt = -1; repaint(); if (list.contains (at) && from >= 0 && ! onto) { p.moveInstrument (from, rowAt (at.y)); return; } // a new place in the list
+    const bool onto = ontoRack (d); const int from = carry::slotOf (d.description); dropAt = -1; repaint(); if (list.contains (at) && from >= 0 && ! onto) { const auto& all = p.song().instruments; int last = (int) all.size() - 1; while (last > 0 && ! all[(size_t) last]) --last; p.moveInstrument (from, std::min (last, rowAt (at.y))); return; } // a new place in the list
     carry::toSlot (p, d.description, list.contains (at) ? juce::jlimit (0, kMaxInst - 1, top + (at.y - list.getY()) / 20) : -1);
 }
 void SamplerView::itemDragMove (const SourceDetails& d) // over the name of a rack: it opens, so that a pad can be reached
 {
     const bool in = carry::isOurs (d.description) && list.contains (d.localPosition); const int was = dropAt; dropAt = -1; if (! in) { if (was >= 0) repaint(); return; } const int k = rowAt (d.localPosition.y); const auto& all = p.song().instruments;
     carried = carry::slotOf (d.description); dropOnto = ontoRack (d); if (k != carried) dropAt = k; repaint();
-    if (const auto now = juce::Time::getMillisecondCounter(); now - scrolled > 90) { const int y = d.localPosition.y - list.getY(); if (y < 8 && top > 0) { scrolled = now; showSlots (top - 1); } else if (y > list.getHeight() - 8) { scrolled = now; showSlots (top + 1); } } // at the edge the list moves on
+    if (const auto now = juce::Time::getMillisecondCounter(); now - scrolled > 140) { const int y = d.localPosition.y - list.getY(); if (y < 4 && top > 0) { scrolled = now; showSlots (top - 1); } else if (y > list.getHeight() - 4) { scrolled = now; showSlots (top + 1); } } // at the edge the list moves on
     if (dropOnto && k != p.ui.inst && k < (int) all.size() && all[(size_t) k] && all[(size_t) k]->rack) p.selectInstrument (k);
 }
 void SamplerView::mouseDrag (const juce::MouseEvent& e)
