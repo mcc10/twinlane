@@ -557,9 +557,19 @@ The **LFO** tab moves controls for you: a trance gate on a volume, a wobble on a
 
 Click a file to hear it, use the arrow keys to go through a folder, and double-click to load it into the selected instrument slot. Drag files onto a slot or a twinlane. Bookmark keeps a folder in Places. Browser playback skips the effects and is never recorded.
 
-**The song's name in the title bar.** The standalone shows which song is open. **Name** in the title bar, or File > **Show the song's name in the title bar**, switches it off, so that you can listen without the name in mind. The choice is kept.
+**The song's name, or a scope.** The button in the title bar changes what the top shows, one step with each click: **Name** is the song's name with the logo, **Scope** puts a scope where the logo is and takes the name away, **Both** has the scope and the name, and **Logo** has neither. That way you can listen without the name in mind. File > **At the top, show** has the same four, also in a DAW. Click the scope for the large one. The choice is kept.
 
-**Eyelid**, the closed eye beside it, makes every screen black while the music plays on. Any key, a click or the mouse opens it, and that key does nothing else. MIDI keyboards and pads do not wake it. In a DAW it is under Windows.
+**The two eyes** beside it lie over the screen while the music plays on. The **closed eye** makes every screen black, to hear a song without looking at it. The **open eye** covers the screen with what the sound looks like.
+
+- **Opacity:** turn the mouse wheel over an eye, or right-click it. The line below the eye shows how much. At 50% the closed eye only dims the screen.
+- **Tint:** right-click the closed eye to give it a colour instead of black, one from the list or your own. Amber at 30%, locked, makes a warm screen for the night.
+- Both can be on together: the picture then lies over the dark or the tint.
+- **Negative**, the half-filled circle after the eyes, turns the colours of the whole screen round, in every program. It is also in the menu of either eye. It is a switch of its own and does not end when the mouse moves. (Windows only.)
+- **Lock**, the padlock beside each: locked, the eye stays, and you can work through it as if it were not there. Not locked, moving the mouse or pressing a key ends it.
+- To end a locked eye, click it again. A locked black screen leaves the two eyes in view. **Esc twice, quickly,** closes both and ends the negative, also from another program.
+- **What the open eye shows:** right-click it and choose **What it shows**, or Windows > **Eyes**. It is made of layers, up to eight, one over another or in strips. The idea is that of [Sonic Visualiser](https://www.sonicvisualiser.org). **+ Layer** has a spectrogram, a melodic range, peak frequencies, a spectrum with note names, a waveform and a stereo picture.
+- Each layer has its colours, opacity, place, gain, threshold, scale (decibels, meter, linear) and the time across. Spectrograms and spectra also have the window (256 to 32768), the lowest and highest frequency, a logarithmic, mel or linear axis, a ruler in Hz or piano keys, normalising, and whether they show everything, the peaks, or the exact pitch of the peaks.
+- **Detail** sets how fine the picture is. Lower it if the computer has a lot to do. In a DAW both eyes are in the Windows menu.
 
 ## Sample editor
 

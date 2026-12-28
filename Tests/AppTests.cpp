@@ -2,6 +2,7 @@
 #include "../Source/Processor.h"
 #include "../Source/Guitar.h"
 #include "../Source/Editor.h"
+#include "../Source/Eyes.h"
 #include "../Source/Patch.h"
 #include "../Source/Kits.h"
 #include "../Source/ProjectIO.h"
@@ -172,6 +173,25 @@ struct AppTest
 };
 
 // Updates: from the list of versions to the changed programs, with a pretend download instead of GitHub.
+static void eyesTest (Processor& p)
+{
+    std::cout << "The two eyes\n"; const auto kept = eyes::layers(); struct Back { std::vector<eyes::Layer> v; ~Back() { eyes::setLayers (v); } } back { kept };
+    for (int map : { (int) eyes::mapLog, (int) eyes::mapMel, (int) eyes::mapLinear }) for (int bins : { (int) eyes::allBins, (int) eyes::peakBins, (int) eyes::exactPeaks })
+    {
+        auto l = eyes::preset (0); l.map = map; l.bins = bins; l.window = 13; l.lo = 50; l.hi = 5000; const int n = 1 << l.window; const double rate = 48000, f = 440; std::vector<float> mags ((size_t) n / 2, 0.0f); const double at = f / (rate / n); for (int k = -2; k <= 2; ++k) { const double x = std::floor (at) + k - at; mags[(size_t) ((int) at + k)] = (float) (0.8 * std::exp (-x * x)); }
+        std::vector<float> out (720); eyes::Picture::column (l, mags, rate, n, out); const int row = (int) (std::max_element (out.begin(), out.end()) - out.begin()); const double heard = eyes::hzAt (l, 1 - (row + 0.5) / 720); const double off = std::abs (1200 * std::log2 (heard / f)); std::cout << "        axis " << map << ", bins " << bins << ": 440 Hz is drawn at " << heard << "\n"; CHECK (off < 45);
+    }
+    { auto l = eyes::preset (0); CHECK (eyes::strength (l, 0) == 0 && std::abs (eyes::strength (l, 1) - 1) < 0.001f && std::abs (eyes::strength (l, 0.01f) - 0.5f) < 0.001f); std::vector<eyes::Layer> v; for (int k = 0; k < eyes::presetNames().size(); ++k) v.push_back (eyes::preset (k)); v[1].turn = 0.4f; v[1].solid = true; v[2].lo = 9000; v[2].hi = 200; v[3].gain = std::nanf (""); v[4].colour = 999; eyes::setLayers (v); const auto w = eyes::layers(); CHECK (w.size() == v.size() && w[1] == v[1] && w[2].hi > w[2].lo && w[3].gain == 0 && w[4].colour < eyes::colourCount()); }
+    {
+        for (auto& x : p.engine.tap) for (int i = 0; i < Engine::kTap; ++i) x[(size_t) i] = 0.5f * (float) std::sin (i * juce::MathConstants<double>::twoPi * 750 / 48000); std::vector<eyes::Layer> v; for (int k = 0; k < eyes::presetNames().size(); ++k) { auto l = eyes::preset (k); l.pane = 1 + k % 4; l.seconds = 0.5f; v.push_back (l); } eyes::setLayers (v); auto pic = eyes::Picture::shared (p); pic->size (640, 360); for (int i = 0; i < 80; ++i) { p.engine.tapped += 1024; juce::Thread::sleep (25); } const auto i = pic->get(); CHECK (i.isValid() && i.getWidth() == 640 && pic->shown() > 10); int lit[4] {}; if (i.isValid()) for (int y = 0; y < 360; ++y) for (int x = 0; x < 640; x += 3) if (i.getPixelAt (x, y).getAlpha() > 60) ++lit[y / 90]; std::cout << "        lit in each strip: " << lit[0] << " " << lit[1] << " " << lit[2] << " " << lit[3] << ", pictures: " << pic->shown() << "\n"; CHECK (lit[0] > 100 && lit[1] > 100 && lit[2] > 100 && lit[3] > 100);
+    }
+    { const auto t = eyes::tint(); eyes::setTint (juce::Colour (0x40ff8c1a)); CHECK (eyes::tint() == juce::Colour (0xffff8c1a) && eyes::tintName() == "Amber"); eyes::setTint (juce::Colour (0xff123456)); CHECK (eyes::tintName() == "#123456"); eyes::setTint (t); }
+    if ((juce::SystemStats::getOperatingSystemType() & juce::SystemStats::Windows) == 0 /* there, JUCE leaves X errors to end a program that is not an app */ || juce::Desktop::getInstance().getDisplays().displays.isEmpty()) { std::cout << "        no screen here: the windows are not tried\n"; return; }
+    juce::Component c; c.setSize (300, 200); c.addToDesktop (0); c.setVisible (true); EyeBar bar (p, c); auto wait = [] (int ms) { juce::Thread::sleep (ms); }; const bool was[2] { eyes::locked (0), eyes::locked (1) };
+    eyes::setNegative (true); std::cout << "        the screen in negative: " << (eyes::negative() ? "Windows did it" : "not on this machine") << "\n"; eyes::setNegative (false); CHECK (! eyes::negative());
+    for (int w : { 0, 1 }) { eyes::setLocked (w, false); eyes::toggle (w, p, c); wait (300); CHECK (eyes::on (w)); if (! eyes::worksThrough (w)) std::cout << "  ok    not locked, it takes the mouse\n"; eyes::setLocked (w, true); wait (700); CHECK (eyes::on (w) && eyes::worksThrough (w)); }
+    CHECK (! eyes::escape() && eyes::escape() && ! eyes::on (0) && ! eyes::on (1)); eyes::toggle (0, p, c); eyes::toggle (0, p, c); CHECK (! eyes::on (0)); for (int w : { 0, 1 }) eyes::setLocked (w, was[w]); eyes::closeAll();
+}
 static void updates()
 {
     std::cout << "Updates\n"; using namespace tl; CHECK (compareVersions ("0.9.2", "0.10.0") < 0 && compareVersions ("1.2", "1.2.0") == 0 && compareVersions ("0.56-5", "0.57-1") < 0 && compareVersions ("1.5.6.0-dev", "1.5.6.0") < 0 && compareVersions ("1.5.6.0-dev", "1.5.5.9") > 0);
@@ -198,7 +218,7 @@ int main (int argc, char** argv)
 {
     void reportCrashes(); reportCrashes(); std::cout << std::unitbuf; juce::ScopedJuceInitialiser_GUI gui; if (argc > 1 && juce::String (argv[1]) == "--live-update") { liveUpdate(); return failures; } if (argc < 2 || juce::String (argv[1]) == "--updates") updates(); if (argc > 1 && juce::String (argv[1]) == "--updates") { std::cout << (failures ? "FAILURES" : "All passed") << "\n"; return failures; }
     {
-        juce::AudioProcessor::setTypeOfNextNewPlugin (juce::AudioProcessor::wrapperType_Standalone); auto p = std::make_unique<Processor>(); juce::AudioProcessor::setTypeOfNextNewPlugin (juce::AudioProcessor::wrapperType_Undefined); p->setPlayConfigDetails (0, 2, 48000, 256); p->prepareToPlay (48000, 256); AppTest t { *p }; if (argc > 1 && juce::String (argv[1]) == "--restart") t.restart(); else if (argc > 1 && juce::String (argv[1]) == "--guitar") t.guitar(); else if (argc > 1 && juce::String (argv[1]) == "--patchbay") t.patchbay (argc > 2 ? juce::File::getCurrentWorkingDirectory().getChildFile (argv[2]) : juce::File()); else if (argc > 1 && juce::String (argv[1]) == "--video") { int runVideoInside (Processor&, juce::File); failures += runVideoInside (*p, juce::File::getCurrentWorkingDirectory().getChildFile (argc > 2 ? argv[2] : "video-inside")); } else if (argc > 3 && juce::String (argv[1]) == "--song") t.song (juce::File (argv[2]), juce::File (argv[3])); else { t.run(); t.patchbay ({}); }
+        juce::AudioProcessor::setTypeOfNextNewPlugin (juce::AudioProcessor::wrapperType_Standalone); auto p = std::make_unique<Processor>(); juce::AudioProcessor::setTypeOfNextNewPlugin (juce::AudioProcessor::wrapperType_Undefined); p->setPlayConfigDetails (0, 2, 48000, 256); p->prepareToPlay (48000, 256); AppTest t { *p }; if (argc < 2 || juce::String (argv[1]) == "--eyes") eyesTest (*p); if (argc > 1 && juce::String (argv[1]) == "--eyes") {} else if (argc > 1 && juce::String (argv[1]) == "--restart") t.restart(); else if (argc > 1 && juce::String (argv[1]) == "--guitar") t.guitar(); else if (argc > 1 && juce::String (argv[1]) == "--patchbay") t.patchbay (argc > 2 ? juce::File::getCurrentWorkingDirectory().getChildFile (argv[2]) : juce::File()); else if (argc > 1 && juce::String (argv[1]) == "--video") { int runVideoInside (Processor&, juce::File); failures += runVideoInside (*p, juce::File::getCurrentWorkingDirectory().getChildFile (argc > 2 ? argv[2] : "video-inside")); } else if (argc > 3 && juce::String (argv[1]) == "--song") t.song (juce::File (argv[2]), juce::File (argv[3])); else { t.run(); t.patchbay ({}); }
     }
     std::cout << (failures ? "FAILURES: " : "All passed") << (failures ? juce::String (failures) : juce::String()) << "\n"; return failures;
 }
