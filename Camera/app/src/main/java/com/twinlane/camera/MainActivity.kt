@@ -49,9 +49,9 @@ import java.util.concurrent.Executors
 
 /** The camera runs while the app is on the screen. */
 class MainActivity : ComponentActivity() {
+    /** Android may take this screen down and build it again while it is in use. What is sending has to go on through that. */
+    private companion object { @Volatile var code = ""; @Volatile var now = JSONObject(); @Volatile var server: Server? = null; @Volatile var top: MainActivity? = null }
     private val prefs by lazy { getSharedPreferences("camera", Context.MODE_PRIVATE) }
-    @Volatile private var code = ""
-    private var server: Server? = null
     private var provider: ProcessCameraProvider? = null
     private var camera: Camera? = null
     private var analysis: ImageAnalysis? = null
@@ -71,7 +71,6 @@ class MainActivity : ComponentActivity() {
     private lateinit var panel: View
     private lateinit var dark: View
     private var asked = false
-    @Volatile private var now = JSONObject()
     private val ask = registerForActivityResult(ActivityResultContracts.RequestPermission()) { ok -> asked = true; if (ok) startCamera() else show() }
     private val tilt by lazy { object : OrientationEventListener(this) { override fun onOrientationChanged(d: Int) { if (d < 0) return; val r = when (d) { in 60..120 -> Surface.ROTATION_270; in 150..210 -> Surface.ROTATION_180; in 240..300 -> Surface.ROTATION_90; in 0..30, in 330..360 -> Surface.ROTATION_0; else -> return }; analysis?.let { if (it.targetRotation != r) it.targetRotation = r } } } }
 
@@ -80,12 +79,12 @@ class MainActivity : ComponentActivity() {
         if (checkSelfPermission(Manifest.permission.CAMERA) == PackageManager.PERMISSION_GRANTED) startCamera() else ask.launch(Manifest.permission.CAMERA)
     }
     override fun onStart() {
-        super.onStart(); tilt.enable(); multicast = (applicationContext.getSystemService(Context.WIFI_SERVICE) as? WifiManager)?.createMulticastLock("twinlane")?.apply { setReferenceCounted(false); runCatching { acquire() } }
+        super.onStart(); top = this; tilt.enable(); multicast = (applicationContext.getSystemService(Context.WIFI_SERVICE) as? WifiManager)?.createMulticastLock("twinlane")?.apply { setReferenceCounted(false); runCatching { acquire() } }
         val id = prefs.getString("id", null) ?: UUID.randomUUID().toString().also { prefs.edit().putString("id", it).apply() }; val name = Settings.Global.getString(contentResolver, "device_name") ?: (Build.MANUFACTURER + " " + Build.MODEL)
-        server = Server(id, name, { code }, { now }, { c -> runOnUiThread { command(c) } }, { runOnUiThread { show() } }).also { it.start() }; show()
+        if (server == null) server = Server(id, name, { code }, { now }, { c -> top?.let { it.runOnUiThread { it.command(c) } } }, { top?.let { it.runOnUiThread { it.show() } } }).also { it.start() }; show()
         if (asked && camera == null && checkSelfPermission(Manifest.permission.CAMERA) == PackageManager.PERMISSION_GRANTED) startCamera()
     }
-    override fun onStop() { super.onStop(); tilt.disable(); server?.stop(); server = null; runCatching { multicast?.release() } }
+    override fun onStop() { super.onStop(); tilt.disable(); if (!isChangingConfigurations) { server?.stop(); server = null }; if (top === this) top = null; runCatching { multicast?.release() } }
     override fun onDestroy() { super.onDestroy(); worker.shutdown() }
     private fun newCode(): String = String.format("%06d", SecureRandom().nextInt(1_000_000)).also { prefs.edit().putString("code", it).apply() }
 

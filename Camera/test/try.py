@@ -66,7 +66,12 @@ s, _ = join(code); pictures = 0
 for i in range(24): # one connection has to live through all of it
     s.sendall([b"HEIGHT 720\n", b"LENS 0\n", b"HEIGHT 1080\n", b"LENS 1\n"][i % 4]); t0 = time.time()
     while time.time() - t0 < 2.5: pictures += part(s)[0] == b"TLJF"
-right(pictures > 60, f"24 changes on one connection, {pictures} pictures"); s.close()
+right(pictures > 60, f"24 changes on one connection, {pictures} pictures")
+for v in ("0", "null", "0"): # the screen is taken down and built again, as after a change of theme
+    adb("shell", "wm", "density", "360" if v == "0" else "reset"); adb("shell", "cmd", "overlay", "enable" if v == "0" else "disable", "com.android.internal.systemui.navbar.threebutton"); time.sleep(3)
+print(len(re.findall("handleRelaunchActivity", adb("logcat", "-b", "events", "-d"))) // 2, "times built again"); t0 = time.time(); pictures = 0
+while time.time() - t0 < 12: pictures += part(s)[0] == b"TLJF"
+adb("shell", "wm", "density", "reset"); right(pictures > 20, f"the connection lives through that, {pictures} pictures"); s.close()
 s, _ = join(code); s.sendall(f"HEIGHT 720\nLENS {st['lens']}\n".encode()); s.close(); time.sleep(2); subprocess.run(["timeout", "40", "google-chrome", "--headless=new", "--no-sandbox", "--disable-gpu", "--window-size=640,360", "--timeout=6000", "--screenshot=obs.png", f"http://127.0.0.1:47801/obs?code={code}"], capture_output=True)
 adb("shell", "input", "keyevent", "HOME"); gone = False
 for _ in range(15):
