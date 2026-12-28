@@ -7,6 +7,7 @@ extends Node
 #         Twinlane.note.connect(func(channel, pitch, how_hard): if channel == 1: $Kick.scale = Vector3.ONE * (1 + how_hard))
 #     func _process(_delta):
 #         $Light.light_energy = Twinlane.level(2) * 4
+#     Twinlane.send_picture = true  # the game's picture as a live layer in Twinlane's video editor: + Program
 #     Twinlane.fire("hit", 0.8)     # starts ChucK, Pure Data, Csound or SuperCollider code that waits for "hit"
 
 signal note(channel: int, pitch: int, how_hard: float) ## a note or a pad; channels count from 1
@@ -17,6 +18,8 @@ signal stopped
 
 @export var listen_port := 49318
 @export var send_port := 49319
+@export var send_picture := false ## what the game shows goes to Twinlane's video editor
+@export var picture_name := "Godot" ## what it is called there
 
 var playing := false
 var seconds := 0.0 ## where the song is
@@ -27,12 +30,17 @@ var names := {} ## channel: its name
 
 var _in := PacketPeerUDP.new()
 var _out := PacketPeerUDP.new()
+var _tcp := StreamPeerTCP.new()
+var _greeted := false
+var _busy := false # Twinlane has not taken the last picture yet
+var _again := 0 # when to try to connect, in milliseconds
 
 func _ready() -> void:
 	process_mode = Node.PROCESS_MODE_ALWAYS
 	if _in.bind(listen_port, "127.0.0.1") != OK:
 		push_warning("Twinlane: another program already listens on port %d" % listen_port)
 	_out.connect_to_host("127.0.0.1", send_port)
+	RenderingServer.frame_post_draw.connect(_picture)
 
 func level(channel: int) -> float:
 	return levels.get(channel, 0.0)
@@ -54,6 +62,44 @@ func _process(delta: float) -> void:
 		seconds += delta # smooth between two messages
 	while _in.get_available_packet_count() > 0:
 		_read(_in.get_packet(), 0)
+
+func _picture() -> void:
+	if not send_picture:
+		if _greeted:
+			_tcp.disconnect_from_host()
+			_greeted = false
+		return
+	_tcp.poll()
+	match _tcp.get_status():
+		StreamPeerTCP.STATUS_NONE, StreamPeerTCP.STATUS_ERROR:
+			_greeted = false
+			_busy = false
+			if Time.get_ticks_msec() >= _again:
+				_again = Time.get_ticks_msec() + 1500
+				_tcp = StreamPeerTCP.new()
+				_tcp.connect_to_host("127.0.0.1", 49321)
+		StreamPeerTCP.STATUS_CONNECTED:
+			if not _greeted:
+				var n := picture_name.to_utf8_buffer()
+				_tcp.set_no_delay(true)
+				_tcp.put_data("TWINPIC1".to_ascii_buffer())
+				_tcp.put_u32(n.size())
+				_tcp.put_data(n)
+				_greeted = true
+			if _busy and _tcp.get_available_bytes() > 0:
+				_tcp.get_data(_tcp.get_available_bytes())
+				_busy = false
+			if _busy:
+				return
+			var i := get_viewport().get_texture().get_image()
+			if i == null or i.is_empty():
+				return
+			i.convert(Image.FORMAT_RGBA8)
+			_tcp.put_u32(i.get_width())
+			_tcp.put_u32(i.get_height())
+			_tcp.put_u32(1)
+			_tcp.put_data(i.get_data())
+			_busy = true
 
 func _read(p: PackedByteArray, depth: int) -> void:
 	if p.size() >= 16 and p.slice(0, 7).get_string_from_ascii() == "#bundle" and depth < 4:

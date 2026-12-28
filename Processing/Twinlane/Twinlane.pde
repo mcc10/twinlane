@@ -1,5 +1,6 @@
 // Twinlane for Processing. Needs the oscP5 library: Sketch > Import Library > Manage Libraries > oscP5.
 // In Twinlane: Windows > Godot, Processing and OSC > Send and take OSC.
+// Its picture goes to Twinlane's video editor by itself: + Program, and choose Processing there.
 // Every note of a channel makes its circle jump. A mouse click fires the event "hit" in Twinlane, for ChucK, Pure Data, Csound or SuperCollider code.
 import oscP5.*;
 import netP5.*;
@@ -33,6 +34,7 @@ void draw() {
     text(name[c] == null ? "" + c : name[c], x, height - 40);
   }
   text(nf(seconds, 1, 1) + " s   " + nf(bpm, 1, 1) + " BPM   beat " + beat, width / 2, 30);
+  sendPicture(); // the last line of draw(). In a sketch of your own, this line and everything from "The picture" on is all you need
 }
 
 void mousePressed() {
@@ -54,4 +56,59 @@ void oscEvent(OscMessage m) {
     else if (p[2].equals("seconds")) seconds = m.get(0).floatValue();
     else if (p[2].equals("playing")) playing = m.get(0).intValue() != 0;
   }
+}
+
+// ---- The picture, straight into Twinlane's video editor (+ Program). Copy from here to the end into any sketch.
+String pictureName = "Processing"; // what it is called in Twinlane
+PictureSender pictureSender;
+
+void sendPicture() {
+  if (pictureSender == null) { pictureSender = new PictureSender(); pictureSender.start(); }
+  if (pictureSender.full) return; // Twinlane is still busy with the last one
+  loadPixels();
+  pictureSender.take(pixels, pixelWidth, pixelHeight);
+}
+
+class PictureSender extends Thread {
+  volatile boolean full = false;
+  int[] px = new int[0];
+  int w, h;
+  PictureSender() { setDaemon(true); }
+
+  synchronized void take(int[] p, int wide, int high) {
+    if (px.length != p.length) px = new int[p.length];
+    arrayCopy(p, px);
+    w = wide; h = high; full = true;
+    notify();
+  }
+
+  public void run() {
+    while (true) {
+      try {
+        java.net.Socket s = new java.net.Socket();
+        s.connect(new java.net.InetSocketAddress("127.0.0.1", 49321), 2000);
+        s.setTcpNoDelay(true);
+        java.io.OutputStream out = s.getOutputStream();
+        byte[] n = pictureName.getBytes("UTF-8");
+        java.nio.ByteBuffer b = numbers(12 + n.length);
+        b.put("TWINPIC1".getBytes("US-ASCII")).putInt(n.length).put(n);
+        out.write(b.array());
+        while (true) {
+          synchronized (this) {
+            while (!full) wait();
+            b = b.capacity() == 12 + px.length * 4 ? b : numbers(12 + px.length * 4);
+            b.clear();
+            b.putInt(w).putInt(h).putInt(0);
+            b.asIntBuffer().put(px);
+          }
+          out.write(b.array());
+          if (s.getInputStream().read() < 0) break;
+          full = false;
+        }
+        s.close();
+      } catch (Exception e) { } // Twinlane is not there, or its video editor is not open
+      try { Thread.sleep(1500); } catch (Exception e) { }
+    }
+  }
+  java.nio.ByteBuffer numbers(int size) { return java.nio.ByteBuffer.allocate(size).order(java.nio.ByteOrder.LITTLE_ENDIAN); }
 }

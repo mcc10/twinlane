@@ -259,6 +259,26 @@ A phone's microphone is not played through your speakers, so it cannot whistle.
 - Live webcams are not exported. Their takes are.
 - Capture cards that Windows shows as a camera are in the list too.
 
+# Other programs
+
+**+ Program** puts the live picture of another program in yours, as a layer. You can move and size it, put text over it, blend it, and record it with **Record this program** or with the ring of its layer.
+
+## Any program with a window
+
+Choose it under **A window that is open**. This works with ossia score, a game, a browser. The window may be behind others, but not minimised. If the program is started again later, the layer finds its window by its title.
+
+## Processing
+
+Straight from the sketch, without its window. Twinlane has a ready sketch: Windows > Godot, Processing and OSC > **Save the sketch for Processing**. The part that sends is at its end: call **sendPicture()** as the last line of **draw()** in any sketch of yours. Run it, and it is in the list under **Sending now**. With the notes and beats that come over OSC, the sketch plays to your song and its picture lands in your video.
+
+## Godot
+
+The script from the same menu does it: **Twinlane.send_picture = true**.
+
+## Good to know
+
+A live program is not in an export: record it first, and the recording is. Pictures up to 8192 x 8192 can come in. Only programs on this computer can send.
+
 # Phone cameras
 
 An Android phone with **Twinlane Camera** is a live layer, with its microphone.

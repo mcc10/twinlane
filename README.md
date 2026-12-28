@@ -544,6 +544,8 @@ Blender's timeline then follows Twinlane, or Twinlane follows Blender's Play. Se
 
 **Godot, Processing, ossia score and anything else that takes OSC:** Windows > Godot, Processing and OSC > **Send and take OSC**. The same menu has a ready script for Godot (tested with 4.4) and a sketch for Processing (tested with 4.3, needs its oscP5 library); their first lines show how to use them. To send to several programs at once, choose **Send to** and give each a port of its own, with commas between.
 
+**Their picture in your video:** in the Video view, **+ Program** adds the live picture of another program as a layer, to move, blend and record. The Processing sketch and the Godot script send theirs straight over; for ossia score and everything else, choose its window.
+
 | Twinlane sends, to port 49318 | |
 |---|---|
 | `/twinlane/playing`, `/bpm`, `/seconds`, `/beat`, `/bar`, `/level` | the song |

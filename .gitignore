@@ -4,3 +4,4 @@ build*/
 # Builds
 build/
 *.whl
+__pycache__/
