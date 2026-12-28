@@ -18,6 +18,7 @@ void clipToTrack (Clip&, const Song&, int from, int to);             // keeps it
 SamplePtr clipSample (const Clip&);                                  // what it holds, with its gain and fades, as a sample of its own
 void changeClips (Pattern&, const std::set<int>& ids, const std::function<void (Clip&, int track)>&);
 int newClipId();
+void moveInstrument (Song&, int from, int to); // to another slot, those between move up; notes, automation, LFOs and everything else that names a slot goes along
 void takeClips (Pattern&, const std::set<int>& ids);
 
 // A whole track of a pattern sent to another track, or to a track of another pattern (see LaneBar.cpp). Both give how many arrived.

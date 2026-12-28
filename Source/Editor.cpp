@@ -1178,7 +1178,14 @@ void SamplerView::paint (juce::Graphics& g)
         auto r = Rectangle<int> (list.getX(), list.getY() + row * 20, list.getWidth(), 20).getIntersection (list);
         const bool sel = i == p.ui.inst; if (sel) { g.setColour (col::inst); g.fillRect (r); }
         const auto* in = i < (int) v.size() ? v[(size_t) i].get() : nullptr;
-        g.setColour (sel ? col::bg : in ? col::text : col::dim.withAlpha (0.6f)); g.drawText (hex2 (i) + "  " + (in ? in->name : String ("empty")), r.reduced (6, 0), juce::Justification::centredLeft);
+        g.setColour (sel ? col::bg : in ? col::text : col::dim.withAlpha (0.6f)); g.drawText (hex2 (i) + "  " + (in ? in->name : String ("empty")), r.reduced (6, 0).withTrimmedRight (kChanW), juce::Justification::centredLeft);
+        if (in) // the channel it plays on: a number, or a dash for wherever its notes are
+        {
+            const auto b = chanBox (i); const auto& s = p.song(); const int key = routeKey (i); bool moved = false; const bool any = s.has (in->out); for (auto& l : s.lfos) for (auto& x : l.to) moved |= x.key == key; for (auto& q : s.patterns) for (auto& t : q->tracks) moved |= t.curves.count (key) > 0;
+            g.setColour (sel ? col::bg.withAlpha (0.25f) : col::bg.brighter (0.12f)); g.fillRect (b); g.setColour (p.linkLfo >= 0 || moved ? col::fx : sel ? col::bg : col::dim.withAlpha (0.5f)); g.drawRect (b); g.setColour (sel ? col::bg : any || moved ? col::text : col::dim);
+            g.drawText (String (moved ? "~" : "") + (any ? String (s.posOf (in->out) + 1) : moved ? String() : String ("-")), b, juce::Justification::centred);
+        }
+        if (i == dropAt) { g.setColour (col::text); if (dropOnto) g.drawRect (r, 2); else g.fillRect (r.getX(), dropAt > carried ? r.getBottom() - 2 : r.getY(), r.getWidth(), 2); }
     }
     const auto* i = inst();
     if (recording) // the sound coming in, newest at the right
@@ -1237,6 +1244,11 @@ void SamplerView::mouseDown (const juce::MouseEvent& e)
     drag = -1;
     if (list.contains (e.getPosition()))
     {
+        if (const int k = rowAt (e.y); chanBox (k).contains (e.getPosition()) && k < (int) p.song().instruments.size() && p.song().instruments[(size_t) k])
+        {
+            held = -1; if (p.linkLfo >= 0) { p.addLfoTarget (std::exchange (p.linkLfo, -1), p.ui.track, routeKey (k)); p.sendChangeMessage(); return; } if (e.mods.isAltDown()) { if (onAutomate) onAutomate (routeKey (k)); return; }
+            if (e.mods.isPopupMenu()) channelMenu (k); else editChannel (k); return;
+        }
         before = p.ui.inst; p.selectInstrument (top + (e.y - list.getY()) / 20); held = e.mods.isPopupMenu() || ! inst() ? -1 : p.ui.inst;
         if (e.mods.isPopupMenu())
         {
@@ -1245,6 +1257,8 @@ void SamplerView::mouseDown (const juce::MouseEvent& e)
             m.addItem ("Rename...", on, false, [this, i] { ask ("Instrument name", {}, inst()->name, [this, i] (String s) { p.editInstrument (i, [&] (Instrument& x) { x.name = s; }); }); });
             m.addItem ("Duplicate", on, false, [this] { p.addInstrument (std::make_shared<Instrument> (*inst())); });
             { auto pads = carry::padMenu (p, i); m.addSubMenu ("Put it on a drum pad", pads, on && pads.getNumItems() > 0); }
+            m.addItem ("The channel it plays on...", on, false, [this, i] { channelMenu (i); });
+            m.addItem ("Move up  (Alt+Shift+Up)", i > 0, false, [this, i] { p.moveInstrument (i, i - 1); }); m.addItem ("Move down  (Alt+Shift+Down)", i < kMaxInst - 1, false, [this, i] { p.moveInstrument (i, i + 1); });
             m.addItem ("Remove", on, false, [this, i] { p.removeInstrument (i); });
             m.showMenuAsync (PopupMenu::Options());
         }
@@ -1266,15 +1280,44 @@ void SamplerView::mouseDown (const juce::MouseEvent& e)
     const bool alt = e.mods.isAltDown(); if (drag >= 0 && (alt || p.linkLfo >= 0)) { const int key = pointKey (p.ui.inst, std::exchange (drag, -1)); if (alt) { if (onAutomate) onAutomate (key); } else { p.addLfoTarget (std::exchange (p.linkLfo, -1), p.ui.track, key); p.sendChangeMessage(); } return; } // as on any other control
     if (drag >= 0) p.touch (p.ui.track, pointKey (p.ui.inst, drag), true); else if (hears()) audition (i->root);
 }
+// On the middle of a rack's name: onto one of its pads. Near its edges, and on any other name: a new place in the list.
+bool SamplerView::ontoRack (const SourceDetails& d) const
+{
+    const int from = carry::slotOf (d.description), k = rowAt (d.localPosition.y), y = (d.localPosition.y - list.getY()) % 20; const auto& all = p.song().instruments; if (from < 0) return true;
+    return k != from && k < (int) all.size() && all[(size_t) k] && all[(size_t) k]->rack && from < (int) all.size() && all[(size_t) from] && ! all[(size_t) from]->rack && y >= 6 && y < 14;
+}
+juce::Rectangle<int> SamplerView::chanBox (int slot) const { return Rectangle<int> (list.getRight() - kChanW + 2, list.getY() + (slot - top) * 20 + 2, kChanW - 6, 16).getIntersection (list); }
+void SamplerView::editChannel (int slot)
+{
+    const auto& all = p.song().instruments; if (slot < 0 || slot >= (int) all.size() || ! all[(size_t) slot]) return; const auto& in = *all[(size_t) slot]; typing = std::make_unique<juce::TextEditor>(); auto* t = typing.get(); t->setInputRestrictions (2, "0123456789"); t->setFont (sans (13)); t->setIndents (4, 0); t->setBorder ({}); t->setJustification (juce::Justification::centred); t->setColour (juce::TextEditor::backgroundColourId, col::bg);
+    t->setText (p.song().has (in.out) ? String (p.song().posOf (in.out) + 1) : String(), false); t->setTooltip ("The channel this instrument plays on. Empty: the one its notes are on, and for your keyboard the one you are on."); addAndMakeVisible (*t); t->setBounds (chanBox (slot)); t->selectAll(); t->grabKeyboardFocus();
+    auto done = [this, slot] (bool keep)
+    {
+        if (! typing) return; const int n = typing->getText().getIntValue(); std::shared_ptr<juce::TextEditor> old (typing.release()); removeChildComponent (old.get()); juce::MessageManager::callAsync ([old] {}); // it is still in the middle of telling us
+        if (keep) { if (n > (int) p.song().layout.size()) tell ("No channel " + String (n), "This song has " + String ((int) p.song().layout.size()) + " channels."); else p.setInstrumentChannel (slot, n - 1); } if (auto* ed = getParentComponent()) ed->grabKeyboardFocus(); repaint();
+    };
+    t->onReturnKey = [done] { done (true); }; t->onFocusLost = [done] { done (true); }; t->onEscapeKey = [done] { done (false); };
+}
+void SamplerView::channelMenu (int slot)
+{
+    const auto& s = p.song(); if (slot < 0 || slot >= (int) s.instruments.size() || ! s.instruments[(size_t) slot]) return; const int now = s.instruments[(size_t) slot]->out, key = routeKey (slot); PopupMenu m; m.addSectionHeader (s.instruments[(size_t) slot]->name + " plays on"); m.addItem ("The channel its notes are on", true, ! s.has (now), [this, slot] { p.setInstrumentChannel (slot, -1); });
+    for (int k = 0; k < (int) s.layout.size(); ++k) m.addItem (String (k + 1) + "  " + s.tracks[(size_t) s.layout[(size_t) k]].name, true, now == s.layout[(size_t) k], [this, slot, k] { p.setInstrumentChannel (slot, k); });
+    PopupMenu q; bool any = false;
+    for (int k = 0; k < (int) s.lfos.size(); ++k) { bool on = false; for (auto& x : s.lfos[(size_t) k].to) on |= x.key == key; any |= on; q.addItem (s.lfos[(size_t) k].name + "  " + s.lfos[(size_t) k].shape.name, true, on, [this, k, on, key] { if (on) p.edit ([&] (Song& z) { std::erase_if (z.lfos[(size_t) k].to, [&] (auto& x) { return x.key == key; }); }); else p.addLfoTarget (k, p.ui.track, key); p.lfoSel = k; p.sendChangeMessage(); }); }
+    if (! s.lfos.empty()) q.addSeparator(); q.addItem ("New LFO", s.lfos.size() < (size_t) kLfos, false, [this, key] { const int k = p.newLfo ("Sine"); p.addLfoTarget (k, p.ui.track, key); if (p.openLfo) p.openLfo(); }); m.addSeparator(); m.addSubMenu ("Move it with an LFO", q, true, nullptr, any); m.addItem ("Automate it...", [this, key] { if (onAutomate) onAutomate (key); }); m.showMenuAsync (PopupMenu::Options());
+}
 void SamplerView::itemDropped (const SourceDetails& d)
 {
     const auto at = d.localPosition; if (! carry::isOurs (d.description)) return filesDropped (juce::StringArray (d.description.toString()), at.x, at.y);
+    const bool onto = ontoRack (d); const int from = carry::slotOf (d.description); dropAt = -1; repaint(); if (list.contains (at) && from >= 0 && ! onto) { p.moveInstrument (from, rowAt (at.y)); return; } // a new place in the list
     carry::toSlot (p, d.description, list.contains (at) ? juce::jlimit (0, kMaxInst - 1, top + (at.y - list.getY()) / 20) : -1);
 }
 void SamplerView::itemDragMove (const SourceDetails& d) // over the name of a rack: it opens, so that a pad can be reached
 {
-    if (! carry::isOurs (d.description) || ! list.contains (d.localPosition)) return; const int k = top + (d.localPosition.y - list.getY()) / 20; const auto& all = p.song().instruments;
-    if (k != p.ui.inst && k >= 0 && k < (int) all.size() && all[(size_t) k] && all[(size_t) k]->rack) p.selectInstrument (k);
+    const bool in = carry::isOurs (d.description) && list.contains (d.localPosition); const int was = dropAt; dropAt = -1; if (! in) { if (was >= 0) repaint(); return; } const int k = rowAt (d.localPosition.y); const auto& all = p.song().instruments;
+    carried = carry::slotOf (d.description); dropOnto = ontoRack (d); if (k != carried) dropAt = k; repaint();
+    if (const auto now = juce::Time::getMillisecondCounter(); now - scrolled > 90) { const int y = d.localPosition.y - list.getY(); if (y < 8 && top > 0) { scrolled = now; showSlots (top - 1); } else if (y > list.getHeight() - 8) { scrolled = now; showSlots (top + 1); } } // at the edge the list moves on
+    if (dropOnto && k != p.ui.inst && k < (int) all.size() && all[(size_t) k] && all[(size_t) k]->rack) p.selectInstrument (k);
 }
 void SamplerView::mouseDrag (const juce::MouseEvent& e)
 {
@@ -1485,15 +1528,15 @@ Editor::Editor (Processor& pr) : AudioProcessorEditor (pr), p (pr), view (pr), s
       browser (pr, [this] (SamplePtr s) { sampler.loadBeside (s, BrowserView::replaces()); showTab (tSound); }), lfo (pr), channel (pr, view), steps (pr), lanes (pr, view), clips (pr, view), mixer (pr), code (pr), song (pr, false)
 {
     setLookAndFeel (&look); juce::LookAndFeel::setDefaultLookAndFeel (&look);
-    for (auto* c : std::initializer_list<juce::Component*> { &file, &windows, &startB, &playB, &recB, &mode, &follow, &quant, &chordB, &click, &undoB, &commandsB, &addPat, &dupPat, &delPat, &song, &allPat, &bpm, &lpb, &pat, &lines, &oct, &step, &chain, &view, &sampler, &rack, &browser, &channel, &steps, &offB, &codeB }) addAndMakeVisible (c);
+    for (auto* c : std::initializer_list<juce::Component*> { &file, &windows, &startB, &playB, &recB, &mode, &follow, &quant, &chordB, &click, &undoB, &commandsB, &addPat, &dupPat, &delPat, &song, &allPat, &bpm, &lpb, &pat, &lines, &oct, &step, &chain, &view, &sampler, &rack, &browser, &channel, &steps, &offB, &codeB, &videoB }) addAndMakeVisible (c);
     addAndMakeVisible (lanes); addChildComponent (clips); addChildComponent (code); addChildComponent (lfo); view.onLfo = [this] { showCode (false); showTab (tLfo); }; p.openSound = [me = juce::Component::SafePointer<Editor> (this)] { if (me) { me->showCode (false); me->showTab (tSound); } }; p.openLfo = [me = juce::Component::SafePointer<Editor> (this)] { if (me && me->view.onLfo) { me->view.onLfo(); me->toFront (true); } }; for (int i = 0; i < 5; ++i) { addAndMakeVisible (tabs[(size_t) i]); tabs[(size_t) i].onClick = [this, i] { showTab (i); }; }
     file.onClick = [this] { fileMenu(); }; windows.onClick = [this] { windowMenu(); }; windows.setTooltip ("Scope, spectrum, spectrogram, levels, and a full SuperCollider terminal");
-    playB.onClick = [this] { p.spaceBar (0); }; startB.onClick = [this] { p.toStart(); }; startB.setTooltip ("Goes to the first step: of the song when Song is on, otherwise of this pattern. If it is playing, it plays on from there. Ctrl+Home");
+    playB.onClick = [this] { playPause (false); }; startB.onClick = [this] { p.toStart(); }; startB.setTooltip ("Goes to the first step: of the song when Song is on, otherwise of this pattern. If it is playing, it plays on from there. Ctrl+Home");
     recB.onClick = [this] { p.setRecording (! p.engine.recording); };
     mode.onClick = [this] { auto& e = p.engine; if (! e.songMode) { const auto& o = p.song().order; const auto it = std::find (o.begin(), o.end(), e.editPattern.load()); if (it != o.end()) e.seqPos = (int) (it - o.begin()); } else e.editPattern = p.patternIndex(); e.songMode = ! e.songMode; refresh(); };
     follow.onClick = [this] { p.ui.follow = ! p.ui.follow; refresh(); }; chordB.onClick = [this] { p.ui.chord = ! p.ui.chord; refresh(); }; chordB.setTooltip ("For putting notes in while stopped. On: keys or pads held together go on the same line, side by side, and the cursor moves on when you let go. Off: every note goes on a line of its own. While playing, notes at the same moment always go side by side"); quant.onClick = [this] { p.engine.quantise = ! p.engine.quantise; refresh(); };
-    click.onClick = [this] { p.engine.metronome = ! p.engine.metronome; refresh(); }; undoB.onClick = [this] { p.undo(); }; commandsB.setTooltip ("A guide to the sample commands: retrigger, offset, reverse, cut, chance, and arps"); commandsB.onClick = [this] { openWindow (p, commandWindow); }; offB.onClick = [this] { p.noteOff(); refresh(); };
-    codeB.onClick = [this] { showCode (! coding); }; codeB.setTooltip ("SuperCollider code clips for every channel"); code.onClose = [this] { showCode (false); }; helpFromPatch() = [me = SafePointer<Editor> (this)] (const String& w, int l) { if (me) showHelp (me->p, w, l); }; view.onCode = [this] (int c) { showCode (true); code.open (c); }; view.onFx = [this] { p.ui.groupOpen = false; if (! p.ui.master) rack.showTrack(); showTab (tEffects); };
+    click.onClick = [this] { p.engine.metronome = ! p.engine.metronome; refresh(); }; undoB.onClick = [this] { if (film) p.video().undo(); else p.undo(); }; commandsB.setTooltip ("A guide to the sample commands: retrigger, offset, reverse, cut, chance, and arps"); commandsB.onClick = [this] { openWindow (p, commandWindow); }; offB.onClick = [this] { p.noteOff(); refresh(); };
+    codeB.onClick = [this] { showCode (! coding); }; codeB.setTooltip ("SuperCollider code clips for every channel"); videoB.onClick = [this] { showVideo (! film); }; videoB.setTooltip ("Pictures for this song: videos, text, phone cameras, and a video synth that any channel can move. It is saved with the song"); code.onClose = [this] { showCode (false); }; helpFromPatch() = [me = SafePointer<Editor> (this)] (const String& w, int l) { if (me) showHelp (me->p, w, l); }; view.onCode = [this] (int c) { showCode (true); code.open (c); }; view.onFx = [this] { p.ui.groupOpen = false; if (! p.ui.master) rack.showTrack(); showTab (tEffects); };
     offB.setTooltip ("Write OFF at the cursor: it ends the note above. The A key does the same in a note column while Rec is on");
     p.inputMode = juce::jlimit (0, 2, settings().getIntValue ("inputMode", 0)); panelW = settings().getIntValue ("panelW", 420); tab = juce::jlimit (0, 3, settings().getIntValue ("tab", tSound));
     recB.setTooltip ("Edit and record: typing notes, live notes, knob moves and armed twinlanes (Esc or /)"); quant.setTooltip ("On: live notes snap to steps. Off: timing is kept in the delay column");
@@ -1524,11 +1567,16 @@ Editor::Editor (Processor& pr) : AudioProcessorEditor (pr), p (pr), view (pr), s
     refresh(); startTimerHz (30); if (std::exchange (p.crashed, false)) juce::MessageManager::callAsync ([] { tell ("Twinlane closed unexpectedly last time", "Your song was kept. Open it with File > Open recovered song."); });
     juce::MessageManager::callAsync ([s = SafePointer<Editor> (this)] { if (s) { s->p.configureStandalone(); if (auto* w = s->findParentComponentOfClass<juce::DocumentWindow>(); w && s->p.wrapperType == juce::AudioProcessor::wrapperType_Standalone) if (const juce::File f (s->p.songFile); s->p.songFile.isNotEmpty() && f.existsAsFile()) s->current = f; s->titleButtons(); s->nameWindow(); if (s->isShowing()) s->grabKeyboardFocus(); } });
 }
-Editor::~Editor() { openEyes(); for (juce::Component* b : { (juce::Component*) &nameB, (juce::Component*) &eyeB }) if (auto* w = b->getParentComponent()) w->removeChildComponent (b); code.store(); closeWindows (p); releaseKeys (true); p.removeChangeListener (this); juce::LookAndFeel::setDefaultLookAndFeel (nullptr); setLookAndFeel (nullptr); }
+Editor::~Editor() { openEyes(); film.reset(); for (juce::Component* b : { (juce::Component*) &nameB, (juce::Component*) &eyeB }) if (auto* w = b->getParentComponent()) w->removeChildComponent (b); code.store(); closeWindows (p); releaseKeys (true); p.removeChangeListener (this); juce::LookAndFeel::setDefaultLookAndFeel (nullptr); setLookAndFeel (nullptr); }
 
-void Editor::showTab (int t) { tab = t; settings().setValue ("tab", t); if (coding) showCode (false); resized(); refresh(); }
-void Editor::showMixer (bool on) { if (coding) showCode (false); mixing = on; resized(); refresh(); grabKeyboardFocus(); }
-void Editor::showCode (bool on) { if (on == coding) return; coding = on; if (on) code.open (p.ui.master ? kMaster : p.ui.track); else { code.store(); grabKeyboardFocus(); } resized(); refresh(); }
+void Editor::showTab (int t) { tab = t; settings().setValue ("tab", t); if (coding) showCode (false); if (film) showVideo (false); resized(); refresh(); }
+void Editor::showMixer (bool on) { if (coding) showCode (false); if (film) showVideo (false); mixing = on; resized(); refresh(); grabKeyboardFocus(); }
+void Editor::showVideo (bool on)
+{
+    if (on == (film != nullptr)) return; auto* peer = getPeer(); if (on) { showCode (false); releaseKeys (true); if (peer) drawnBy = peer->getCurrentRenderingEngine(); film = p.video().view(); addAndMakeVisible (*film); film->grabKeyboardFocus(); }
+    else { film.reset(); if (peer && drawnBy >= 0 && peer->getCurrentRenderingEngine() != drawnBy) peer->setCurrentRenderingEngine (drawnBy); grabKeyboardFocus(); } resized(); refresh(); // the video editor has its window drawn another way (see plainDrawing in Video/Source/Ui.h)
+}
+void Editor::showCode (bool on) { if (on == coding) return; if (on && film) showVideo (false); coding = on; if (on) code.open (p.ui.master ? kMaster : p.ui.track); else { code.store(); grabKeyboardFocus(); } resized(); refresh(); }
 String Editor::chainText() const { String t; const auto& o = p.song().order; for (size_t i = 0; i < o.size();) { size_t k = i; while (k < o.size() && o[k] == o[i]) ++k; t << (i ? " " : "") << (o[i] + 1); if (k - i > 1) t << "x" << (int) (k - i); i = k; } return t; }
 bool Editor::setChain (const String& t)
 {
@@ -1540,10 +1588,11 @@ void Editor::resized()
     auto r = getLocalBounds(); auto a = r.removeFromTop (40).reduced (8, 6), b = r.removeFromTop (34 + SongBar::timesH).reduced (8, 0).withTrimmedBottom (6); const int songTop = b.getY(); b.removeFromTop (SongBar::timesH);
     auto put = [] (Rectangle<int>& q, juce::Component& c, int w) { c.setBounds (q.removeFromLeft (w)); q.removeFromLeft (4); };
     put (a, file, 44); put (a, windows, 72); a.removeFromLeft (8); put (a, startB, 62); put (a, playB, 58); put (a, mode, 66); put (a, recB, 80); put (a, step, 86); a.removeFromLeft (8); put (a, bpm, 92); put (a, lpb, 102); put (a, quant, 74); put (a, chordB, 52); put (a, follow, 58); put (a, click, 48); put (a, undoB, 50); a.removeFromLeft (8); put (a, commandsB, 84); meter = a.removeFromRight (std::min (150, std::max (0, a.getWidth() - 130))); logo = a;
-    put (b, pat, 88); put (b, lines, 82); put (b, addPat, 74); put (b, dupPat, 82); put (b, delPat, 66); b.removeFromLeft (8); codeB.setBounds (b.removeFromRight (64)); b.removeFromRight (8); offB.setBounds (b.removeFromRight (92)); b.removeFromRight (4); oct.setBounds (b.removeFromRight (84)); b.removeFromRight (8);
+    put (b, pat, 88); put (b, lines, 82); put (b, addPat, 74); put (b, dupPat, 82); put (b, delPat, 66); b.removeFromLeft (8); codeB.setBounds (b.removeFromRight (56)); b.removeFromRight (4); videoB.setBounds (b.removeFromRight (56)); b.removeFromRight (8); offB.setBounds (b.removeFromRight (92)); b.removeFromRight (4); oct.setBounds (b.removeFromRight (84)); b.removeFromRight (8);
     b.removeFromLeft (38); chain.setBounds (b.removeFromLeft (std::max (90, b.getWidth() / 5))); b.removeFromLeft (6); allPat.setBounds (b.removeFromRight (34)); b.removeFromRight (4); song.setBounds (b.withTop (songTop));
-    status = r.removeFromBottom (20); code.setVisible (coding); for (auto* c : std::initializer_list<juce::Component*> { &view, &steps, &lanes }) c->setVisible (! coding && ! mixing); mixer.setVisible (! coding && mixing); for (auto& t : tabs) t.setVisible (! coding);
-    channel.setVisible (! coding && tab == tChannel); sampler.setVisible (! coding && tab == tSound); rack.setVisible (! coding && tab == tEffects); browser.setVisible (! coding && tab == tFiles); lfo.setVisible (! coding && tab == tLfo);
+    status = r.removeFromBottom (20); code.setVisible (coding); for (auto* c : std::initializer_list<juce::Component*> { &view, &steps, &lanes }) c->setVisible (! away() && ! mixing); mixer.setVisible (! away() && mixing); for (auto& t : tabs) t.setVisible (! away()); if (away()) clips.setVisible (false);
+    channel.setVisible (! away() && tab == tChannel); sampler.setVisible (! away() && tab == tSound); rack.setVisible (! away() && tab == tEffects); browser.setVisible (! away() && tab == tFiles); lfo.setVisible (! away() && tab == tLfo);
+    if (film) { film->setBounds (r); panel = {}; return; }
     if (coding) { code.setBounds (r); panel = {}; return; }
     panelW = juce::jlimit (330, std::max (330, getWidth() / 2), panelW); panel = r.removeFromRight (panelW); auto q = panel.withTrimmedLeft (5); auto t = q.removeFromTop (31).reduced (8, 0).withTrimmedTop (5); const int w = (t.getWidth() - 12) / 5; for (auto& x : tabs) { x.setBounds (t.removeFromLeft (w)); t.removeFromLeft (3); }
     for (auto* c : std::initializer_list<juce::Component*> { &channel, &sampler, &rack, &browser, &lfo }) c->setBounds (q);
@@ -1563,7 +1612,7 @@ void Editor::paint (juce::Graphics& g)
         auto a = m.removeFromTop (m.getHeight() / 2).reduced (0, 1), b = m.reduced (0, 1); g.setFont (sans (11)); g.setColour (col::dim); g.drawText ("Out", a.removeFromLeft (24), juce::Justification::centredLeft); g.drawText ("In", b.removeFromLeft (24), juce::Justification::centredLeft);
         bar (a.reduced (0, 2), p.engine.masterLevel, col::audio); bar (b.reduced (0, 2), p.engine.inputLevel, col::play);
     }
-    String s; if (p.linkLfo >= 0) s = "Now click the control that LFO " + String (p.linkLfo + 1) + " should move    Esc stops"; else if (p.learnTrack != -2) s = "Move a MIDI control now"; else if (coding) s = "Ctrl+Enter runs the cell    Ctrl+. stops all code    Esc leaves the editor"; else s << (p.ui.master ? String ("Master") : "Track " + String (p.song().posOf (p.ui.track) + 1) + ", step " + String (p.ui.line)) << "     , .  velocity     ; '  chance     - =  advance     [ ]  octave     /  rec     Space  play     Alt+click a setting to automate it";
+    String s; if (p.linkLfo >= 0) s = "Now click the control that LFO " + String (p.linkLfo + 1) + " should move    Esc stops"; else if (p.learnTrack != -2) s = "Move a MIDI control now"; else if (coding) s = "Ctrl+Enter runs the cell    Ctrl+. stops all code    Esc leaves the editor"; else if (film) s = "Space  play     Del  delete     S  split     Ctrl+D  duplicate     Ctrl+Z  undo     F1  help with video     Ctrl+S  save the song and its video"; else s << (p.ui.master ? String ("Master") : "Track " + String (p.song().posOf (p.ui.track) + 1) + ", step " + String (p.ui.line)) << "     , .  velocity     ; '  chance     - =  advance     [ ]  octave     /  rec     Space  play     Alt+click a setting to automate it";
     if (const int n = p.listening()) s = "Listening for the notes in your guitar" + (n > 1 ? "    " + String (n) + " takes to go" : String ("...")); else if (p.earSays.isNotEmpty() && juce::Time::getMillisecondCounter() - p.earSaid < 8000) s = p.earSays;
     auto foot = status.reduced (10, 0).withTrimmedRight (14); auto cpu = foot.removeFromRight (128); foot.removeFromRight (10);
     { // the CPU meter: past 100% the sound breaks up
@@ -1577,13 +1626,13 @@ void Editor::paint (juce::Graphics& g)
 void Editor::refresh()
 {
     auto& e = p.engine; auto on = [] (Btn& b, bool v) { b.setToggleState (v, juce::dontSendNotification); };
-    on (recB, e.recording); on (follow, p.ui.follow); on (quant, e.quantise); on (chordB, p.ui.chord); on (click, e.metronome); on (mode, e.songMode); mode.setButtonText (e.songMode ? "Song" : "Pattern"); on (codeB, coding); { const auto n = SongBar::blocks (p); dupPat.setButtonText (n > 1 ? "Duplicate " + String (n) : String ("Duplicate")); delPat.setButtonText (n > 1 ? "Delete " + String (n) : String ("Delete")); }
+    on (recB, e.recording); on (follow, p.ui.follow); on (quant, e.quantise); on (chordB, p.ui.chord); on (click, e.metronome); on (mode, e.songMode); mode.setButtonText (e.songMode ? "Song" : "Pattern"); on (codeB, coding); on (videoB, film != nullptr); { const auto n = SongBar::blocks (p); dupPat.setButtonText (n > 1 ? "Duplicate " + String (n) : String ("Duplicate")); delPat.setButtonText (n > 1 ? "Delete " + String (n) : String ("Delete")); }
     bpm.set (p.song().bpm); lpb.set (p.song().lpb); pat.hi = (double) p.song().patterns.size(); pat.set (p.patternIndex() + 1); lines.set (p.pattern().lines); oct.set (p.ui.octave); step.set (p.ui.step); if (! chain.hasKeyboardFocus (true)) chain.setText (chainText(), false);
     for (int i = 0; i < 5; ++i) on (tabs[(size_t) i], tab == i);
     for (auto& c : p.ui.groupCurve) if (c >= 0 && ! p.keyInfo (0, c).exists) { c = -1; view.resized(); }
     bool gone = false; for (int t : p.song().layout) if (auto& c = p.ui.curve[(size_t) t]; c >= 0 && ! p.keyInfo (t, c).exists) { c = -1; gone = true; } // its effect was removed
     if (gone || p.song().layout.size() != shownTracks) { shownTracks = p.song().layout.size(); view.resized(); } view.fit();
-    if (! coding && ! mixing) lanes.refresh(); if (coding) code.refresh(); else { if (tab == tChannel) channel.refresh(); if (tab == tSound) sampler.refresh(); browser.refresh(); if (tab == tEffects) rack.refresh(); if (tab == tLfo) lfo.refresh(); { const bool c = clips.wanted() && ! p.ui.master; clips.setVisible (c); if (c) clips.refresh(); else steps.refresh(); } view.repaint(); if (mixing) mixer.repaint(); } repaint();
+    if (film) { repaint(); return; } if (! coding && ! mixing) lanes.refresh(); if (coding) code.refresh(); else { if (tab == tChannel) channel.refresh(); if (tab == tSound) sampler.refresh(); browser.refresh(); if (tab == tEffects) rack.refresh(); if (tab == tLfo) lfo.refresh(); { const bool c = clips.wanted() && ! p.ui.master; clips.setVisible (c); if (c) clips.refresh(); else steps.refresh(); } view.repaint(); if (mixing) mixer.repaint(); } repaint();
 }
 void Editor::timerCallback()
 {
@@ -1591,15 +1640,15 @@ void Editor::timerCallback()
     const bool pl = p.engine.playing; playB.setToggleState (pl, juce::dontSendNotification); playB.setButtonText (! pl ? (p.engine.waiting && p.engine.codeBusy ? "Waits" : "Play") : Processor::stopMode() != Processor::stopCodeOnly ? "Stop" : p.hushed ? "Code on" : "Code off");
     if (pl) { lines.set (p.pattern().lines); pat.set (p.patternIndex() + 1); }
     song.refresh();
-    if (coding) code.tick(); else { if (tab == tChannel) channel.tick(); else if (tab == tEffects) rack.refresh(); else if (tab == tLfo) lfo.tick(); else if (tab == tSound) sampler.tick(); if (p.rec.state != Processor::recIdle) sampler.tick(); { const bool c = clips.wanted() && ! p.ui.master; clips.setVisible (c); if (c) clips.refresh(); else steps.refresh(); } view.repaint(); }
+    if (film) {} else if (coding) code.tick(); else { if (tab == tChannel) channel.tick(); else if (tab == tEffects) rack.refresh(); else if (tab == tLfo) lfo.tick(); else if (tab == tSound) sampler.tick(); if (p.rec.state != Processor::recIdle) sampler.tick(); { const bool c = clips.wanted() && ! p.ui.master; clips.setVisible (c); if (c) clips.refresh(); else steps.refresh(); } view.repaint(); }
     repaint (meter); repaint (status);
 }
-void Editor::mouseMove (const juce::MouseEvent& e) { setMouseCursor (! coding && std::abs (e.x - panel.getX() - 2) < 5 && e.y > 74 ? juce::MouseCursor::LeftRightResizeCursor : juce::MouseCursor::NormalCursor); }
+void Editor::mouseMove (const juce::MouseEvent& e) { setMouseCursor (! away() && std::abs (e.x - panel.getX() - 2) < 5 && e.y > 74 ? juce::MouseCursor::LeftRightResizeCursor : juce::MouseCursor::NormalCursor); }
 void Editor::mouseDrag (const juce::MouseEvent& e) { if (sizing) { panelW = getWidth() - e.x + 2; resized(); repaint(); } }
 void Editor::mouseUp (const juce::MouseEvent&) { if (std::exchange (sizing, false)) { settings().setValue ("panelW", panelW); repaint(); } }
 void Editor::mouseDown (const juce::MouseEvent& e)
 {
-    grabKeyboardFocus(); if (! coding && std::abs (e.x - panel.getX() - 2) < 5 && e.y > 74) { sizing = true; return; }
+    grabKeyboardFocus(); if (! away() && std::abs (e.x - panel.getX() - 2) < 5 && e.y > 74) { sizing = true; return; }
 }
 void Editor::windowMenu()
 {
@@ -1617,12 +1666,15 @@ int Editor::noteForKey (int code) const
 bool Editor::keyPressed (const juce::KeyPress& k)
 {
     using K = juce::KeyPress; const int raw = k.getKeyCode(), code = raw >= 97 && raw <= 122 ? raw - 32 : raw; const auto m = k.getModifiers();
+    if (m.isAltDown() && ! film && (code == K::upKey || code == K::downKey)) { const int to = juce::jlimit (0, kMaxInst - 1, p.ui.inst + (code == K::upKey ? -1 : 1)); if (m.isShiftDown()) p.moveInstrument (p.ui.inst, to); else p.selectInstrument (to); return true; } // the instrument above or below, or with Shift: this one moves there
     if (tabDown || m.isAltDown()) if (const int d = code >= '0' && code <= '9' ? code - '0' : code >= K::numberPad0 && code <= K::numberPad9 ? code - K::numberPad0 : -1; d >= 0) { tabUsed = true; goTo (d); return true; }
-    if ((tabDown || m.isAltDown()) && code == 'M') { tabUsed = true; showMixer (coding || ! mixing); return true; }
+    if ((tabDown || m.isAltDown()) && code == 'M') { tabUsed = true; showMixer (away() || ! mixing); return true; }
+    if ((tabDown || m.isAltDown()) && code == 'V') { tabUsed = true; showVideo (! film); return true; }
     if (code == K::F1Key) { openWindow (p, keysWindow); return true; }
     if (code == K::tabKey && ! m.isCommandDown()) { if (! tabDown) { tabDown = true; tabUsed = false; tabBack = m.isShiftDown(); nameTabs(); } return true; } // held with a number: a view. Tapped: the next track, once it is let go
-    if (code == K::spaceKey) { p.spaceBar (m.isShiftDown() ? p.ui.line : 0); return true; }
+    if (code == K::spaceKey) { playPause (m.isShiftDown()); return true; }
     if (code == K::homeKey && m.isCommandDown()) { p.toStart(); return true; }
+    if (film) { if (m.isCommandDown() && code == 'S') { saveFile(); return true; } if (m.isCommandDown() && code == 'O') { openFile(); return true; } if (code == K::escapeKey) { showVideo (false); return true; } if (m.isCommandDown() && (code == 'Z' || code == 'Y')) { code == 'Y' || m.isShiftDown() ? p.video().redo() : p.video().undo(); return true; } return false; }
     if (code == K::escapeKey && p.linkLfo >= 0) { p.linkLfo = -1; repaint(); return true; }
     if (code == K::escapeKey && view.dropCode()) return true;
     if (code == K::escapeKey && view.key (k)) { refresh(); return true; }
@@ -1646,9 +1698,10 @@ bool Editor::keyPressed (const juce::KeyPress& k)
 }
 bool Editor::keyStateChanged (bool)
 {
-    releaseKeys (false); if (tabDown && ! juce::KeyPress::isKeyCurrentlyDown (juce::KeyPress::tabKey)) { tabDown = false; nameTabs(); if (! tabUsed && ! coding) { view.key (juce::KeyPress (juce::KeyPress::tabKey, tabBack ? juce::ModifierKeys::shiftModifier : juce::ModifierKeys::noModifiers, 0)); refresh(); } } return false;
+    releaseKeys (false); if (tabDown && ! juce::KeyPress::isKeyCurrentlyDown (juce::KeyPress::tabKey)) { tabDown = false; nameTabs(); if (! tabUsed && ! away()) { view.key (juce::KeyPress (juce::KeyPress::tabKey, tabBack ? juce::ModifierKeys::shiftModifier : juce::ModifierKeys::noModifiers, 0)); refresh(); } } return false;
 }
-void Editor::nameTabs() { static const char* const n[] = { "Channel", "Sound", "Effects", "Files", "LFO" }; for (int i = 0; i < 5; ++i) tabs[(size_t) i].setButtonText ((tabDown ? String (i + 1) + "  " : String()) + n[i]); codeB.setButtonText (tabDown ? "6  Code" : "Code"); }
+void Editor::nameTabs() { static const char* const n[] = { "Channel", "Sound", "Effects", "Files", "LFO" }; for (int i = 0; i < 5; ++i) tabs[(size_t) i].setButtonText ((tabDown ? String (i + 1) + "  " : String()) + n[i]); codeB.setButtonText (tabDown ? "6  Code" : "Code"); videoB.setButtonText (tabDown ? "V  Video" : "Video"); }
+void Editor::playPause (bool fromCursor) { p.spaceBar (fromCursor ? p.ui.line : film ? p.video().startLine() : 0); } // with the video in view: from where its timeline was clicked
 void Editor::goTo (int d)
 {
     if (d >= 1 && d <= 5) showTab (d - 1); else if (d == 6) showCode (! coding); else openWindow (p, d == 7 ? 4 : d == 8 ? sampleWindow : d == 9 ? scoreWindow : helpWindow); // 7: the terminal

@@ -290,7 +290,7 @@ The strip at the bottom of the window shows what your controller is playing.
 
 ### Between the rack and the instruments
 
-Drag an instrument by its name onto a pad, or a pad onto the instrument list. Its start and end, pitch, level, attack, release, loop and reverse come along. Hold it over a rack's name and the rack opens. A pad dragged onto another swaps with it or is copied. The right-click menus of both have the same: **Put it on a drum pad** and **Make an instrument from it**. Samples, library synths and plug-ins can go on a pad. For anything else, render a pattern of it first.
+Drag an instrument by its name onto a pad, or a pad onto the instrument list. Its start and end, pitch, level, attack, release, loop and reverse come along. Hold it over the middle of a rack's name and the rack opens. A pad dragged onto another swaps with it or is copied. The right-click menus of both have the same: **Put it on a drum pad** and **Make an instrument from it**. Samples, library synths and plug-ins can go on a pad. For anything else, render a pattern of it first.
 
 ## Piano
 
@@ -325,6 +325,16 @@ WAV, AIFF, MP3, FLAC and OGG load everywhere a sample can go: slots, pads, lanes
 **Replace** on the Sound tab puts something else in the selected slot: a sample, a synth, a drum rack, a VST, or a copy of another instrument in the song. The notes in your patterns stay and play the new one. Dropping a sound file on a name in the list does the same, and so does a right-click there or on a file in the Files tab. Undo brings the old one back.
 
 **Hear** sets whether an instrument plays a note when you click it.
+
+### The channel an instrument plays on
+
+The box beside each name in the instrument list says which channel it plays on. It starts as a dash: notes play on the channel they are written on, and your keyboard or pads play on the channel you have selected. Click the box and type a number, and from then on that instrument always plays on that channel, whether the notes come from the grid or from your hands. They go through that channel's volume, pan and effects. Empty the box to go back. Notes of a recording are still written on the channel you record on. A pad in a drum rack with an **Out** of its own keeps it.
+
+An LFO can move the number: right-click the box, or press **+ Control to move** on the LFO tab and then click the box. Alt+click automates it. **Lowest** and **Highest** say between which channels it goes. Each note goes to the channel the LFO points at when it starts, and stays there until it ends, so nothing is cut off. A box that moves shows `~`.
+
+### The order of the list
+
+Drag a name up or down to put an instrument somewhere else. The ones between make room, and the numbers in your patterns change along with it, so the song sounds the same. Automation, LFOs, controllers and pads that use the instrument follow too. **Alt+Shift+Up** and **Alt+Shift+Down** do the same one place at a time, and **Alt+Up** and **Alt+Down** select the one above or below.
 
 ## Two controllers at once
 
@@ -392,6 +402,18 @@ Drag a numbered handle, or its fader. Below the graph are the selected band's ki
 Five built-in speaker cabinets with mic position and distance, or your own impulse response: press **Load file** and pick a WAV. It adds no delay. Mic and Distance only affect the built-in cabinets.
 
 For guitar, put Drive before Cab, choose **In 1** or **In 2** under the instrument list, and turn on **hear in** for the track.
+
+## Video
+**Video**, at the top right, or Tab + V, opens a video editor in place of the grid: layers of videos, pictures, text, colours and phone cameras, and a video synth, on a timeline that counts in beats.
+
+- **The song and the picture play together.** Space plays both. Click in the video's timeline to play from there.
+- **Channels move the picture.** Press **+ LFO** on a clip and set **With** to a channel's loudness or pitch: a kick can push the size, a melody can choose the colour. LFOs can move each other too.
+- **+ Hydra** makes pictures from code while it plays, with the real Hydra language. A channel can move its knobs.
+- **Saved with the song**, with Ctrl + S. Video files stay where they are on your disk, so keep them there.
+- **Export > The whole song** makes an MP4 with your mix as its sound. Live code only exists while it plays: capture the song as it plays first, in the same menu.
+- **OBS** shows the picture in OBS for streaming, and **Record screen** records your screen onto a layer.
+- Songs without video are not slowed down: the editor is not loaded until you open it. Twinlane also keeps a copy of your song first, in case a video driver crashes.
+- F1 in the Video view explains everything. The same editor is also a program and a plug-in of its own: see [Video](Video/README.md). The phone app is in [Camera](Camera/README.md).
 
 ## Mixer
 
@@ -657,6 +679,7 @@ Your guitar plays a synth, live. Select the track, open the **Channel** tab and 
 | Tab + 1 to 5 | Channel, Sound, Effects, Files, LFO |
 | Tab + 6, 7, 8, 9, 0 | Code clips, terminal, sample editor, sheet music, SuperCollider help |
 | Tab + M | Mixer, and back to the grid |
+| Tab + V | Video, and back to the grid |
 | Alt + number | The same views, also while typing code |
 | F1 | The list of keys |
 | Space / Shift+Space | Play or stop / play from the cursor |
@@ -664,6 +687,8 @@ Your guitar plays a synth, live. Select the track, open the **Channel** tab and 
 | Esc or / | Rec on or off |
 | Z row, Q row | Notes, two octaves |
 | A | Note off (cursor in a note column, Rec on). Also the Note off button |
+| Alt+Up / Alt+Down | Select the instrument above or below |
+| Alt+Shift+Up / Alt+Shift+Down | Move the selected instrument up or down the list |
 | [ and ] | Octave |
 | , and . | Velocity down or up |
 | ; and ' | Chance down or up |

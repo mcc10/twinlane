@@ -139,7 +139,7 @@ int main (int argc, char** argv)
 {
     void reportCrashes(); reportCrashes(); std::cout << std::unitbuf; juce::ScopedJuceInitialiser_GUI gui;
     {
-        juce::AudioProcessor::setTypeOfNextNewPlugin (juce::AudioProcessor::wrapperType_Standalone); auto p = std::make_unique<Processor>(); juce::AudioProcessor::setTypeOfNextNewPlugin (juce::AudioProcessor::wrapperType_Undefined); p->setPlayConfigDetails (0, 2, 48000, 256); p->prepareToPlay (48000, 256); AppTest t { *p }; if (argc > 1 && juce::String (argv[1]) == "--restart") t.restart(); else if (argc > 1 && juce::String (argv[1]) == "--guitar") t.guitar(); else if (argc > 3 && juce::String (argv[1]) == "--song") t.song (juce::File (argv[2]), juce::File (argv[3])); else t.run();
+        juce::AudioProcessor::setTypeOfNextNewPlugin (juce::AudioProcessor::wrapperType_Standalone); auto p = std::make_unique<Processor>(); juce::AudioProcessor::setTypeOfNextNewPlugin (juce::AudioProcessor::wrapperType_Undefined); p->setPlayConfigDetails (0, 2, 48000, 256); p->prepareToPlay (48000, 256); AppTest t { *p }; if (argc > 1 && juce::String (argv[1]) == "--restart") t.restart(); else if (argc > 1 && juce::String (argv[1]) == "--guitar") t.guitar(); else if (argc > 1 && juce::String (argv[1]) == "--video") { int runVideoInside (Processor&, juce::File); failures += runVideoInside (*p, juce::File::getCurrentWorkingDirectory().getChildFile (argc > 2 ? argv[2] : "video-inside")); } else if (argc > 3 && juce::String (argv[1]) == "--song") t.song (juce::File (argv[2]), juce::File (argv[3])); else t.run();
     }
     std::cout << (failures ? "FAILURES: " : "All passed") << (failures ? juce::String (failures) : juce::String()) << "\n"; return failures;
 }

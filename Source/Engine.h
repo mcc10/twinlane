@@ -92,6 +92,7 @@ struct PluginBox
 };
 struct PluginShelf { virtual ~PluginShelf() = default; virtual std::shared_ptr<PluginBox> box (int id) = 0; }; // message thread
 
+struct TrackTap { virtual ~TrackTap() = default; virtual void put (int track, const float* l, const float* r, int n) = 0; virtual void settle (int n, double line) = 0; }; // hears each track after its effects and fader. settle: once for every block, with where the song is by then
 class BlockRack;
 class Engine
 {
@@ -144,7 +145,7 @@ public:
     std::atomic<float> auditionGain { 0.7f }; std::atomic<bool> auditioning { false }, auditionLoop { false }; std::atomic<double> auditionAt { 0 };
 
     // Read-outs for the interface
-    std::atomic<double> masterLine { 0 }, linesPerSample { 0 };
+    std::atomic<double> masterLine { 0 }, linesPerSample { 0 }, songLine { 0 }; std::atomic<TrackTap*> trackTap { nullptr }; // songLine: from the start of the song, also when a pattern goes round: then it is the first place of that pattern in the song
     std::array<std::atomic<double>, kTracks> trackLine {}, trackBpm {}, twinLine {};
     std::array<std::atomic<float>, kTracks> level {};
     std::array<std::atomic<float>, kGroups> groupLevel {};
@@ -189,11 +190,11 @@ private:
         struct Held { int note = 0, vol = 0, col = -1; double left = -1; Step step {}; }; // left: lines until its own length is over, or -1
         bool on = false, live = true, pressed = false; int inst = -1, num = 0, down = 0, pos = 0, turn = 0, made = 0; double next = 0; KeyPlay was; std::array<Held, 16> held; std::array<int, 16> notes {}; std::array<double, 16> off; // off: until each of its columns is let go, or -1
     };
-    static constexpr int kArps = 4, kArpCol = 100;
-    struct TrackState; void moveMods (int t, const PatternTrack&, double line, double lines); bool canGlide (int t, int c, const Cell&) const; void letGoOf (TrackState&, const ColMod*);
+    static constexpr int kArps = 4, kArpCol = 100, kSentCol = 10000; /* a column of another track: this, that track times 1024, and the column */
+    struct TrackState; void sendNotes (int t); ColMod* modAt (int t, int col); std::array<NoteMsg, 512> sendIn; int routeOf (int inst, int t) const; void moveMods (int t, const PatternTrack&, double line, double lines); bool canGlide (int t, int c, const Cell&) const; void letGoOf (TrackState&, const ColMod*);
     struct TrackState
     {
-        std::array<ColMod, kCols> mods;
+        std::array<ColMod, kCols> mods; std::array<short, 500> sentTo = [] { std::array<short, 500> a; a.fill (-1); return a; }(); // sentTo: the track that the last note of a column went to, when its instrument plays elsewhere
         std::array<Arp, kArps> arps; NoteChain notes; bool noteFx = false, noGlide = false;
         double local = 0, scan = 0, linc = 0; // the lane's own clock, in lines
         double twin = 0, twinc = 0;           // the twinlane's, which is the same unless it has its own
@@ -241,7 +242,7 @@ private:
     void renderReturns (juce::AudioBuffer<float>& out, int pos, int n);
     bool held (int key) const { for (auto& h : heldKeys) if (h == key) return true; return false; }
     struct LfoState { double lines = 0; float value = 0; bool fresh = true, done = false; std::vector<float> now, depth; bool lit = true; }; std::array<LfoState, kLfos> lfoState; int tick = 0; // now: a value for every 32 samples of this segment
-    void runLfos (int n), placeLfos (bool started); void applyLfo (int track, int firstKey, int count, float* v) const; // turns v, whose controls are numbered from firstKey
+    void runLfos (int n, bool routes), placeLfos (bool started); void applyLfo (int track, int firstKey, int count, float* v) const; // turns v, whose controls are numbered from firstKey
     float busLevel (int key, float level, int offset) const; int lfoTicks = 1; float* fxRear[2] {}; bool fxRearUsed = false; // for the Stereo effect: where the back speakers' share goes
     SongPlace place; juce::SpinLock placeLock;
     int currentPattern() const;
@@ -291,10 +292,11 @@ private:
 
 // Offline rendering, used for bouncing and export.
 std::function<std::shared_ptr<PluginShelf> (const Song&, double rate)>& offlineShelf(); // copies of the song's plug-ins for an export
-juce::AudioBuffer<float> renderOffline (SongPtr, double rate, bool songMode, int pattern, juce::int64 frames, juce::int64 tail = 0, int channels = 2); // 6 channels: 5.1
+juce::AudioBuffer<float> renderOffline (SongPtr, double rate, bool songMode, int pattern, juce::int64 frames, juce::int64 tail = 0, int channels = 2, TrackTap* = nullptr); // 6 channels: 5.1
 bool usesPlugins (const Song&); bool usesTails (const Song&);
 double songLines (const Song&);
 double samplesPerLine (const Song&, double rate);
 struct Bounce { juce::AudioBuffer<float> audio; std::shared_ptr<std::vector<Clip::Warp>> warp; };
+void stayHome (Song&); // every instrument plays where its notes stand
 Bounce bounceTriggers (const Song&, int pattern, int track, double rate); // dry, one pass of the lane
 } // namespace tl

@@ -535,6 +535,7 @@ void Engine::process (juce::AudioBuffer<float>& out, const juce::AudioBuffer<flo
     }
     waiting = lead > 0;
     masterLine = playing ? std::fmod (free, (double) song->patterns[(size_t) currentPattern()]->lines) : 0.0;
+    { const auto& o = song->order; const int k = currentPattern(); int at = seqPos; if (! songMode && (at < 0 || at >= (int) o.size() || o[(size_t) at] != k)) { at = (int) (std::find (o.begin(), o.end(), k) - o.begin()); if (at == (int) o.size()) at = 0; } double b = masterLine; for (int i = 0; i < std::min (at, (int) o.size()); ++i) b += song->patterns[(size_t) o[(size_t) i]]->lines; songLine = b; }
     masterLevel = std::max (masterLevel * 0.9f, out.getMagnitude (0, n)); shareLevel (kMaster, masterLevel);
     if (in.getNumChannels() > 0) inputLevel = std::max (inputLevel * 0.9f, in.getMagnitude (0, n));
 }
@@ -544,6 +545,8 @@ void Engine::segment (juce::AudioBuffer<float>& out, const juce::AudioBuffer<flo
     // First every track's events, then the sound: a drum rack may play its pads on other tracks.
     readLive (midi, in, pos, n);
     for (int t : song->layout) { gather (t, n, endsAt); noteEffects (t, n); arpeggiate (t, n); }
+    runLfos (n, true); // those that say where notes go come first
+    for (int t : song->layout) sendNotes (t);
     for (int t : song->layout) routePads (t);
     for (int i = 0; i < numCodeHits;)
     {
@@ -552,7 +555,7 @@ void Engine::segment (juce::AudioBuffer<float>& out, const juce::AudioBuffer<flo
         if (slot < 0 || h.pad < 0 || h.pad >= kPads) continue; if (! h.on) { letGo (h.offset, slot, h.pad); continue; }
         int t = h.track; if (! song->has (t)) t = song->instruments[(size_t) slot]->rack->home; if (! song->has (t)) t = song->layout.front(); hitPad (t, h.offset, slot, h.pad, h.velocity, {});
     }
-    runLfos (n);
+    runLfos (n, false);
     for (int t : song->layout) renderTrack (t, out, in, pos, n, endsAt);
     renderGroups (out, pos, n);
     renderReturns (out, pos, n);
@@ -635,11 +638,13 @@ void Engine::collect (int t, const PatternTrack& pt, int len, double scanEnd, do
     }
 }
 
+// The sample commands that the notes of a column follow: those of the column in the grid that they come from.
+auto Engine::modAt (int t, int col) -> ColMod* { if (col >= kSentCol) { t = (col - kSentCol) / 1024; col = (col - kSentCol) % 1024; } const int c = modCol (col); return c >= 0 ? &tracks[(size_t) t].mods[(size_t) c] : nullptr; }
 // A note goes on by itself: whatever the commands did to it stays as it is while it fades, and the column is free for the next one.
 void Engine::letGoOf (TrackState& ts, const ColMod* m)
 {
     const auto by = std::pow (2.0, m->semis() / 12); for (auto& x : tracks) for (auto& v : x.voices) if (v.active && v.mod == m) { v.inc *= by; v.gain *= m->gain(); v.mod = nullptr; v.was = 1; }
-    const int c = (int) (m - ts.mods.data()); for (auto& v : ts.synths) if (v.active && modCol (v.col) == c && v.heldBend == 1000) { v.heldBend = (float) m->semis() / 12; v.heldGain = m->gain(); }
+    juce::ignoreUnused (ts); for (int t = 0; t < (int) tracks.size(); ++t) for (auto& v : tracks[(size_t) t].synths) if (v.active && v.heldBend == 1000 && modAt (t, v.col) == m) { v.heldBend = (float) m->semis() / 12; v.heldGain = m->gain(); }
 }
 bool Engine::canGlide (int t, int c, const Cell& cell) const
 {
@@ -664,10 +669,33 @@ void Engine::moveMods (int t, const PatternTrack& pt, double line, double lines)
     }
 }
 
+// The track that an instrument plays on: a channel of its own, which automation and LFOs may move, or t.
+int Engine::routeOf (int inst, int t) const
+{
+    if (inst < 0 || inst >= (int) song->instruments.size() || ! song->instruments[(size_t) inst]) return t; const auto& in = *song->instruments[(size_t) inst]; const int key = routeKey (inst), n = (int) song->layout.size(); float v = song->has (in.out) ? routeValue (song->posOf (in.out)) : 0.0f;
+    if (playing && t >= 0) { const auto& pat = *song->patterns[(size_t) currentPattern()]; if (const auto& c = pat.tracks[(size_t) t].curves[key]; ! c.empty() && ! held (key)) v = evalCurve (c, std::fmod (tracks[(size_t) t].local, (double) pat.lines)); }
+    applyLfo (-1, key, 1, &v); const int pos = routePos (v); return pos < 0 ? t : song->layout[(size_t) std::min (pos, n - 1)];
+}
+// Notes of instruments with a channel of their own go there, each in a column that no other track uses. Where a column's note went, its end goes too.
+void Engine::sendNotes (int t)
+{
+    auto& ts = tracks[(size_t) t]; auto& keep = sendIn; int n = 0; const int all = ts.numEvents; bool any = false; for (int i = 0; i < all && ! any; ++i) { const auto& e = ts.events[(size_t) i]; if (e.col >= kSentCol) continue; const int ii = e.inst >= 0 ? e.inst : e.col >= 0 && e.col < kCols ? ts.last[(size_t) e.col].inst : -1; tick = e.offset / 32; any = e.type == 0 && e.col >= 0 && routeOf (ii, t) != t; } for (short x : ts.sentTo) any |= x >= 0; if (! any) return;
+    auto far = [t] (int col) { return kSentCol + t * 1024 + col; }; for (int i = 0; i < all; ++i) keep[(size_t) i] = ts.events[(size_t) i]; ts.numEvents = 0;
+    for (int i = 0; i < all; ++i)
+    {
+        auto e = keep[(size_t) i]; if (e.col < 0 || e.col >= (int) ts.sentTo.size()) { if (e.type == 2 && e.col < kSentCol) for (size_t c = 0; c < ts.sentTo.size(); ++c) if (ts.sentTo[c] >= 0) { addEvent (ts.sentTo[c], { e.offset, 2, far ((int) c), 0, -1, 0, 0, 0, false }); ts.sentTo[c] = -1; } if (n < (int) ts.events.size()) { ts.events[(size_t) n++] = e; ts.numEvents = n; } continue; }
+        auto& sent = ts.sentTo[(size_t) e.col]; const bool grid = e.col < kCols; auto* l = grid ? &ts.last[(size_t) e.col] : nullptr; auto stay = [&] (const Event& x) { if (n < (int) ts.events.size()) { ts.events[(size_t) n++] = x; ts.numEvents = n; } };
+        if (e.type == 1) { if (sent < 0) { stay (e); continue; } e.col = far (e.col); if (l) { e.note = l->note; e.inst = l->inst; } addEvent (sent, e); sent = -1; continue; }
+        if (e.type != 0) { stay (e); continue; } tick = e.offset / 32; const int inst = e.inst >= 0 ? e.inst : l ? l->inst : -1, to = routeOf (inst, t); if (to == t && sent < 0) { stay (e); continue; }
+        if (sent >= 0 && sent != to) { Event off { e.offset, 1, far (e.col), l ? l->note : 0, l ? l->inst : -1, 0, 0, 0, false }; addEvent (sent, off); sent = -1; } if (to == t) { stay (e); continue; }
+        if (sent < 0) stay ({ e.offset, 1, e.col, 0, -1, 0, 0, 0, false }); // what sounds here in this column ends, as before any new note
+        if (l) { l->note = e.note; l->vol = e.vol; l->step = e.step; l->step.prob = 1; l->step.speed = 0; l->inst = inst; } sent = (short) to; e.inst = inst; e.col = far (e.col); addEvent (to, e);
+    }
+}
 void Engine::fire (TrackState& ts, const Event& e, float startParam)
 {
     if (e.type == 6) { auto& m = ts.mods[(size_t) e.col]; m.target = e.note - m.base; m.rate = std::max (1, e.vol) / 16.0; m.gliding = true; ts.last[(size_t) e.col].note = e.note; return; }
-    if (e.type == 2) { for (auto& v : ts.voices) if (v.active && v.col >= 0) v.dying = true; for (auto& v : ts.synths) if (v.active && v.col >= 0) v.dying = true; if (hosting) for (auto& v : ts.libs) if (v.active && v.held && v.col >= 0) { libOff (hostAt (e.offset), v); v.held = false; } return; }
+    if (e.type == 2) { auto hit = [&] (int col) { return e.col >= kSentCol ? col == e.col : col >= 0 && col < kSentCol; }; /* guests from other tracks are cut by their own */ for (auto& v : ts.voices) if (v.active && hit (v.col)) v.dying = true; for (auto& v : ts.synths) if (v.active && hit (v.col)) v.dying = true; if (hosting) for (auto& v : ts.libs) if (v.active && v.held && hit (v.col)) { libOff (hostAt (e.offset), v); v.held = false; } return; }
     if (e.type == 1) // release: pattern OFF by column, live by note (one-shots ignore live releases, unless they are looping)
     {
         for (auto& v : ts.voices)
@@ -711,6 +739,7 @@ void Engine::fire (TrackState& ts, const Event& e, float startParam)
     {
         if (e.col < kCols) { auto& l = ts.last[(size_t) e.col]; l.note = e.note; l.vol = e.vol; l.step = e.step; l.step.prob = 1; l.step.speed = 0; if (e.inst >= 0) l.inst = e.inst; }
         if (e.col < kCols) { auto& m = ts.mods[(size_t) e.col]; letGoOf (ts, &m); m.begin (e.note, e.slice); }
+        else if (const int c = (e.col - kSentCol) % 1024; e.col >= kSentCol && c < kCols) { auto& from = tracks[(size_t) ((e.col - kSentCol) / 1024)]; auto& m = from.mods[(size_t) c]; letGoOf (from, &m); m.begin (e.note, e.slice); }
         for (auto& v : ts.voices) if (v.active && v.col == e.col) v.dying = true; // columns are monophonic
         for (auto& v : ts.synths) if (v.active && v.col == e.col) v.dying = true;
         if (hosting) for (auto& v : ts.libs) if (v.active && v.held && v.col == e.col) { libOff (hostAt (e.offset), v); v.held = false; }
@@ -737,7 +766,7 @@ void Engine::fire (TrackState& ts, const Event& e, float startParam)
     for (auto& c : ts.voices) { if (! c.active) { v = &c; break; } if (c.age < v->age) v = &c; }
     const auto& in = *ip;
     const double len = data->length();
-    *v = {}; v->col = e.col; if (const int mc = modCol (e.col); mc >= 0) { v->mod = &ts.mods[(size_t) mc]; v->was = v->mod->gain(); } v->note = e.note; v->attack = in.attack; v->decay = in.decay; v->sustain = in.sustain; v->release = in.release; v->loop = in.loop; v->oneShot = in.oneShot && ! in.zones;
+    *v = {}; v->col = e.col; if (auto* m = modAt ((int) (&ts - tracks.data()), e.col)) { v->mod = m; v->was = v->mod->gain(); } v->note = e.note; v->attack = in.attack; v->decay = in.decay; v->sustain = in.sustain; v->release = in.release; v->loop = in.loop; v->oneShot = in.oneShot && ! in.zones;
     setShape (v->shape, e.step); const float hard = e.vol < 0 ? 1.0f : (float) e.vol / 127.0f; v->gain = in.gain * (deep ? 0.12f + 0.88f * hard * hard : hard);
     if (deep) { v->shape.on = true; v->shape.cut = std::min (v->shape.cut, 0.66f + 0.33f * hard + 0.0012f * (float) (e.note - 60)); } // a soft touch is darker as well as quieter
     v->start = in.start * len; v->end = std::max (v->start + 1, in.end * len);
@@ -780,7 +809,7 @@ void Engine::fireSynth (TrackState& ts, const Event& e, int inst)
     if (v == nullptr) { v = &ts.synths[0]; for (auto& c : ts.synths) if (c.dying > v->dying || (c.dying == v->dying && c.age < v->age)) v = &c; }
     const float pitch = (float) (e.note - 60) / 12;
     v->start (inst, e.col, e.note, e.vol < 0 ? 0.8f : (float) e.vol / 127.0f, ts.everPlayed ? ts.lastPitch : pitch, clock + e.offset, (juce::uint32) (clock + e.offset) * 31u + (juce::uint32) e.note);
-    v->heldBend = 1000; v->heldGain = 1; v->was = modCol (e.col) >= 0 ? ts.mods[(size_t) modCol (e.col)].gain() : 1.0f; setShape (ts.shapes[(size_t) (v - ts.synths.data())], e.step);
+    v->heldBend = 1000; v->heldGain = 1; v->was = 1; if (const auto* m = modAt ((int) (&ts - tracks.data()), e.col)) v->was = m->gain(); setShape (ts.shapes[(size_t) (v - ts.synths.data())], e.step);
     ts.lastPitch = pitch; ts.everPlayed = true;
 }
 
@@ -880,7 +909,7 @@ void Engine::renderSynths (int t, const PatternTrack& pt, const juce::AudioBuffe
         }
         const float* il = in.getNumChannels() > 0 ? in.getReadPointer (0, inPos) : nullptr;
         const float* ir = in.getNumChannels() > 1 ? in.getReadPointer (1, inPos) : il; if (guitarOn && v.inst == guitarInst) { il = guitarIn.getReadPointer (0, inPos - guitarAt); ir = guitarIn.getReadPointer (1, inPos - guitarAt); } auto& sh = tracks[(size_t) t].shapes[(size_t) (&v - tracks[(size_t) t].synths.data())];
-        const ColMod* m = modCol (v.col) >= 0 ? &tracks[(size_t) t].mods[(size_t) modCol (v.col)] : nullptr; const float moved = m == nullptr ? 0.0f : v.heldBend != 1000 ? v.heldBend : (float) m->semis() / 12, level = m == nullptr ? 1.0f : v.heldBend != 1000 ? v.heldGain : m->gain(); const float bend = lean + moved;
+        const ColMod* m = modAt (t, v.col); const float moved = m == nullptr ? 0.0f : v.heldBend != 1000 ? v.heldBend : (float) m->semis() / 12, level = m == nullptr ? 1.0f : v.heldBend != 1000 ? v.heldGain : m->gain(); const float bend = lean + moved;
         if (! sh.on && level == 1 && v.was == 1) { v.render (*plan, knobs, { il, ir, linc, line, bend }, l, r, n); continue; }
         if (! sh.on) { float a[kChunk] {}, b[kChunk] {}; v.render (*plan, knobs, { il, ir, linc, line, bend }, a, b, n); for (int i = 0; i < n; ++i) { const float g = v.was + (level - v.was) * (float) i / (float) n; l[i] += g * a[i]; r[i] += g * b[i]; } v.was = level; continue; }
         float a[kChunk] {}, b[kChunk] {}; int at = 0;
@@ -1065,7 +1094,7 @@ void Engine::readLive (const juce::MidiBuffer& host, const juce::AudioBuffer<flo
             if (msg.isControllerOfType (64)) { const bool on = msg.getControllerValue() >= 64; if (down && ! on) for (int q = 0; q < 128; ++q) if (held[(size_t) q]) add ({ off, q, 0, t, inst, false }); down = on; held.reset(); continue; }
             if ((msg.isController() || msg.isPitchWheel() || msg.isChannelPressure()) && inst < (int) graph->plugs.size()) if (auto& b = graph->plugs[(size_t) inst]) { const auto* d = msg.getRawData(); b->midi (hostAt (off), d[0] & 0xf0, msg.getRawDataSize() > 1 ? d[1] : 0, msg.getRawDataSize() > 2 ? d[2] : 0); }
             if (! msg.isNoteOnOrOff()) continue; const int q = msg.getNoteNumber(); if (msg.isNoteOn()) { heardNote = q; ++heardCount; if (held[(size_t) q]) { held[(size_t) q] = false; add ({ off, q, 0, t, inst, false }); } } else if (down) { held[(size_t) q] = true; continue; }
-            add ({ off, q, msg.isNoteOn() ? msg.getVelocity() : 0, t, inst, msg.isNoteOn() });
+            tick = lfoTicks - 1; add ({ off, q, msg.isNoteOn() ? msg.getVelocity() : 0, msg.isNoteOn() ? routeOf (inst, t) : t, inst, msg.isNoteOn() });
         }
     }
     // A guitar as a keyboard: every note that is picked goes the same way as a key. A track that does not do this costs nothing.
@@ -1111,7 +1140,7 @@ void Engine::hitPad (int t, int offset, int slot, int pad, int vel, const Step& 
     if (p.mode == padToggle && on) { on = false; for (int k : song->layout) addEvent (k, { offset, 4, -1, pad, slot, 0, 1, 0, false }); return; }
     for (int k : song->layout) addEvent (k, { offset, 5, -1, pad, slot, p.choke, 0, 0, false }); // cuts its own last hit, and its choke group
     if (p.choke > 0) for (int q = 0; q < kPads; ++q) if (rack.pads[(size_t) q].choke == p.choke) padOn[(size_t) slot][(size_t) q] = false;
-    on = true; addEvent (song->has (p.out) ? p.out : t, { offset, 3, -1, pad, slot, vel, column < 0 ? 0 : (t * kCols + column) * 3 + 1 + how, from, backwards, step }); litSlot = slot; padLit[(size_t) pad] = juce::Time::getMillisecondCounter();
+    on = true; addEvent (song->has (p.out) ? p.out : t, { offset, 3, -1, pad, slot, vel, column < 0 ? 0 : (column >= kSentCol ? (column - kSentCol) / 1024 * kCols + (column - kSentCol) % 1024 : t * kCols + column) * 3 + 1 + how, from, backwards, step }); litSlot = slot; padLit[(size_t) pad] = juce::Time::getMillisecondCounter();
 }
 void Engine::letGo (int offset, int slot, int pad)
 {
@@ -1130,9 +1159,11 @@ void Engine::noteEffects (int t, int n)
 }
 void Engine::clearArps (bool alsoLive)
 {
+    for (int t = 0; t < kTracks; ++t) for (size_t c = kCols; c < tracks[(size_t) t].sentTo.size(); ++c) if (auto& at = tracks[(size_t) t].sentTo[c]; at >= 0 && (alsoLive || c < (size_t) kNoteLive)) // what they made that plays on other tracks
+    { auto& ts = tracks[(size_t) at]; const int col = kSentCol + t * 1024 + (int) c; at = -1; for (auto& v : ts.voices) if (v.active && v.col == col) v.dying = true; for (auto& v : ts.synths) if (v.active && v.col == col) v.dying = true; if (hosting) for (auto& v : ts.libs) if (v.active && v.held && v.col == col) { libOff (hostAt (0), v); v.held = false; } }
     for (int t = 0; t < kTracks; ++t)
     {
-        auto& ts = tracks[(size_t) t]; if (! ts.notes.active()) continue; ts.notes.reset (alsoLive); if (graph) for (auto& x : graph->notes[(size_t) t]) x.stage->reset (alsoLive); auto mine = [&] (int col) { return col >= kNoteCol && (alsoLive || col < kNoteLive); };
+        auto& ts = tracks[(size_t) t]; if (! ts.notes.active()) continue; ts.notes.reset (alsoLive); if (graph) for (auto& x : graph->notes[(size_t) t]) x.stage->reset (alsoLive); auto mine = [&] (int col) { return col >= kNoteCol && col < kSentCol && (alsoLive || col < kNoteLive); };
         for (auto& v : ts.voices) if (v.active && mine (v.col)) v.dying = true; for (auto& v : ts.synths) if (v.active && mine (v.col)) v.dying = true; if (hosting) for (auto& v : ts.libs) if (v.active && v.held && mine (v.col)) { libOff (hostAt (0), v); v.held = false; }
     }
     for (auto& ts : tracks) for (size_t k = 0; k < ts.arps.size(); ++k) if (auto& a = ts.arps[k]; a.on && (alsoLive || ! a.live))
@@ -1216,9 +1247,9 @@ void Engine::routePads (int t)
     ts.numEvents = keep;
     for (int i = 0; i < n; ++i)
     {
-        if (const auto& x = found[(size_t) i]; x.type == 2) { for (auto& l : ts.last) if (const auto* r = l.note >= 0 ? rackAt (l.inst) : nullptr) if (const int pad = r->padFor (l.note); pad >= 0) for (int k : song->layout) addEvent (k, { x.offset, 5, -1, pad, l.inst, 0, 0, 0, false }); continue; }
+        if (const auto& x = found[(size_t) i]; x.type == 2) { if (x.col >= kSentCol) continue; for (auto& l : ts.last) if (const auto* r = l.note >= 0 ? rackAt (l.inst) : nullptr) if (const int pad = r->padFor (l.note); pad >= 0) for (int k : song->layout) addEvent (k, { x.offset, 5, -1, pad, l.inst, 0, 0, 0, false }); continue; }
         const auto& e = found[(size_t) i]; const auto& rack = *rackAt (e.inst); auto* l = e.col >= 0 && e.col < kCols ? &ts.last[(size_t) e.col] : nullptr; const int pad = rack.padFor (e.type == 1 && l ? l->note : e.note); if (e.type == 0 && l) { l->note = e.note; l->vol = e.vol; l->step = e.step; l->step.prob = 1; l->step.speed = 0; } if (pad < 0) continue;
-        if (e.type == 0) hitPad (t, e.offset, e.inst, pad, e.vol < 0 ? 127 : e.vol, e.step, e.startOfs, e.reverse, e.col < kCols ? e.col : -1, e.col < kCols ? e.slice : 0); else letGo (e.offset, e.inst, pad);
+        if (e.type == 0) hitPad (t, e.offset, e.inst, pad, e.vol < 0 ? 127 : e.vol, e.step, e.startOfs, e.reverse, e.col < kCols || (e.col >= kSentCol && (e.col - kSentCol) % 1024 < kCols) ? e.col : -1, e.slice); else letGo (e.offset, e.inst, pad);
     }
 }
 
@@ -1373,7 +1404,7 @@ void Engine::renderTrack (int t, juce::AudioBuffer<float>& out, const juce::Audi
         ts.gL = tl_; ts.gR = tr_;
     }
     for (int k = 0; k < kParams; ++k) live[(size_t) t][(size_t) k] = p[k];
-    level[(size_t) t] = std::max (level[(size_t) t] * 0.92f, peak); shareLevel (t, level[(size_t) t]);
+    level[(size_t) t] = std::max (level[(size_t) t] * 0.92f, peak); shareLevel (t, level[(size_t) t]); if (auto* k = trackTap.load()) k->put (t, wl, wr, n);
 
     bool apart = false; if (const int k = song->posOf (t); k >= 0 && k < kDirect && direct[(size_t) k][0] != nullptr) { apart = tr.direct; juce::FloatVectorOperations::add (direct[(size_t) k][0] + pos, wl, n); juce::FloatVectorOperations::add (direct[(size_t) k][1] + pos, wr, n); }
     if (apart) {} // it left by its own output only
@@ -1494,20 +1525,20 @@ void Engine::placeLfos (bool started)
         else if (started) s.lines = l.restart == lfoNote ? (l.once ? 1.0e12 : 0) : seconds (own ? absLines * song->tracks[(size_t) l.clock].ratio (master()) : absLines);
     }
 }
-void Engine::runLfos (int n)
+void Engine::runLfos (int n, bool routes)
 {
     lfoTicks = std::max (1, (n + 31) / 32);
     for (size_t k = 0; k < song->lfos.size() && k < (size_t) kLfos; ++k)
     {
-        const auto& l = song->lfos[k]; auto& s = lfoState[k]; const bool own = l.clock >= 0 && song->has (l.clock); const double len = std::max (0.01, l.length);
-        const double step = l.free ? l.hz * len / rate : own ? laneInc (l.clock) : inc; const float ms = l.smoothMs(), c = ms <= 0 ? 1.0f : 1 - std::exp (-32.0f / ((float) rate * 0.001f * ms));
+        const auto& l = song->lfos[k]; if (std::any_of (l.to.begin(), l.to.end(), [] (auto& x) { return isRouteKey (x.key); }) != routes) continue; auto& s = lfoState[k]; const bool own = l.clock >= 0 && song->has (l.clock); const double len = std::max (0.01, l.length);
+        const double step = l.free ? l.hz * len / rate : own ? laneInc (l.clock) : inc; const float ms = l.smoothMs(), c = ms <= 0 || routes ? 1.0f : 1 - std::exp (-32.0f / ((float) rate * 0.001f * ms));
         const int from = own ? l.clock : l.to.empty() ? -1 : l.to.front().track; const auto* notes = l.restart == lfoNote && from >= 0 && from < kTracks ? &tracks[(size_t) from] : nullptr; int ev = 0; double place = 0;
         for (int i = 0, w = 0; i < n && w < (int) s.now.size(); i += 32, ++w)
         {
             const int m = std::min (32, n - i); tick = w; const int own3 = lfoKey ((int) k, 0); const bool lit = busLevel (own3 + lfoOn, l.on ? 1.0f : 0.0f, i) >= 0.5f; if (lit && ! s.lit && l.restart != lfoPattern) s.lines = 0; s.lit = lit; // switched on in the middle of a song, it starts from its beginning
             s.depth[(size_t) w] = lit ? busLevel (own3 + lfoAmount, l.amount, i) : 0.0f; const float sp = busLevel (own3 + lfoSpeed, l.speed, i); const double fast = std::abs (sp - 0.5f) < 1.0e-4f ? 1.0 : (double) lfoTimes (sp);
             if (notes) for (; ev < notes->numEvents && notes->events[(size_t) ev].offset < i + m; ++ev) if (const int kind = notes->events[(size_t) ev].type; kind == 0 || kind == 3) s.lines = 0;
-            place = s.lines / len; place = l.once ? std::min (1.0, place) : place - std::floor (place); double x = place; if (! l.once) { x += l.phase; x -= std::floor (x); }
+            place = s.lines / len; place = l.once ? std::min (1.0, place) : place - std::floor (place); double x = place; if (routes) { x = (s.lines + step * fast * m) / len; x = l.once ? std::min (1.0, x) : x - std::floor (x); } /* where notes go: no glide in between, and a note right on a step's edge takes the new step */ if (! l.once) { x += l.phase; x -= std::floor (x); }
             const float v = l.shape.at (x); s.value = s.fresh ? v : s.value + (v - s.value) * c; s.fresh = false; s.now[(size_t) w] = s.value; s.lines += step * fast * m;
         }
         lfoDepth[k] = s.depth[(size_t) std::min ((n + 31) / 32 - 1, (int) s.depth.size() - 1)]; lfoValue[k] = s.value; lfoPlace[k] = (float) place;
@@ -1668,14 +1699,14 @@ bool usesTails (const Song& s)
 }
 
 std::function<std::shared_ptr<PluginShelf> (const Song&, double)>& offlineShelf() { static std::function<std::shared_ptr<PluginShelf> (const Song&, double)> f; return f; }
-juce::AudioBuffer<float> renderOffline (SongPtr s, double rate, bool songMode, int pattern, juce::int64 frames, juce::int64 tail, int channels)
+juce::AudioBuffer<float> renderOffline (SongPtr s, double rate, bool songMode, int pattern, juce::int64 frames, juce::int64 tail, int channels, TrackTap* tap)
 {
     std::shared_ptr<PluginShelf> shelf; if (usesPlugins (*s) && offlineShelf()) shelf = offlineShelf() (*s, rate);
     auto e = std::make_unique<Engine>();
     e->setShelf (shelf.get()); e->prepare (rate, 512);
     e->setSong (s); if (usesLibrary (*s)) if (auto h = LibraryHost::create (rate)) { h->ensure (*s, true); e->setHost (h); }
     e->songMode = songMode; e->editPattern = pattern; e->ringOut = tail > 0;
-    e->play();
+    e->trackTap = tap; e->play();
     const int late = e->latencyOf (*s); frames += late; // plug-ins answer late, so render that much more and cut it off the front
     juce::AudioBuffer<float> out (channels, (int) (frames + tail)), in (0, 512);
     juce::MidiBuffer none;
@@ -1684,17 +1715,18 @@ juce::AudioBuffer<float> renderOffline (SongPtr s, double rate, bool songMode, i
         n = std::min (512, (pos < (int) frames ? (int) frames : out.getNumSamples()) - pos);
         if (pos == (int) frames) e->stop(); // from here on only echoes and reverb are left
         juce::AudioBuffer<float> view (out.getArrayOfWritePointers(), channels, pos, n);
-        e->process (view, in, none, {});
+        e->process (view, in, none, {}); if (tap) tap->settle (n, (pos + n - late) / samplesPerLine (*s, rate));
     }
     if (late > 0) { juce::AudioBuffer<float> cut (channels, out.getNumSamples() - late); for (int c = 0; c < channels; ++c) cut.copyFrom (c, 0, out, c, late, cut.getNumSamples()); return cut; }
     return out;
 }
 
+void stayHome (Song& s) { for (auto& i : s.instruments) if (i && i->out >= 0) { auto n = std::make_shared<Instrument> (*i); n->out = -1; i = n; } for (auto& l : s.lfos) std::erase_if (l.to, [] (auto& x) { return isRouteKey (x.key); }); for (auto& p : s.patterns) if (std::any_of (p->tracks.begin(), p->tracks.end(), [] (auto& t) { return std::any_of (t.curves.begin(), t.curves.end(), [] (auto& c) { return isRouteKey (c.first); }); })) { auto n = std::make_shared<Pattern> (*p); for (auto& t : n->tracks) std::erase_if (t.curves, [] (auto& c) { return isRouteKey (c.first); }); p = n; } }
 Bounce bounceTriggers (const Song& s, int pattern, int track, double rate)
 {
     auto copy = std::make_shared<Song> (s);
     for (int t = 0; t < kTracks; ++t) { copy->tracks[(size_t) t].mute = t != track; copy->tracks[(size_t) t].solo = false; copy->tracks[(size_t) t].group = -1; } copy->groups = {};
-    auto& tr = copy->tracks[(size_t) track];
+    stayHome (*copy); auto& tr = copy->tracks[(size_t) track];
     tr.audio = false; tr.sync = false;
     for (auto& i : copy->instruments) if (i && i->rack) { auto n = std::make_shared<Instrument> (*i); auto k = std::make_shared<Rack> (*i->rack); for (auto& x : k->pads) x.out = -1; n->rack = k; i = n; } // everything its notes play, wherever the pads go
     auto pat = std::make_shared<Pattern> (*s.patterns[(size_t) pattern]);

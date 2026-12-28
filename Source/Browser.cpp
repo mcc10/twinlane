@@ -143,7 +143,7 @@ void BrowserView::mouseDrag (const juce::MouseEvent& e)
 void BrowserView::mouseWheelMove (const juce::MouseEvent&, const juce::MouseWheelDetails& w) { top = juce::jlimit (0, std::max (0, (int) rows.size() - list.getHeight() / 20), top + (w.deltaY > 0 ? -3 : 3)); repaint(); }
 bool BrowserView::keyPressed (const juce::KeyPress& k)
 {
-    using K = juce::KeyPress; const int c = k.getKeyCode(); const bool play = autoB.getToggleState();
+    using K = juce::KeyPress; const int c = k.getKeyCode(); const bool play = autoB.getToggleState(); if (k.getModifiers().isAltDown()) return false; // Alt with the arrows: the instruments
     if (c == K::downKey) { select (sel + 1, play); return true; } if (c == K::upKey) { select (sel - 1, play); return true; }
     if (c == K::pageDownKey) { select (sel + 15, play); return true; } if (c == K::pageUpKey) { select (sel - 15, play); return true; }
     if (c == K::returnKey && sel >= 0) { if (rows[(size_t) sel].folder) open (File (rows[(size_t) sel].file)); else load(); return true; }
