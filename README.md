@@ -37,6 +37,7 @@ Three colours, each with one job. **Blue** is what is chosen or switched on. **G
 
 The numbered blocks at the top are the song. Drag across them or Shift+click to select several, Ctrl+click to add one.
 
+- **The box above a block** (x1, x2, x4) is how many times it plays before the song goes on: x1 is once, x4 is four times. Click it for a list, scroll over it, or drag it up and down. With several blocks chosen, all of them change. While the song plays it counts, such as 2/4. It is the same as writing `2x4` in the song box, and it needs **Song**, not **Pattern**, on.
 - **Duplicate** copies the selection right after itself, as new patterns. **Delete** takes it out, along with patterns that nothing else uses. Undo brings them back.
 - With more blocks than fit, use the arrows at the ends or the mouse wheel. **All** opens the whole song at once.
 - Right-click for **Repeat** (the same patterns again, so a change to one changes both), moving and changing.
@@ -136,6 +137,17 @@ For everything between the two, right-click the switch or a twinlane and choose 
 
 ## Editing audio in the twinlane
 
+The bar right under the grid works on everything the track has in this pattern:
+
+- **Send notes to...** puts its notes, with their settings and step commands, on another track, also in another pattern. The menu has the choices: replace what is there or add to it, and keep the notes here too or move them.
+- **Clear grid** takes its notes and step commands out. Code clips, automation and audio stay.
+- **Send audio to...** and **Clear twinlane** do the same with the audio. The audio keeps its speed when the other track runs on another clock.
+
+- **Lock audio** holds each twinlane together over the patterns, and stays on until you press it again. Take any clip and all the audio of that channel comes along, in every pattern. With several patterns chosen in the song row (drag across them), it is only those. Drag it to another channel and everything keeps its time; up and down on its own channel moves it in time. Ctrl+drag copies it all. The arrow keys, Delete, Mute and the settings along the bottom reach all of it too. In a pattern where it cannot go so far, it goes as far as there is room.
+- **Clear audio in all** takes the audio off this twinlane in every pattern.
+
+Undo brings anything back.
+
 Click a clip to choose it. Its settings appear along the bottom: volume, pitch, speed, fades and where it starts. Shift+click adds clips, and dragging over an empty part of the twinlane chooses everything it touches, across tracks too.
 
 | Do this | With |
@@ -200,7 +212,7 @@ out: level 60%
 out.in = filter
 ```
 
-A module you do not mention is removed, and a new name makes one. Names are keys, out, osc, noise, audio, string, mix, filter, shape, ring, env, lfo and vca, numbered when there are several. Keys has .pitch, .gate, .vel and .rand; the audio input also has .level, and an lfo has .0to1. Amounts run from -100% to 100%.
+A module you do not mention is removed, and a new name makes one. Names are keys, out, osc, noise, audio, string, mix, filter, shape, ring, env, lfo, vca and pll, numbered when there are several. Keys has .pitch, .gate, .vel and .rand; the audio input also has .level, and an lfo has .0to1. Amounts run from -100% to 100%.
 
 - Sound sources: Osc (sine, triangle, saw, square, super), Noise, String, and **Audio in** for your guitar or any other input. Then Filter, VCA, Mixer, Shaper and Ring to shape it, Env and LFO to move it.
 - An Osc follows the keys by itself; turn its **Keys** knob off for a fixed pitch, as the drum presets do.
@@ -293,6 +305,12 @@ The **Examples** folder of the repository has whole songs made with grid and cod
 ## Audio files
 
 WAV, AIFF, MP3, FLAC and OGG load everywhere a sample can go: slots, pads, lanes, kits and the browser. So do AIFC, CAF, AU and SND, W64, RF64, VOC, IFF and 8SVX. M4A and AAC load on Windows, except on its N editions. Opus does not load.
+
+## Changing an instrument
+
+**Replace** on the Sound tab puts something else in the selected slot: a sample, a synth, a drum rack, a VST, or a copy of another instrument in the song. The notes in your patterns stay and play the new one. Dropping a sound file on a name in the list does the same, and so does a right-click there or on a file in the Files tab. Undo brings the old one back.
+
+**Hear** sets whether an instrument plays a note when you click it.
 
 ## Two controllers at once
 
@@ -440,8 +458,9 @@ A track with code clips has a third lane, to the right of its twinlane, that sta
 The **LFO** tab moves controls for you: a trance gate on a volume, a wobble on a filter, a riser over eight bars. A song holds up to sixteen.
 
 - **Shape:** the long button has trance gates, pumping, wobbles, waves, risers and stairs; `<` and `>` step through them while the song plays. Draw your own as **Steps** (drag across the cells) or as a **Line** (click to add a point, drag to move it, double-click to remove it, drag a line up or down to bend it). **... > Save this shape** keeps it for every song.
-- **What it moves:** right-click any control and choose **LFO**, or press **+ Control to move** and then click the control. That can be a track, group, return or master fader, any effect setting, a synth setting, or a VST3 knob you have put in Twinlane. Each has a **Lowest** and **Highest** in its own units. Lowest may be above Highest, which turns the shape over.
+- **What it moves:** Alt+click any control and choose **LFO**, or press **+ Control to move** and then click the control. That can be a track, group, return or master fader, any effect setting, a synth setting, or a VST3 knob you have put in Twinlane. Each has a **Lowest** and **Highest** in its own units. Lowest may be above Highest, which turns the shape over.
 - **Timing:** a length from 1/16 to 8 bars, any number of steps, or a free speed in Hz. It follows the master clock or one track's own clock, and restarts each pattern, on every note, or never. **Once** plays the shape one time per note, like an envelope you drew.
+- **The start, end and loop of a sample:** press **LFO** on the waveform in the Sound tab or in the sample editor. **Start and end together** and **The whole loop** move a window along the sample. White lines show where it is. A moving start counts for each new note; a moving end and loop also change the notes that sound, blended so they do not click. In the sample editor it works on the pads of a drum rack too. Alt+click a marker in the Sound tab to automate it instead. With slices on, each slice keeps its own edges.
 - A control you are holding wins over the LFO until you let go. An LFO wins over automation. A track's tempo is the one control an LFO cannot move. The shape runs while the song is stopped too, so sounds played by hand move with it.
 - Volume, effect and synth controls follow it every 32 or 64 samples; library synths every 128, about three milliseconds.
 
@@ -514,11 +533,67 @@ Press **Record** on the Sound tab.
   - **notes**: what you play on keys or pads is written in the note lane.
   - **twin**: the sound of the track is recorded in its twinlane as audio, whatever plays it: you, its notes or its code.
   - **input**: your audio input is recorded in its twinlane.
+  - **in+notes**: the same, and the notes of the guitar in it are written in the grid. See below.
 - Each loop is a new audio take, and Undo steps back through takes.
 - A pad that is sent to another track is recorded as audio on that track.
 - Moving any setting while it records writes automation. Alt+click it for its lane, MIDI learn, or to clear it.
 
 **hear in** lets you hear the input. It is off by default to avoid feedback.
+
+### A guitar, and its notes
+
+With **> in+notes** on a track's header (or **Rec: in+notes** on the Channel tab), playing your guitar records two things on one track: the sound in the twinlane, and the notes you played in the grid.
+
+- It needs [Mercy Suite](https://github.com/LuckyCanary/mercy-suite), a free plug-in that listens for the notes of a guitar, chords too. Twinlane finds it among your VST3 plug-ins. It listens in a process of its own, so nothing it does can stop the song.
+- The notes come when a take ends: when you stop, and at the end of every loop. The line at the bottom says when it is listening, and how many notes it wrote.
+- Each note is where you played it, not moved to the step, with how hard you picked it and how long it rang. Strings that ring together get a column each.
+- They are for the instrument that is selected, and take the place of the notes that were under the recording. Undo brings those back.
+- What it hears is your guitar as it comes in, before the effects, so any sound you play through is fine. Tune up first.
+- **Notes from a recording you already have:** right-click it in the twinlane > **Write its notes in the grid (guitar)**.
+- To hear only the guitar or only the notes, use **Play: twinlane** and **Play: notes** on the Channel tab.
+
+### Guitar as a keyboard
+
+**Guitar plays notes** on the **Channel** tab turns each note that you pick into a note on an instrument, right away: a sampler, drum rack, piano, synth or VST. It plays the instrument that is selected, or one that you choose under **Plays**.
+
+- With **Rec / edit** on it is recorded as from a keyboard: in the grid while the song plays, and a step at a time while it is stopped.
+- One note at a time. It takes up to about 30 ms to be sure of a low note, less for high ones.
+- **Sensitivity** sets how softly you can pick.
+- Switch it off when you do not use it: then nothing listens, and it takes no CPU.
+
+For chords, and for the notes of a finished take, use **in+notes** above.
+
+### Guitar synth
+
+Your guitar plays a synth, live. Select the track, open the **Channel** tab and press **Guitar synth**. It gets a patch of its own and your input is heard on the track. With a microphone, use headphones.
+
+**Open guitar synth** (also under Windows) shows it step by step, from your guitar to the speakers: what comes in, the note it hears, its voices, the tone and the mix, each with a few settings in plain words. **Try it** at the bottom is a short lesson. **Set it for me** listens to your hum for two seconds and sets the sensitivity. Everything there is a setting of the patch itself; **Open the patch** shows all of it.
+
+- **Bypass** leaves only your clean guitar, straight away. Every setting is kept.
+- **Clean / synth** goes from the clean guitar to the synth, with both at full in the middle. Alt+click to automate it.
+- **Patch** has new ones and the synths of your song:
+  - *Guitar lead, sub, harmony*: PLLs, oscillators that lock on to the sound of the string, at the same pitch, octaves below, or with a fifth and an octave.
+  - *Guitar growl*: a slow, loose PLL that slips, chases and growls.
+  - *Guitar slide, pad*, and any other synth: take the note, its bends and how hard you pick.
+- **Sensitivity**: how softly you can pick and still start a note.
+- The button shows the note that it hears. It follows one note at a time. Damp the other strings; chords confuse it, except in patches made from **Audio in** alone, such as Guitar filter.
+
+**To record it**, press **Rec: in+notes**, then Rec / edit and Play. The clean guitar goes into the twinlane, and Mercy Suite writes your notes in the grid for that patch. Then choose what plays it back:
+
+- **Replay: guitar**: the recorded guitar plays the synth again, bends and all, so you can change the patch or bypass it afterwards. The notes in the grid are not heard a second time.
+- **Replay: notes**: the notes in the grid play the patch. Move them, change them, or send them to another track. PLL patches still listen to the recording for their sound.
+
+**The PLL module** (`pll` in Text) can be used in any patch:
+
+| | |
+|---|---|
+| In | what it chases, usually `audio` |
+| Pitch | where it starts looking. `keys` keeps it close to your note; empty lets it wander |
+| Ratio | its pitch against yours, from a quarter to eight times, with thirds, fourths and fifths |
+| Speed, Damping | how fast it catches up, and how much it swings past. Slow and little damping: swoops and wobbles |
+| Range | how far from its start it may go |
+| Detector | Edge locks firmly. XOR is rougher and locks on to overtones too |
+| Gives | `.out`, `.lock` (how well it holds), `.pitch`, `.error` (its struggle, good for a filter) |
 
 ## Keys
 
@@ -558,6 +633,41 @@ Each note has four fields: note, instrument, volume (00-7F), delay (00-FF of a l
 | B00 | Play backwards |
 
 Right-click a trigger lane for "Type pattern as text" (`x..xX.or`), bounce to audio, slices and note columns. For audio clips see Editing audio in the twinlane. Drop audio files on a twinlane or on the sampler.
+
+## Pattern text
+
+**Text**, under the grid (also under Windows), opens the pattern as text. What you type is on the grid a moment later, and what you change on the grid is in the text. It shows every channel, or with **Only this channel** the one you are on.
+
+```
+[1 Drums]
+kick   x... x..x ..x. x...
+snare  .... X... .... X..o
+closedhat every 2 vel 60-100 fill last
+[4 Bass]
+notes  C2 - . C2 | Eb2 - - .
+[5 Keys]
+notes  Cm7 - - - - - - -  Fm9 - - - - - - -
+```
+
+- **[4 Bass]** begins a channel. The number counts.
+- **Drums:** the name of a pad, or of a drum when a drum plug-in such as DrumGizmo plays the channel, then its steps. `x` is a hit, `X` loud, `o` soft, `1` to `9` set how loud, `.` is nothing. A pitch works the same way: `C3 x..x`.
+- **Notes:** one word for each step. `C4`, `F#2`, `Eb3@80` with a velocity, `C4+E4+G4` together, or a chord by name: `Cm7`, `F4maj7`, `Gsus4`, `Adom7`. `-` holds the note, `.` is a rest.
+- Spaces and `|` are only there to read by. A line shorter than the pattern begins again until it is full.
+- **Rules** work out the steps: `every 4`, `euclid 5 16`, `random` (with a key for notes: `random C minor every 2`). After them `vel 60-100`, `chance 70`, `shift 2`, `octave 2-4` and `fill last`. **Roll again** gives another. They write ordinary notes: once you change those on the grid, or go to another pattern and back, the text shows the notes.
+- A mistake is underlined and explained at the bottom. That channel plays on as it was.
+- Late notes, slides, pan and the other step settings stay with every step whose text you do not change. What you type in one go is one Undo.
+
+## MIDI files
+
+Drop a `.mid` file on a channel, from the Files tab or from Windows, or use **File > Import MIDI onto this channel**.
+
+- **Tempo:** the song takes the file's BPM. If the file changes tempo, it is the first one; the notes stay on their beats either way. Inside a DAW the tempo is the DAW's, and the line at the bottom says what to set.
+- **Notes** start at the first step of the pattern you are on, in place of that channel's notes, with their exact timing, length and velocity. Chords and drums get columns side by side.
+- **Long files** go on through the patterns that follow. Where there are none, or one repeats, new ones are made, and Song is switched on. Drop the bass on the next channel afterwards and it uses the same patterns.
+- **Drums** go to the DrumGizmo plug-in or another drum plug-in in the song, with the numbers in the file, so DrumGizmo's own midimap decides which drum plays. A drum rack plays them on the pads with those names: kick on Kick, closed hat on Closed hat. With neither, you get the built-in drum rack.
+- **Several parts:** choose a channel for each, all on one channel, or only one of them. Several files at once work the same way.
+
+The channel goes onto the song's own clock, so that it stays with the rest. One Undo takes everything back, tempo included.
 
 ## Sheet music
 **File > Sheet music** shows what your note lanes play as sheet music, and makes files of it for other musicians.
@@ -653,11 +763,11 @@ The Twinlane program can use VST3 plug-ins from other makers, and the older VST2
 
 ## Roadmap
 
-1. Time-stretch for twinlanes, and pitch tracking so a guitar can play the synth.
+1. The guitar synth: several strings at once, and rough notes in the grid while you still play.
 
 ## Code
 
-`Model.h` song data, `Engine` audio thread, `Effects` lane effects, `Synth` the modular synth, `SynthText` its text form, `Kits` the piano and starter drums, `ProjectIO` files and export, `Processor` plugin and recording, `Code` the link to SuperCollider and `SuperCollider/` its built-in engine and start-up script, `Editor`, `SynthView`, `Rack`, `Pads`, `Browser`, `CodeView` and `Scopes` interface, `Tests` timing tests (`-DTWINLANE_TESTS=ON`; `--code` plays real SuperCollider code).
+`Model.h` song data, `Guitar` the notes of a recorded guitar, `Engine` audio thread, `Effects` lane effects, `Synth` the modular synth, `SynthText` its text form, `Kits` the piano and starter drums, `ProjectIO` files and export, `Processor` plugin and recording, `Code` the link to SuperCollider and `SuperCollider/` its built-in engine and start-up script, `Editor`, `SynthView`, `Rack`, `Pads`, `Browser`, `CodeView` and `Scopes` interface, `Tests` timing tests (`-DTWINLANE_TESTS=ON`; `--code` plays real SuperCollider code).
 
 JUCE is AGPLv3 or commercial, and SuperCollider's engine is GPLv3 or later. If you give the built program to anyone else, it has to come with its source under those terms. libsndfile, also built in, is LGPL.
 

@@ -6,14 +6,15 @@ using namespace tl; using juce::String; using juce::Rectangle; using juce::Colou
 // ---------------------------------------------------------------- clips on the twinlanes: choosing, moving and changing them with the mouse and the keys
 std::vector<PatternView::Placed> PatternView::chosen() const
 {
-    std::vector<Placed> v; if (! clipsOn.empty()) for (int t : p.song().layout) for (auto& c : p.pattern().tracks[(size_t) t].clips) if (clipsOn.count (c.id)) v.push_back ({ t, c }); return v;
+    std::vector<Placed> v; if (everywhere() && ! everyIn.empty() && ! everyIn.count (p.patternIndex())) return v; if (! clipsOn.empty()) for (int t : p.song().layout) if (! everywhere() || t == everyTrack) for (auto& c : p.pattern().tracks[(size_t) t].clips) if (clipsOn.count (c.id)) v.push_back ({ t, c }); return v;
 }
+void PatternView::chooseEverywhere (int t) { everyIn.clear(); if (SongBar::blocks (p) > 1) { for (int i : SongBar::targets (p)) everyIn.insert (p.song().order[(size_t) i]); everyIn.insert (p.patternIndex()); } /* several patterns chosen in the song: only those */ clipsOn = clipsEverywhere (p.song(), t, nullptr, everyIn); keepEverywhere (t); twinFocus = true; anchorLine = -1; repaint(); }
 // Lays clips over what is there, after taking others away.
 void PatternView::put (const std::vector<Placed>& in, const std::set<int>& away)
 {
     p.editPattern ([&] (Pattern& q) { takeClips (q, away); for (auto& c : in) q.tracks[(size_t) c.track].overlay (c.clip); });
 }
-void PatternView::changeChosen (const std::function<void (Clip&, int)>& f, bool undoable) { p.editPattern ([&] (Pattern& q) { changeClips (q, clipsOn, f); }, undoable); }
+void PatternView::changeChosen (const std::function<void (Clip&, int)>& f, bool undoable) { if (everywhere()) p.edit ([&] (Song& s) { changeEverywhere (s, clipsOn, everyTrack, f, everyIn); }, undoable); else p.editPattern ([&] (Pattern& q) { changeClips (q, clipsOn, f); }, undoable); }
 
 int PatternView::gripAt (juce::Point<int> q, int t, int& index) const
 {
@@ -40,6 +41,7 @@ bool PatternView::clipDown (const juce::MouseEvent& e, int t, double at)
 {
     int i = -1; grip = gripAt (e.getPosition(), t, i); dragMoved = dropOnUp = dragCopy = false; aloneOnUp = 0; dragGrab = at; bandTo = e.getPosition(); const bool more = e.mods.isShiftDown(), ctrl = e.mods.isCommandDown();
     if (i < 0) { if (! more && ! ctrl) clipsOn.clear(); grip = gBand; held.clear(); shown.clear(); return true; }
+    if (locked()) { chooseEverywhere (t); grip = gMove; dragCopy = ctrl; held = chosen(); shown = held; return true; }
     const int id = p.pattern().tracks[(size_t) t].clips[(size_t) i].id; const bool was = clipsOn.count (id) > 0;
     if (grip != gMove) { if (! was) clipsOn = { id }; }
     else if (more || ctrl) { if (was) dropOnUp = true; clipsOn.insert (id); dragCopy = ctrl; }
@@ -60,7 +62,7 @@ void PatternView::clipDrag (const juce::MouseEvent& e)
     {
         const auto& order = p.song().layout; int t = dragTrack; zoneAt ({ e.x, headH + 1 }, t); int over = p.song().posOf (t) - p.song().posOf (dragTrack), low = 1 << 20, high = 0; double first = 1.0e9, last = 0;
         for (auto& x : held) { const int k = p.song().posOf (x.track); low = std::min (low, k); high = std::max (high, k); first = std::min (first, x.clip.startLine); last = std::max (last, x.clip.startLine); }
-        over = juce::jlimit (-low, (int) order.size() - 1 - high, over); double by = snap (first + at - dragGrab) - first; if (! free && std::abs (at - dragGrab) < 0.5) by = 0; by = juce::jlimit (-first, std::max (-first, lines - 0.25 - last), by);
+        over = juce::jlimit (-low, (int) order.size() - 1 - high, over); double by = snap (first + at - dragGrab) - first; if ((! free && std::abs (at - dragGrab) < 0.5) || (locked() && over != 0)) by = 0; /* locked, another channel does not mean another time */ by = juce::jlimit (-first, std::max (-first, lines - 0.25 - last), by);
         for (auto& x : shown) { const int to = order[(size_t) (p.song().posOf (x.track) + over)]; clipToTrack (x.clip, p.song(), x.track, to); x.track = to; moveClip (x.clip, x.clip.startLine + by); }
     }
     else if (grip == gStart) cutStart (c, snap (at)); else if (grip == gEnd) cutEnd (c, snap (at)); else if (grip == gStretch) stretchClip (c, std::max (c.startLine + 0.25, snap (at)));
@@ -71,7 +73,8 @@ void PatternView::clipUp()
 {
     const auto was = std::exchange (held, {}); auto now = std::exchange (shown, {}); const int g = grip; grip = gBand; repaint();
     if (g == gBand || was.empty()) return; if (! dragMoved) { if (aloneOnUp > 0) clipsOn = { aloneOnUp }; if (dropOnUp && ! was.empty()) { int i = -1; if (gripAt (bandTo, dragTrack, i); i >= 0) clipsOn.erase (p.pattern().tracks[(size_t) dragTrack].clips[(size_t) i].id); } return; }
-    std::set<int> away; if (! (dragCopy && g == gMove)) for (auto& x : was) away.insert (x.clip.id); else for (auto& x : now) x.clip.id = newClipId(); clipsOn.clear(); for (auto& x : now) clipsOn.insert (x.clip.id); put (now, away);
+    if (g == gMove && everywhere()) { const int to = now[0].track; const double by = now[0].clip.startLine - was[0].clip.startLine; p.edit ([&] (Song& s) { moveEverywhere (s, clipsOn, everyTrack, to, by, dragCopy, everyIn); }); keepEverywhere (to); if (to != p.ui.track) p.selectTrack (to); return; }
+    std::set<int> away; if (! (dragCopy && g == gMove)) for (auto& x : was) away.insert (x.clip.id); else for (auto& x : now) x.clip.id = newClipId(); clipsOn.clear(); for (auto& x : now) clipsOn.insert (x.clip.id); const int to = now[0].track; put (now, away); if (g == gMove && to != p.ui.track) p.selectTrack (to); // the settings and buttons below follow it
 }
 
 void PatternView::drawClips (juce::Graphics& g, int t, Lay l)
@@ -118,7 +121,8 @@ void PatternView::doubleClips()
     const auto v = chosen(); if (v.empty()) return; double first = 1.0e9, last = 0; for (auto& x : v) { first = std::min (first, x.clip.startLine); last = std::max (last, x.clip.endLine()); } const double by = std::max (1.0, std::ceil (last - first - 0.02));
     std::vector<Placed> in; std::set<int> on; for (auto x : v) { if (x.clip.startLine + by >= p.pattern().lines) continue; moveClip (x.clip, x.clip.startLine + by); x.clip.id = newClipId(); on.insert (x.clip.id); in.push_back (x); } if (in.empty()) return tell ("No room", "The copy would begin after the end of the pattern. Make the pattern longer, or paste it into the next one."); clipsOn = on; put (in, {});
 }
-void PatternView::dropClips() { const auto ids = std::exchange (clipsOn, {}); p.editPattern ([&] (Pattern& q) { takeClips (q, ids); }); }
+String PatternView::everyPatternsText() const { return everyIn.empty() ? String ("In all patterns") : "In " + String ((int) everyIn.size()) + " patterns"; }
+void PatternView::dropClips() { const int all = everywhereOn(); const auto ids = std::exchange (clipsOn, {}); if (all >= 0) return p.edit ([&] (Song& s) { takeEverywhere (s, ids, all, everyIn); }); p.editPattern ([&] (Pattern& q) { takeClips (q, ids); }); }
 void PatternView::splitClips (double at)
 {
     std::vector<Placed> in; std::set<int> away; for (auto& x : chosen()) { Clip a, b; if (! splitClip (x.clip, at, a, b)) continue; b.id = newClipId(); away.insert (x.clip.id); in.push_back ({ x.track, a }); in.push_back ({ x.track, b }); clipsOn.erase (x.clip.id); clipsOn.insert (b.id); } if (! in.empty()) put (in, away);
@@ -126,6 +130,7 @@ void PatternView::splitClips (double at)
 void PatternView::nudgeClips (double lines, int tracks)
 {
     const auto v = chosen(); const auto& order = p.song().layout; std::vector<Placed> in; std::set<int> away;
+    if (everywhere()) { const int k = p.song().posOf (everyTrack) + tracks; if (k < 0 || k >= (int) order.size()) return; const int to = order[(size_t) k]; p.edit ([&] (Song& s) { moveEverywhere (s, clipsOn, everyTrack, to, lines, false, everyIn); }); keepEverywhere (to); if (tracks != 0) p.selectTrack (to); return; }
     for (auto x : v) { const double to = x.clip.startLine + lines; const int k = p.song().posOf (x.track) + tracks; if (to < -1.0e-6 || to >= p.pattern().lines || k < 0 || k >= (int) order.size()) return; clipToTrack (x.clip, p.song(), x.track, order[(size_t) k]); x.track = order[(size_t) k]; moveClip (x.clip, std::max (0.0, to)); away.insert (x.clip.id); in.push_back (x); } put (in, away); if (tracks != 0 && ! in.empty()) p.selectTrack (in[0].track);
 }
 bool PatternView::clipKey (int code, juce::ModifierKeys m)
@@ -162,10 +167,10 @@ void PatternView::clipMenu (int t, double at)
         m.addItem ("Reverse   R", [this] { clipKey ('R', {}); }); m.addItem ("Normalise", [this] { changeChosen ([] (Clip& c, int) { levelClip (c, 0.98f); }); });
         PopupMenu fit; const int lpb = p.song().lpb, lines = p.pattern().lines; for (int beats : { 1, 2, 4, 8, 16, 32 }) if (beats * lpb <= std::max (lines, 64)) fit.addItem (String (beats) + (beats == 1 ? " beat" : " beats"), [this, beats, lpb] { changeChosen ([=] (Clip& c, int) { stretchClip (c, c.startLine + beats * lpb); }); }); fit.addItem ("To the end of the pattern", [this, lines] { changeChosen ([=] (Clip& c, int) { stretchClip (c, lines); }); }); fit.addSeparator(); fit.addItem ("Back to the speed it was recorded at", [this] { changeChosen ([this] (Clip& c, int k) { setClipSpeed (c, p.song(), k, 1); }); }); m.addSubMenu ("Stretch to", fit);
         PopupMenu loops; for (int n : { 2, 4, 8 }) loops.addItem (String (n) + " times", [this, n] { const auto all = chosen(); double a = 1.0e9, b = 0; for (auto& x : all) { a = std::min (a, x.clip.startLine); b = std::max (b, x.clip.endLine()); } const double by = std::max (1.0, std::ceil (b - a - 0.02)); std::vector<Placed> in; for (int k = 1; k < n; ++k) for (auto x : all) { if (x.clip.startLine + by * k >= p.pattern().lines) continue; moveClip (x.clip, x.clip.startLine + by * k); x.clip.id = newClipId(); clipsOn.insert (x.clip.id); in.push_back (x); } if (! in.empty()) put (in, {}); }); m.addSubMenu ("Repeat", loops); m.addSeparator();
-        m.addItem ("Send to sampler", [this, keep] { for (auto& x : keep) p.addInstrument (makeInstrument (clipSample (x.clip))); }); m.addItem ("Save as a sound file...", [this, c = v[0].clip] { static std::unique_ptr<juce::FileChooser> f; f = std::make_unique<juce::FileChooser> ("Save the clip", juce::File::getSpecialLocation (juce::File::userMusicDirectory).getChildFile (juce::File::createLegalFileName (c.sample->name) + ".wav"), "*.wav"); f->launchAsync (juce::FileBrowserComponent::saveMode | juce::FileBrowserComponent::warnAboutOverwriting | juce::FileBrowserComponent::canSelectFiles, [c] (const juce::FileChooser& q) { if (const auto file = q.getResult(); file != juce::File()) { const auto s = clipSample (c); if (! writeWav (file.withFileExtension ("wav"), s->audio, s->rate)) tell ("Could not save", file.getFullPathName()); } }); }); m.addSeparator();
+        m.addItem (p.listening() > 0 ? "Write its notes in the grid (listening...)" : "Write its notes in the grid (guitar)", [this, keep] { std::vector<SamplePtr> s; for (auto& x : keep) if (std::find (s.begin(), s.end(), x.clip.sample) == s.end()) s.push_back (x.clip.sample); if (! p.findNotes (s, p.engine.currentInst)) tell ("This needs Mercy Suite", "It is a free plug-in that hears the notes in a guitar recording. Install it, then choose Effects > Add effect > VST3 plug-ins > Look for new plug-ins."); }); m.addItem ("Send to sampler", [this, keep] { for (auto& x : keep) p.addInstrument (makeInstrument (clipSample (x.clip))); }); m.addItem ("Save as a sound file...", [this, c = v[0].clip] { static std::unique_ptr<juce::FileChooser> f; f = std::make_unique<juce::FileChooser> ("Save the clip", juce::File::getSpecialLocation (juce::File::userMusicDirectory).getChildFile (juce::File::createLegalFileName (c.sample->name) + ".wav"), "*.wav"); f->launchAsync (juce::FileBrowserComponent::saveMode | juce::FileBrowserComponent::warnAboutOverwriting | juce::FileBrowserComponent::canSelectFiles, [c] (const juce::FileChooser& q) { if (const auto file = q.getResult(); file != juce::File()) { const auto s = clipSample (c); if (! writeWav (file.withFileExtension ("wav"), s->audio, s->rate)) tell ("Could not save", file.getFullPathName()); } }); }); m.addSeparator();
     }
     else { m.addItem ("Paste   Ctrl+V", ! board.empty(), false, [this, line] { pasteClips (std::floor (line)); }); m.addItem ("Select all", ! p.pattern().tracks[(size_t) t].clips.empty(), false, [this, t] { p.selectTrack (t); clipKey ('A', juce::ModifierKeys::commandModifier); }); m.addSeparator(); }
-    PopupMenu time; addTimeItems (time, t); m.addSubMenu ("Time", time); m.addItem ("Clear twinlane", ! p.pattern().tracks[(size_t) t].clips.empty(), false, [this, t] { clipsOn.clear(); p.editTrack (t, [] (PatternTrack& x, int) { x.clips.clear(); }); }); m.addItem ("Record into the twinlane, not the note lane", true, p.engine.armed[(size_t) t], [this, t] { p.setArmed (t, ! p.engine.armed[(size_t) t]); }); m.showMenuAsync (PopupMenu::Options());
+    PopupMenu time; addTimeItems (time, t); m.addSubMenu ("Time", time); m.addItem ("Clear twinlane", ! p.pattern().tracks[(size_t) t].clips.empty(), false, [this, t] { clipsOn.clear(); p.editTrack (t, [] (PatternTrack& x, int) { x.clips.clear(); }); }); m.addItem ("Record into the twinlane, not the note lane", true, p.engine.armed[(size_t) t], [this, t] { p.setArmed (t, ! p.engine.armed[(size_t) t]); }); m.addItem ("Record a guitar into the twinlane, and its notes into the grid", true, p.engine.armed[(size_t) t] && p.song().tracks[(size_t) t].recordsNotes(), [this, t] { const bool on = p.engine.armed[(size_t) t] && p.song().tracks[(size_t) t].recordsNotes(); p.recordGuitar (t, ! on); }); m.showMenuAsync (PopupMenu::Options());
 }
 
 // ---------------------------------------------------------------- the settings of the chosen clips, along the bottom
@@ -195,6 +200,6 @@ void ClipView::resized()
 }
 void ClipView::paint (juce::Graphics& g)
 {
-    g.fillAll (col::panel); const auto v = view.chosenClips(); if (v.empty()) return; const auto& c = v[0].clip; const auto& tr = p.song().tracks[(size_t) v[0].track]; auto r = getLocalBounds().reduced (10, 4).removeFromLeft (112); g.setFont (sans (12)); g.setColour (col::dim); g.drawText (v.size() > 1 ? String ((int) v.size()) + " clips" : "Clip", r.removeFromTop (18), juce::Justification::centredLeft);
+    g.fillAll (col::panel); const auto v = view.chosenClips(); if (v.empty()) return; const auto& c = v[0].clip; const auto& tr = p.song().tracks[(size_t) v[0].track]; auto r = getLocalBounds().reduced (10, 4).removeFromLeft (112); g.setFont (sans (12)); g.setColour (col::dim); g.drawText (view.everywhere() ? view.everyPatternsText() : v.size() > 1 ? String ((int) v.size()) + " clips" : "Clip", r.removeFromTop (18), juce::Justification::centredLeft);
     g.setFont (sans (14, true)); g.setColour (juce::Colours::white); g.drawFittedText (c.sample->name, r.removeFromTop (28), juce::Justification::centredLeft, 2, 0.75f); g.setFont (sans (12)); g.setColour (col::dim); g.drawFittedText (String (c.length / c.sample->rate, 2) + " s, " + (tr.twinStay ? "stays the same" : "follows tempo") + (tr.twinOwn ? ", " + String (tr.twinNum) + ":" + String (tr.twinDen) : String()), r.removeFromTop (18), juce::Justification::centredLeft, 1, 0.65f);
 }

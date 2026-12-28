@@ -3,6 +3,7 @@
 #include "Code.h"
 #include "Patch.h"
 #include "Engine.h"
+#include "Guitar.h"
 #include "Plugins.h"
 #include "ProjectIO.h"
 #include "SynthLibrary.h"
@@ -24,6 +25,7 @@ public:
     // ---- song editing (message thread) ----
     const tl::Song& song() const { return model; }
     void edit (const std::function<void (tl::Song&)>&, bool undoable = true); void removeColumn (int track, int column, bool undoable), tidyColumns(); std::array<tl::ColumnCount, tl::kTracks> hadNotes {}; std::array<std::array<bool, tl::kCols>, tl::kTracks> emptied {}; const void* tidied = nullptr; int tidiedSong = -1; std::pair<int, int> wiped { -1, -1 }; /* columns whose last note went close by themselves */
+    void recordGuitar (int track, bool on); bool findNotes (std::vector<tl::SamplePtr>, int inst, int patch = -1); int listening() const { return ear.waiting(); } juce::String earSays; juce::uint32 earSaid = 0; // the notes of a recorded guitar, into the grid beside it. False: it needs Mercy Suite
     void editPattern (const std::function<void (tl::Pattern&)>&, bool undoable = true);
     void editTrack (int track, const std::function<void (tl::PatternTrack&, int lines)>&, bool undoable = true);
     void editInstrument (int index, const std::function<void (tl::Instrument&)>&, bool undoable = true);
@@ -43,13 +45,13 @@ public:
     void setParam (int track, int key, float value);
     float getParam (int track, int key) const;
     struct KeyInfo { bool exists; juce::String name; float reset; };
-    KeyInfo keyInfo (int track, int key) const; bool shown (int busKey, float& now) const; bool lfoAt (int track, int key, float& now) const; // does an LFO drive it, and where has it put it
+    KeyInfo keyInfo (int track, int key) const; double pointNow (int key) const; /* where automation and the LFOs have a sample's start, end or loop just now; less than 0: where it was put */ enum { pntStart, pntEnd, pntBoth, pntLoopStart, pntLoopEnd, pntLoop }; bool pointsMoved (int lfo, int inst, int pad, int what) const; void movePoints (int lfo, int inst, int pad, int what); std::function<void()> openLfo, openSound; bool shown (int busKey, float& now) const; bool lfoAt (int track, int key, float& now) const; // does an LFO drive it, and where has it put it
     juce::String keyText (int key, float value) const;
     int  addEffect (int track, int chain, int type, int at = -1, bool undoable = true); // returns the slot id
     void removeEffect (int id);
     void editSynth (int inst, const std::function<void (tl::SynthPatch&)>&, bool undoable = true);
     void removeModule (int inst, int module);
-    void removeInstrument (int inst);
+    void removeInstrument (int inst); void replaceInstrument (int slot, tl::InstPtr); // the notes stay, and play the new one
     int  addTrack (int position); void duplicateTrack (int track); void removeTrack (int track); void moveTrack (int track, int by);
     void setGroups (std::vector<int> tracks, int group); // -2: a new one
     void setGroup (int track, int group, bool undoable = true);        // -1 takes it out; a group that does not exist yet is made
@@ -106,7 +108,7 @@ public:
     int songsOpened = 0; // counts up with each song, so windows know to look again
     std::shared_ptr<int> living = std::make_shared<int> (0); // gone once the program closes, for calls that come later
     int lfoSel = 0, linkLfo = -1;                // the LFO shown, and the one waiting for a control to move
-    int newLfo(); void addLfoTarget (int lfo, int track, int key); juce::String whereIs (int track, int key) const; // whereIs: the name of the lane or chain a control is on
+    int newLfo (const juce::String& shape = {}); void addLfoTarget (int lfo, int track, int key); juce::String whereIs (int track, int key) const; // whereIs: the name of the lane or chain a control is on
     int learnTrack = -2, learnParam = 0;         // waiting for a MIDI controller
 
     tl::Engine engine;
@@ -142,7 +144,7 @@ private:
     std::array<Keyboard, 8> boards; bool boardsOn = false; std::unique_ptr<juce::AudioDeviceManager> ownMidi; std::atomic<juce::uint32> hostMidiAt { 0 }; std::atomic<int> hostNote { -1 }; juce::MidiDeviceListConnection plugged; void findKeyboards(); void routeKeyboards(); juce::AudioDeviceManager* devices() const;
     void timerCallback() override;
     void publish();
-    void commitTakes(); void pollRecorder(); void finishRecording(); void eraseCurves (tl::Song&, const std::function<bool (int)>&);
+    void commitTakes(); void writeNotes(); void pollRecorder(); void finishRecording(); void eraseCurves (tl::Song&, const std::function<bool (int)>&);
     void recordNote (const tl::NoteEvent&); void stepNote (const tl::NoteEvent&); void addColumn (int track); std::set<int> chordKeys; // the notes of a chord still held
     void writeAutomation(); void codeReady(); void codeTick(); std::set<std::pair<int, int>> wanted; bool codeTried = false; std::vector<tl::InstPtr> codeInsts;
     void feedLibrary(); std::shared_ptr<tl::LibraryHost> library;
@@ -152,6 +154,7 @@ private:
     tl::Song model;
     std::vector<tl::Song> undos, redos;
     juce::CriticalSection stateLock; tl::SongPtr published;
+    tl::GuitarEar ear;
     struct Touch { bool down = false; double line = -1; juce::uint32 ccUntil = 0; };
     std::map<std::pair<int, int>, Touch> touches; // by track and automation number
     juce::AudioBuffer<float> inputCopy;

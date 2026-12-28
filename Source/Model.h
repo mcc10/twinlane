@@ -14,7 +14,7 @@ namespace tl
 constexpr int kTracks = 32, kMaster = kTracks, kCodeChannels = kTracks + 1, kCols = 8, kMaxInst = 64, kSliceBase = 36;
 constexpr int kEmpty = -1, kOff = -2;
 
-enum Param { pVolume, pPan, pCutoff, pReso, pPitch, pStart, pTempo, pWidth, pSurround, pCode, kParams }; // the lane strip; saved by number
+enum Param { pVolume, pPan, pCutoff, pReso, pPitch, pStart, pTempo, pWidth, pSurround, pCode, pGuitar, kParams }; // the lane strip; saved by number
 // Everything that can be automated has one number: a strip knob is its Param, and
 // knob k of effect slot id is 1000 + id * 8 + k.
 constexpr int kMix = 7;
@@ -32,12 +32,12 @@ inline int fxKnobOf (int key) { return (key - 1000) % 8; }
 
 inline const char* paramName (int p)
 {
-    static const char* n[] = { "Volume", "Pan", "Cutoff", "Reso", "Pitch", "Start", "Tempo", "Width", "Surround", "Code" };
+    static const char* n[] = { "Volume", "Pan", "Cutoff", "Reso", "Pitch", "Start", "Tempo", "Width", "Surround", "Code", "Guitar synth" };
     return n[p];
 }
 inline float paramDefault (int p)
 {
-    static const float d[] = { 0.8f, 0.5f, 1.0f, 0.0f, 0.5f, 0.0f, 0.5f, 0.5f, 0.0f, 0.8f };
+    static const float d[] = { 0.8f, 0.5f, 1.0f, 0.0f, 0.5f, 0.0f, 0.5f, 0.5f, 0.0f, 0.8f, 0.5f };
     return d[p];
 }
 
@@ -60,6 +60,7 @@ inline juce::String paramText (int p, float v)
         case pPitch:  return juce::String ((v - 0.5f) * 48.0f, 1) + " st";
         case pWidth: return v < 0.005f ? juce::String ("Mono") : juce::String (juce::roundToInt (v * 200)) + "%";
         case pSurround: return v < 0.005f ? juce::String ("Front") : v > 0.995f ? juce::String ("Behind") : juce::String (juce::roundToInt (v * 100)) + "%";
+        case pGuitar: return v < 0.005f ? juce::String ("clean") : v > 0.995f ? juce::String ("synth") : juce::String (juce::roundToInt (v * 100)) + "% synth";
         case pTempo:  return "x" + juce::String (tempoScale (v), 2);
         default:      return juce::String (juce::roundToInt (v * 100)) + "%";
     }
@@ -275,7 +276,7 @@ struct Pattern
 using PatternPtr = std::shared_ptr<const Pattern>;
 
 // ---- Modular synth patch (see Synth.h) ----
-enum ModType { mKeys, mOut, mOsc, mNoise, mAudioIn, mString, mMixer, mFilter, mShaper, mRing, mEnv, mLfo, mVca, kModTypes }; // saved by number
+enum ModType { mKeys, mOut, mOsc, mNoise, mAudioIn, mString, mMixer, mFilter, mShaper, mRing, mEnv, mLfo, mVca, mPll, kModTypes }; // saved by number
 constexpr int kMaxModules = 24;
 struct SynthModule { int type = 0, id = 0; std::array<float, 6> v {}; int num = 0; };   // id 0..23, fixed for the module's life
 struct SynthCable { int from = 0, out = 0, to = 0, in = 0; float amount = 1; }; // up to 4 cables add up at an input
@@ -368,6 +369,20 @@ struct Instrument
 };
 using InstPtr = std::shared_ptr<const Instrument>;
 
+// The places in a sample, as controls like any other: where it starts and ends and where its loop does, for a sample instrument (which: 0 start, 1 end,
+// 2 loop start, 3 loop end) and for the pads of a rack (0 and 1). Numbered among the instrument's settings.
+constexpr int kPointMod = 31;
+inline int pointKey (int inst, int which) { return synKey (inst, kPointMod, which); }
+inline int padPointKey (int inst, int pad, int which) { return synKey (inst, pad / 4, pad % 4 * 2 + which); }
+struct Points { int inst = -1, pad = -1, which = 0; explicit operator bool() const { return inst >= 0; } };
+inline Points pointsOf (const std::vector<InstPtr>& all, int key)
+{
+    if (! isSynKey (key)) return {}; const int i = synInst (key), m = synMod (key), k = synKnob (key); if (i >= (int) all.size() || ! all[(size_t) i]) return {}; const auto& x = *all[(size_t) i];
+    if (x.rack) { const int pad = m * 4 + k / 2; return m < kPads / 4 && x.rack->pads[(size_t) pad].sample ? Points { i, pad, k % 2 } : Points(); }
+    return m == kPointMod && k < 4 && x.sample && ! x.synth && ! x.lib && ! x.plugin && ! x.zones ? Points { i, -1, k } : Points();
+}
+inline double pointAt (const Instrument& x, const Points& q) { if (q.pad >= 0) { const auto& p = x.rack->pads[(size_t) q.pad]; return q.which ? p.end : p.start; } return q.which == 0 ? x.start : q.which == 1 ? x.end : q.which == 2 ? x.loopStart : x.loopEnd; }
+
 // ---- Effect chains: a lane has a main chain and two parallel paths; four returns are shared by all lanes.
 enum FxType { fxDrive, fxCrush, fxFilter, fxEq, fxComp, fxChop, fxChorus, fxPhaser, fxDelay, fxReverb, fxCab, fxSend, fxReturn, fxEq10, fxPlugin, fxStereo, fxTune, fxLimit, fxMax,
               fxAmp, fxFuzz, fxWah, fxOctaver, fxRotary, fxVibe, fxSpring, fxPlate, fxHall, fxShimmer, fxTape, fxGate, fxPunch, fxBands, fxFlanger, fxHarmony, fxAnalog, fxShift, /* from Faust/make.py, in its order */ kFxTypes }; // saved by number, so add new ones at the end
@@ -449,6 +464,12 @@ struct Track
     int group = -1;
     bool recordOwnOutput = false;   // audio lane records: false = input, true = this track's triggers
     bool recordCode = false;        // or only its SuperCollider code
+    bool recordNotes = false;       // with the input: also write down the notes of the guitar in it (see Guitar.h)
+    bool recordsNotes() const { return recordNotes && ! recordOwnOutput && ! recordCode; }
+    // The guitar synth: the input that is heard here, and the guitar in the twinlane, play an instrument (a patch of modules). How much of it: pGuitar.
+    // bypass: only the clean guitar. byNotes: the recording is left clean, and the notes in the grid play the patch.
+    struct GuitarSynth { bool on = false, bypass = false, byNotes = false; int inst = -1; float sense = 0.5f;
+        bool live = false; int plays = -1; /* the notes that are picked play an instrument as from a keyboard: this one, or the selected one. Off, nothing listens */ } synth;
     struct Part { int as = 0, tuning = 0; juce::String strings; } part; // how it is written in sheet music (see Score.h); strings: a tuning of your own
     std::array<FxChain, kPaths + 1> fx; // the last one is for its notes (kNoteChain)
     double ratio (double masterBpm) const { return ownBpm ? bpm / masterBpm : (double) num / den; }
@@ -574,6 +595,24 @@ struct Song
     }
     // Blocks are places in the song, sorted. The copies go in after the last of them; returns where, or -1 if the song is full.
     // With `fresh` each pattern is copied once, so 1 1 2 becomes 3 3 4.
+    // The song is a list of patterns. The same one several times in a row is one block that repeats.
+    struct Run { int at = 0, times = 1; int end() const { return at + times; } };
+    std::vector<Run> runs() const { std::vector<Run> v; for (int i = 0; i < (int) order.size(); ++i) { if (! v.empty() && order[(size_t) v.back().at] == order[(size_t) i]) ++v.back().times; else v.push_back ({ i, 1 }); } return v; }
+    // Has the chosen blocks (numbers in runs()) play so many times each. Returns where in the song a place is afterwards.
+    int repeatBlocks (const std::vector<int>& which, int times, int place = 0)
+    {
+        times = juce::jlimit (1, 99, times); const auto v = runs(); std::vector<int> to; int now = 0;
+        for (int k = 0; k < (int) v.size(); ++k) { const auto& r = v[(size_t) k]; const int n = std::find (which.begin(), which.end(), k) != which.end() ? times : r.times; if (place >= r.at && place < r.end()) now = (int) to.size() + std::min (n - 1, place - r.at); to.insert (to.end(), (size_t) n, order[(size_t) r.at]); }
+        if (to.empty() || to.size() > 999) return place; order = std::move (to); return now;
+    }
+    // Moves the chosen blocks one block earlier or later, repeats and all. 'place' as above; which: where they are now.
+    int moveBlocks (std::vector<int>& which, int by, int place = 0)
+    {
+        auto v = runs(); if (which.empty() || which.front() + by < 0 || which.back() + by >= (int) v.size()) return place;
+        auto one = [&] (int& k) { std::swap (v[(size_t) k], v[(size_t) (k + by)]); k += by; }; if (by < 0) for (auto& k : which) one (k); else for (auto k = which.rbegin(); k != which.rend(); ++k) one (*k);
+        std::vector<int> to, at; int now = place; for (auto& r : v) { at.push_back ((int) to.size()); if (place >= r.at && place < r.end()) now = (int) to.size() + place - r.at; to.insert (to.end(), (size_t) r.times, order[(size_t) r.at]); }
+        order = std::move (to); for (auto& k : which) k = at[(size_t) k]; return now; // two of the same that meet become one block
+    }
     int duplicateBlocks (const std::vector<int>& at, bool fresh)
     {
         if (at.empty() || order.size() + at.size() > 999) return -1;

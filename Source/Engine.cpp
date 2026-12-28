@@ -26,12 +26,12 @@ void Engine::prepare (double newRate, int block)
     {
         const juce::ScopedLock sl (buildLock);
         rate = newRate; block = std::max (block, 16);
-        for (auto& l : lfoState) { l.now.assign ((size_t) block / 32 + 2, l.value); l.depth.assign (l.now.size(), 0.0f); } work.setSize (2, block); post.setSize (2, block); for (auto& b : sends) { b.setSize (2, block); b.clear(); } for (auto& b : groupBus) { b.setSize (4, block); b.clear(); }
+        for (auto& l : lfoState) { l.now.assign ((size_t) block / 32 + 2, l.value); l.depth.assign (l.now.size(), 0.0f); } work.setSize (2, block); guitarIn.setSize (2, block); post.setSize (2, block); for (auto& b : sends) { b.setSize (2, block); b.clear(); } for (auto& b : groupBus) { b.setSize (4, block); b.clear(); }
         for (auto& t : tracks)
         {
             t.filter.rate = newRate; t.filter.reset(); t.space.prepare (newRate);
             for (auto& v : t.voices) v.active = false;
-            for (auto& v : t.synths) v.prepare (newRate);
+            for (auto& v : t.synths) v.prepare (newRate); t.guitar.prepare (newRate); t.ear.prepare (newRate); t.keyEar.prepare (newRate); t.pickedNote = -1;
             for (auto& x : t.tails) x.on = false;
         }
         for (auto& [id, d] : devices) { d->prepare (newRate); d->fresh = true; }
@@ -367,7 +367,7 @@ void Engine::process (juce::AudioBuffer<float>& out, const juce::AudioBuffer<flo
     }
     const int n = out.getNumSamples();
     out.clear();
-    if (work.getNumSamples() < n) { work.setSize (2, n); post.setSize (2, n); for (auto& b : sends) b.setSize (2, n); for (auto& b : groupBus) b.setSize (4, n); } // only if a host breaks its own block size promise
+    if (work.getNumSamples() < n) { work.setSize (2, n); guitarIn.setSize (2, n); post.setSize (2, n); for (auto& b : sends) b.setSize (2, n); for (auto& b : groupBus) b.setSize (4, n); } // only if a host breaks its own block size promise
     post.clear (0, n); for (auto& b : sends) b.clear (0, n); for (auto& b : groupBus) b.clear (0, n);
 
     inc = (host.valid ? host.bpm : song->bpm) / 60.0 * song->lpb / rate;
@@ -382,7 +382,7 @@ void Engine::process (juce::AudioBuffer<float>& out, const juce::AudioBuffer<flo
     for (int t = 0; t < kTracks; ++t)
     {
         auto& ts = tracks[(size_t) t]; const bool now = song->has (t); if (now == ts.used) continue; ts.used = now;
-        for (auto& v : ts.voices) v.active = false; for (auto& v : ts.synths) v.active = false; for (auto& x : ts.tails) x.on = false;
+        for (auto& v : ts.voices) v.active = false; for (auto& v : ts.synths) v.active = false; ts.guitar.active = false; for (auto& x : ts.tails) x.on = false;
         ts.filter.reset(); ts.space.reset(); ts.gL = -1; ts.last = {}; level[(size_t) t] = 0;
         if (! now) { endTake (t); ts.recActive = false; ts.numSplits = 0; }
         else if (playing) { const auto& tr = song->tracks[(size_t) t]; ts.local = ts.scan = (tr.sync ? free : absLines) * tr.ratio (master()); ts.twin = tr.twinOwn ? (tr.sync ? free : absLines) * tr.twinPart() : ts.local; ts.lap = (long) std::floor (ts.twin / song->patterns[(size_t) currentPattern()]->lines + 1.0e-9); ts.laps = 0; ts.skipLine = -1; }
@@ -542,7 +542,7 @@ void Engine::process (juce::AudioBuffer<float>& out, const juce::AudioBuffer<flo
 void Engine::segment (juce::AudioBuffer<float>& out, const juce::AudioBuffer<float>& in, const juce::MidiBuffer& midi, int pos, int n, double endsAt)
 {
     // First every track's events, then the sound: a drum rack may play its pads on other tracks.
-    readLive (midi, pos, n);
+    readLive (midi, in, pos, n);
     for (int t : song->layout) { gather (t, n, endsAt); noteEffects (t, n); arpeggiate (t, n); }
     for (int t : song->layout) routePads (t);
     for (int i = 0; i < numCodeHits;)
@@ -702,7 +702,7 @@ void Engine::fire (TrackState& ts, const Event& e, float startParam)
         Voice* v = &ts.voices[0]; for (auto& c : ts.voices) { if (! c.active) { v = &c; break; } if (c.age < v->age) v = &c; }
         *v = {}; v->pad = e.note; v->slot = e.inst; v->note = e.note; v->gain = p.level / 0.8f * (more ? more->level / 0.8f : 1.0f) * std::pow ((float) std::max (1, e.vol) / 127.0f, 1.5f); const double len = data->length();
         v->start = more ? 0 : p.start * len; v->end = std::max (v->start + 1, more ? len : p.end * len); v->attack = p.attack; v->release = p.release; v->loop = p.loop && p.mode != padOneShot ? loopForward : loopOff; v->oneShot = p.mode == padOneShot;
-        v->ls = v->start; v->le = v->end; v->looping = v->loop != loopOff && v->le - v->ls > 8; v->inc = std::pow (2.0, (p.pitch + (more ? more->pitch : 0) + e.step.bend) / 12.0);
+        v->ls = v->start; v->le = v->end; v->looping = v->loop != loopOff && v->le - v->ls > 8; v->from = e.inst; if (! more) { v->points = true; v->data = data.get(); v->inst = ip; placePoints (t, *v, *firePt, fireLine, true); } v->inc = std::pow (2.0, (p.pitch + (more ? more->pitch : 0) + e.step.bend) / 12.0);
         Step st = e.step; st.bend = 0; st.pan = juce::jlimit (-1.0f, 1.0f, st.pan + p.pan); setShape (v->shape, st); auto ev = e; ev.reverse = p.reverse != e.reverse; begin (*v, ip, *data, ev, startParam); v->mod = mod; v->was = mod ? mod->gain() : 1.0f;
         }
         return;
@@ -718,7 +718,7 @@ void Engine::fire (TrackState& ts, const Event& e, float startParam)
     const int ii = e.inst >= 0 ? e.inst : (e.col >= 0 && e.col < kCols ? ts.last[(size_t) e.col].inst : -1);
     if (ii < 0 || ii >= (int) song->instruments.size()) return;
     const auto& ip = song->instruments[(size_t) ii];
-    if (ip && ip->synth) { fireSynth (ts, e, ii); return; }
+    if (ip && ip->synth) { if (guitarOn && ii == guitarInst && e.col >= 0 && ! song->tracks[(size_t) (&ts - tracks.data())].synth.byNotes) return; fireSynth (ts, e, ii); return; } // the guitar itself plays it: its notes in the grid are written down, not heard twice
     if (ip && ip->plugin)
     {
         if (! hosting || ii >= (int) graph->plugs.size() || ! graph->plugs[(size_t) ii]) return; auto& b = *graph->plugs[(size_t) ii]; const int note = juce::jlimit (0, 127, e.note + juce::roundToInt (e.step.bend)), at = hostAt (e.offset);
@@ -754,6 +754,7 @@ void Engine::fire (TrackState& ts, const Event& e, float startParam)
         v->ls = std::max (v->start, in.loopStart * len); v->le = std::min (v->end, in.loopEnd * len);
         v->looping = v->le - v->ls > 8;
     }
+    v->from = ii; if (in.slices.empty() && ! in.zones) { v->points = true; v->data = data; v->inst = ip; placePoints ((int) (&ts - tracks.data()), *v, *firePt, fireLine, true); }
     v->inc = std::pow (2.0, (semis + in.fine / 100.0) / 12.0); auto ev = e; ev.reverse = in.reverse != e.reverse; begin (*v, ip, *data, ev, startParam);
 }
 void Engine::begin (Voice& v, const InstPtr& ip, const SampleData& data, const Event& e, double startParam)
@@ -838,9 +839,36 @@ void Engine::renderLibs (int t, const PatternTrack& pt, float* l, float* r, int 
     }
 }
 
+void Engine::synthKnobs (int t, const PatternTrack& pt, const SynthPlan& plan, int inst, double line, SynthKnobs& knobs)
+{
+    const bool autom = line >= 0 && pt.curves.hasSynth();
+    for (auto& m : plan.inst->synth->modules)
+    {
+        auto& k = knobs[(size_t) m.id]; k = m.v;
+        if (autom) for (int i = 0; i < 6; ++i) { const int key = synKey (inst, m.id, i); if (const auto& c = pt.curves[key]; ! c.empty() && ! held (key)) k[(size_t) i] = evalCurve (c, line); }
+        applyLfo (t, synKey (inst, m.id, 0), 6, k.data());
+    }
+}
+// One piece of the guitar synth: its ear hears the clean guitar, and one voice that never ends plays what it heard. The clean guitar is left as loud as the mix says.
+void Engine::renderGuitar (int t, const PatternTrack& pt, float* l, float* r, int at, int n, double line, double linc, float lean)
+{
+    auto& ts = tracks[(size_t) t]; auto& v = ts.guitar; const auto& gs = song->tracks[(size_t) t].synth; const auto& plan = *graph->synths[(size_t) guitarInst]; float *gl = guitarIn.getWritePointer (0, at), *gr = guitarIn.getWritePointer (1, at);
+    static const float none[kChunk] {}; const bool own = gs.byNotes; const float *hl = ! own ? gl : guitarLive[0] ? guitarLive[0] + at : none, *hr = ! own ? gr : guitarLive[1] ? guitarLive[1] + at : none; // when the notes play it, only the hands do so too
+    if (gs.bypass && ts.wet <= 0.0005f) { v.active = false; ts.ear.gate = false; ts.wet = 0; heard[(size_t) t] = 0; guitarLock[(size_t) t] = 0; for (int i = 0; i < n; ++i) { guitarLevel[(size_t) t] = std::max (guitarLevel[(size_t) t].load(), 0.5f * std::abs (hl[i] + hr[i])); const float g = ts.dry + (mixTo[1] - ts.dry) * (float) (i + 1) / (float) n; gl[i] *= g; gr[i] *= g; } ts.dry = mixTo[1]; return; } // bypassed: only the clean guitar goes through, and nothing listens
+    const bool plays = ! gs.byNotes || monitor[(size_t) t]; ts.ear.sense = gs.sense; ts.ear.process (hl, hr, n); for (int i = 0; i < n; ++i) guitarLevel[(size_t) t] = std::max (guitarLevel[(size_t) t].load(), 0.5f * std::abs (hl[i] + hr[i])); heard[(size_t) t] = plays && ts.ear.gate ? 60 + 12 * ts.ear.octave : 0.0f;
+    const float ease = 1 - std::exp (-(float) n / (0.006f * (float) rate)), wet = ts.wet + ease * ((plays ? mixTo[0] : 0.0f) - ts.wet), dry = ts.dry + ease * (mixTo[1] - ts.dry);
+    if (wet > 0.0005f || ts.wet > 0.0005f)
+    {
+        if (! v.active || v.inst != guitarInst) { v.start (guitarInst, -1, 60, 0.8f, ts.ear.octave, clock, 77); v.gate = false; v.standing = true; }
+        v.played = ts.ear.octave; v.velocity = ts.ear.velocity; v.gate = ts.ear.gate; float a[kChunk] {}, b[kChunk] {}; SynthKnobs knobs; synthKnobs (t, pt, plan, guitarInst, line, knobs); v.render (plan, knobs, { hl, hr, linc, line, lean }, a, b, n); guitarLock[(size_t) t] = v.locked (plan);
+        for (int i = 0; i < n; ++i) { const float g = ts.wet + (wet - ts.wet) * (float) (i + 1) / (float) n; l[i] += g * a[i]; r[i] += g * b[i]; }
+    }
+    else v.active = false;
+    for (int i = 0; i < n; ++i) { const float g = ts.dry + (dry - ts.dry) * (float) (i + 1) / (float) n; gl[i] *= g; gr[i] *= g; } ts.wet = wet; ts.dry = dry;
+}
 void Engine::renderSynths (int t, const PatternTrack& pt, const juce::AudioBuffer<float>& in, int inPos, float* l, float* r, int n, double line, double linc, float lean)
 {
-    SynthKnobs knobs; int ready = -1; const bool autom = line >= 0 && pt.curves.hasSynth();
+    SynthKnobs knobs; int ready = -1;
     for (auto& v : tracks[(size_t) t].synths)
     {
         if (! v.active) continue;
@@ -848,16 +876,10 @@ void Engine::renderSynths (int t, const PatternTrack& pt, const juce::AudioBuffe
         if (plan == nullptr) { v.active = false; continue; } // its instrument was removed or replaced
         if (ready != v.inst)
         {
-            ready = v.inst;
-            for (auto& m : plan->inst->synth->modules)
-            {
-                auto& k = knobs[(size_t) m.id]; k = m.v;
-                if (autom) for (int i = 0; i < 6; ++i) { const int key = synKey (v.inst, m.id, i); if (const auto& c = pt.curves[key]; ! c.empty() && ! held (key)) k[(size_t) i] = evalCurve (c, line); }
-                applyLfo (t, synKey (v.inst, m.id, 0), 6, k.data());
-            }
+            ready = v.inst; synthKnobs (t, pt, *plan, v.inst, line, knobs);
         }
         const float* il = in.getNumChannels() > 0 ? in.getReadPointer (0, inPos) : nullptr;
-        const float* ir = in.getNumChannels() > 1 ? in.getReadPointer (1, inPos) : il; auto& sh = tracks[(size_t) t].shapes[(size_t) (&v - tracks[(size_t) t].synths.data())];
+        const float* ir = in.getNumChannels() > 1 ? in.getReadPointer (1, inPos) : il; if (guitarOn && v.inst == guitarInst) { il = guitarIn.getReadPointer (0, inPos - guitarAt); ir = guitarIn.getReadPointer (1, inPos - guitarAt); } auto& sh = tracks[(size_t) t].shapes[(size_t) (&v - tracks[(size_t) t].synths.data())];
         const ColMod* m = modCol (v.col) >= 0 ? &tracks[(size_t) t].mods[(size_t) modCol (v.col)] : nullptr; const float moved = m == nullptr ? 0.0f : v.heldBend != 1000 ? v.heldBend : (float) m->semis() / 12, level = m == nullptr ? 1.0f : v.heldBend != 1000 ? v.heldGain : m->gain(); const float bend = lean + moved;
         if (! sh.on && level == 1 && v.was == 1) { v.render (*plan, knobs, { il, ir, linc, line, bend }, l, r, n); continue; }
         if (! sh.on) { float a[kChunk] {}, b[kChunk] {}; v.render (*plan, knobs, { il, ir, linc, line, bend }, a, b, n); for (int i = 0; i < n; ++i) { const float g = v.was + (level - v.was) * (float) i / (float) n; l[i] += g * a[i]; r[i] += g * b[i]; } v.was = level; continue; }
@@ -883,6 +905,19 @@ void Engine::applyShape (Shape& s, const float* l, const float* r, float* tl, fl
     }
 }
 
+// Where automation and the LFOs have put the start, the end and the loop of a sample, for a note that begins and for one that sounds.
+void Engine::placePoints (int t, Voice& v, const PatternTrack& pt, double line, bool first) const
+{
+    const bool pad = v.pad >= 0; const int key = pad ? padPointKey (v.from, v.pad, 0) : pointKey (v.from, 0), count = pad ? 2 : 4; const double len = v.data->length(); if (len < 128) return;
+    double was[4]; for (int k = 0; k < count; ++k) was[k] = pointAt (*v.inst, { v.from, pad ? v.pad : -1, k }); float now[4] {}, base[4] {}; for (int k = 0; k < count; ++k) now[k] = base[k] = (float) was[k];
+    if (line >= 0 && pt.curves.hasSynth()) for (int k = 0; k < count; ++k) if (const auto& c = pt.curves[key + k]; ! c.empty() && ! held (key + k)) now[k] = evalCurve (c, line); applyLfo (t, key, count, now);
+    bool same = true; for (int k = 0; k < count; ++k) { same &= now[k] == base[k]; if (now[k] != base[k]) was[k] = now[k]; } if (same && ! v.moved) return; v.moved = true;
+    const double s = juce::jlimit (0.0, len - 64, was[0] * len), e = juce::jlimit (s + 64, len, was[1] * len); double ls = s, le = e; if (! pad) { ls = juce::jlimit (s, e - 64, was[2] * len); le = juce::jlimit (ls + 64, e, was[3] * len); }
+    if (first) { v.start = s; v.end = e; if (v.loop != loopOff) { v.ls = ls; v.le = le; v.looping = true; } return; }
+    if (v.looping) { v.start = s; v.end = e; v.ls = ls; v.le = le; return; }
+    const double near = 48 * v.inc; // the edge it is heading for came in under it: a short fade instead of a click
+    if (v.dir > 0) { v.start = s; if (e - v.pos < near && v.end - v.pos >= near) v.dying = true; else if (! v.dying) v.end = e; } else { v.end = e; if (v.pos - s < near && v.pos - v.start >= near) v.dying = true; else if (! v.dying) v.start = s; }
+}
 void Engine::playVoice (Voice& v, float* l, float* r, int n, double pitch)
 {
     if (v.mod == nullptr || (v.mod->plain() && v.was == 1)) { renderVoice (v, l, r, n, pitch); return; }
@@ -912,11 +947,16 @@ void Engine::renderVoice (Voice& v, float* l, float* r, int n, double pitch)
             if (left <= 0) { v.active = false; return; }
             if (left < 48) g *= (float) (left / 48);
         }
+        if (v.ghostLeft > 0) { const float old = (float) v.ghostLeft-- / (float) v.ghostLen; l[i] += g * old * hermite (dl, len, v.ghost); r[i] += g * old * hermite (dr, len, v.ghost); v.ghost += step * v.ghostDir; g *= 1 - old; }
         l[i] += g * hermite (dl, len, v.pos);
         r[i] += g * hermite (dr, len, v.pos);
         v.pos += step * v.dir;
+        // A loop whose ends move cannot have been made smooth beforehand, so each time round it blends from the old place into the new one.
+        const bool jumps = v.moved && v.looping && (v.dir > 0 ? (v.pos >= v.le && (v.loop != loopPingPong || v.pos > v.le + step)) || (v.entered && v.pos < v.ls) : v.pos < v.ls - step); if (jumps) { v.ghost = v.pos; v.ghostDir = v.dir; v.ghostLeft = v.ghostLen = juce::jlimit (8, 160, (int) ((v.le - v.ls) / step / 2)); }
         if (v.looping)
         {
+            if (v.moved && v.entered && v.dir > 0 && v.pos < v.ls) { const double size = v.le - v.ls; v.pos = v.le - std::max (std::fmod (v.ls - v.pos, size), std::min (size / 2, 200 * step)); } // the loop has run ahead of the sound: it is taken along, with room to finish the blend before the next turn
+            v.entered |= v.pos >= v.ls;
             if (v.dir > 0 && v.pos >= v.le)
             {
                 if (v.loop == loopPingPong) { v.dir = -1; v.pos = std::max (v.ls, 2 * v.le - v.pos); }
@@ -1012,7 +1052,7 @@ void Engine::renderClips (int t, int pattern, double local, double linc, float* 
 }
 
 // Notes from every keyboard in this segment. The sustain pedal holds back releases, one pedal per keyboard.
-void Engine::readLive (const juce::MidiBuffer& host, int pos, int n)
+void Engine::readLive (const juce::MidiBuffer& host, const juce::AudioBuffer<float>& in, int pos, int n)
 {
     numLive = 0; auto add = [&] (Live e) { if (numLive < (int) live_.size()) live_[(size_t) numLive++] = e; };
     for (int k = 0; k <= numPlayers && k < 9; ++k)
@@ -1027,6 +1067,21 @@ void Engine::readLive (const juce::MidiBuffer& host, int pos, int n)
             if (! msg.isNoteOnOrOff()) continue; const int q = msg.getNoteNumber(); if (msg.isNoteOn()) { heardNote = q; ++heardCount; if (held[(size_t) q]) { held[(size_t) q] = false; add ({ off, q, 0, t, inst, false }); } } else if (down) { held[(size_t) q] = true; continue; }
             add ({ off, q, msg.isNoteOn() ? msg.getVelocity() : 0, t, inst, msg.isNoteOn() });
         }
+    }
+    // A guitar as a keyboard: every note that is picked goes the same way as a key. A track that does not do this costs nothing.
+    for (int t = 0; t < kTracks; ++t)
+    {
+        auto& ts = tracks[(size_t) t]; const auto& gs = song->tracks[(size_t) t].synth; const bool on = gs.live && song->has (t) && in.getNumChannels() > 0; if (! on && ts.pickedNote < 0) { if (ts.picking) { ts.picking = false; played[(size_t) t] = 0; } continue; }
+        auto stop = [&] (int at) { if (ts.pickedNote >= 0) add ({ at, ts.pickedNote, 0, t, ts.pickedInst, false }); ts.pickedNote = -1; }; const int inst = gs.plays >= 0 ? gs.plays : currentInst.load(); if (! on || inst != ts.pickedInst) stop (0); if (! on) continue; if (! ts.picking) { ts.picking = true; ts.keyEar.reset(); }
+        ts.pickedInst = inst; ts.keyEar.sense = gs.sense; const float *l = in.getReadPointer (0, pos), *r = in.getReadPointer (std::min (1, in.getNumChannels() - 1), pos);
+        for (int i = 0; i < n; i += 32)
+        {
+            const int m = std::min (32, n - i), at = i + m - 1; auto& e = ts.keyEar; e.process (l + i, r + i, m); const float pitch = 60 + 12 * e.octave; const int note = juce::jlimit (0, 127, juce::roundToInt (pitch));
+            if (! e.gate) { stop (at); ts.pickedFor = 0; continue; }
+            ts.pickedFor = ts.pickedNote >= 0 && e.sure && std::abs (pitch - (float) ts.pickedNote) > 0.65f ? ts.pickedFor + m : 0; // hammered on, pulled off or bent to another note: once it stays there
+            if (e.picked || ts.pickedNote < 0 || ts.pickedFor > 0.03 * rate) { stop (at); add ({ at, note, juce::jlimit (1, 127, juce::roundToInt (e.velocity * 127)), t, inst, true }); ts.pickedNote = note; ts.pickedFor = 0; }
+        }
+        played[(size_t) t] = ts.pickedNote >= 0 ? (float) ts.pickedNote : 0.0f;
     }
 }
 
@@ -1212,6 +1267,17 @@ void Engine::renderTrack (int t, juce::AudioBuffer<float>& out, const juce::Audi
     if (! graph->pads.empty()) { if (padWork.getNumChannels() < (int) graph->pads.size() * 2 || padWork.getNumSamples() < n) padWork.setSize (kPadBuses * 2, std::max (n, 4096), false, false, true); for (int c = 0; c < (int) graph->pads.size() * 2; ++c) padWork.clear (c, 0, n); }
     auto busFor = [&] (const Voice& v) { if (v.pad < 0 || graph->pads.empty()) return -1; const int b = padBusOf (v.slot, v.pad); return b >= 0 && padOwner[(size_t) (v.slot * kPads + v.pad)] == t + 1 ? b : -1; };
 
+    const float* il = in.getNumChannels() > 0 ? in.getReadPointer (0, pos) : nullptr;
+    const float* ir = in.getNumChannels() > 1 ? in.getReadPointer (1, pos) : il;
+    // Record before the filter and fader, so a take plays back through the same strip. The old audio is silent meanwhile.
+    const bool taping = run && recording && armed[(size_t) t] && (tr.recordCode ? code != nullptr : tr.recordOwnOutput || il != nullptr);
+    // The guitar synth listens to the audio of the twinlane and to the input that is heard here, so both are needed before the notes.
+    guitarAt = pos; guitarLive[0] = monitor[(size_t) t] ? il : nullptr; guitarLive[1] = monitor[(size_t) t] ? ir : nullptr; guitarInst = tr.synth.inst; guitarOn = tr.synth.on && guitarInst >= 0 && guitarInst < (int) graph->synths.size() && graph->synths[(size_t) guitarInst] != nullptr; float *gl = guitarIn.getWritePointer (0), *gr = guitarIn.getWritePointer (1); auto clean = [&] (float* a, float* b)
+    {
+        if (run && tr.audio && ! taping) renderClips (t, pi, ts.twin, twinc, a, b, n); else renderTails (t, twinc, a, b, n);
+    };
+    if (guitarOn) { std::fill_n (gl, n, 0.0f); std::fill_n (gr, n, 0.0f); clean (gl, gr); if (monitor[(size_t) t] && il != nullptr) { juce::FloatVectorOperations::add (gl, il, n); juce::FloatVectorOperations::add (gr, ir, n); } } else { ts.guitar.active = false; ts.wet = 0; ts.dry = 1; heard[(size_t) t] = 0; }
+
     // Automation is read every 32 samples; notes stay sample-accurate inside that.
     const double span = (double) len;
     auto paramsAt = [&] (int i, float* p)
@@ -1230,12 +1296,12 @@ void Engine::renderTrack (int t, juce::AudioBuffer<float>& out, const juce::Audi
     int ev = 0;
     for (int i = 0; i < n;)
     {
-        paramsAt (i, p);
+        paramsAt (i, p); firePt = &pt; fireLine = run ? std::fmod (ts.local + linc * i, span) : -1.0; for (auto& v : ts.voices) if (v.active && v.points) placePoints (t, v, pt, fireLine, false);
         const int stopAt = std::min (n, i + 32);
         const double pitch = std::pow (2.0, (p[pPitch] - 0.5) * 4.0);
         while (i < stopAt)
         {
-            while (ev < numEvents && events[(size_t) ev].offset <= i) fire (ts, events[(size_t) ev++], p[pStart]);
+            while (ev < numEvents && events[(size_t) ev].offset <= i) { tick = i / 32; fire (ts, events[(size_t) ev++], p[pStart]); }
             const int to = ev < numEvents ? std::min (stopAt, events[(size_t) ev].offset) : stopAt;
             if (to > i) moveMods (t, pt, run ? std::fmod (ts.local + linc * i, span) : -1.0, linc * (to - i));
             for (auto& v : ts.voices)
@@ -1249,6 +1315,7 @@ void Engine::renderTrack (int t, juce::AudioBuffer<float>& out, const juce::Audi
             if (hosting && to > i) renderLibs (t, pt, wl + i, wr + i, to - i, run ? std::fmod (ts.local + linc * i, span) : -1.0, linc);
             if (hosting && to > i) for (size_t k = 0; k < graph->pads.size(); ++k) if (const auto& b = graph->pads[k]; padOwner[(size_t) (b.slot * kPads + b.pad)] == t + 1) { const int c = (kTracks + (int) k) * 2, at = hostPos + i; if (at + to - i > SynthHost::kBlock) continue; if (at == 0) for (int q = 0; q < 2; ++q) if (! (hostOut.getMagnitude (c + q, 0, SynthHost::kBlock) < 12.0f)) hostOut.clear (c + q, 0, SynthHost::kBlock); padWork.addFrom ((int) k * 2, i, hostOut, c, at, to - i); padWork.addFrom ((int) k * 2 + 1, i, hostOut, c + 1, at, to - i); }
             if (to > i) renderSynths (t, pt, in, pos + i, wl + i, wr + i, to - i, run ? std::fmod (ts.local + linc * i, span) : -1.0, linc, (p[pPitch] - 0.5f) * 4);
+            if (to > i && guitarOn) { const bool by = tr.synth.bypass; mixTo[0] = by ? 0.0f : std::min (1.0f, 2 * p[pGuitar]); mixTo[1] = by ? 1.0f : std::min (1.0f, 2 - 2 * p[pGuitar]); renderGuitar (t, pt, wl + i, wr + i, i, to - i, run ? std::fmod (ts.local + linc * i, span) : -1.0, linc, (p[pPitch] - 0.5f) * 4); }
             i = to;
         }
     }
@@ -1257,13 +1324,7 @@ void Engine::renderTrack (int t, juce::AudioBuffer<float>& out, const juce::Audi
     {
         float* x = padWork.getWritePointer ((int) k * 2); float* y = padWork.getWritePointer ((int) k * 2 + 1); for (int i = 0; i < n; i += kChunk) runBus (b.nodes, padChain (b.slot, b.pad), x + i, y + i, pos + i, i, std::min (kChunk, n - i), 1); juce::FloatVectorOperations::add (wl, x, n); juce::FloatVectorOperations::add (wr, y, n);
     }
-    const float* il = in.getNumChannels() > 0 ? in.getReadPointer (0, pos) : nullptr;
-    const float* ir = in.getNumChannels() > 1 ? in.getReadPointer (1, pos) : il;
-
-    // Record before the filter and fader, so a take plays back through the same strip. The old audio is silent meanwhile.
-    const bool taping = run && recording && armed[(size_t) t] && (tr.recordCode ? code != nullptr : tr.recordOwnOutput || il != nullptr);
-    if (run && tr.audio && ! taping) renderClips (t, pi, ts.twin, twinc, wl, wr, n);
-    else renderTails (t, twinc, wl, wr, n);
+    if (! guitarOn) clean (wl, wr);
     float tapeL[CodeSource::kBlock], tapeR[CodeSource::kBlock]; const bool codeOnly = taping && tr.recordCode;
     if (codeOnly) { std::fill_n (tapeL, n, 0.0f); std::fill_n (tapeR, n, 0.0f); } // with code on, n is never more than a block
     if (code) mixCode (t, ts.codeGain, (p[pCode] / 0.8f) * (p[pCode] / 0.8f), wl, wr, n, codeOnly ? tapeL : nullptr, codeOnly ? tapeR : nullptr);
@@ -1271,7 +1332,8 @@ void Engine::renderTrack (int t, juce::AudioBuffer<float>& out, const juce::Audi
     if (codeOnly) record (t, tapeL, tapeR, n, len, twinc);
     else if (taping) { if (tr.recordOwnOutput) record (t, wl, wr, n, len, twinc); else record (t, il, ir, n, len, twinc); }
     else if (ts.recActive) { endTake (t); ts.recActive = false; ts.numSplits = 0; }
-    if (monitor[(size_t) t] && il != nullptr)
+    if (guitarOn) { juce::FloatVectorOperations::add (wl, gl, n); juce::FloatVectorOperations::add (wr, gr, n); } // the clean guitar, as loud as the mix lets it be
+    else if (monitor[(size_t) t] && il != nullptr)
     {
         juce::FloatVectorOperations::add (wl, il, n);
         juce::FloatVectorOperations::add (wr, ir, n);

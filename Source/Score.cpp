@@ -25,12 +25,13 @@ const std::vector<DrumKind>& drumKinds()
     static const std::vector<DrumKind> d { { "Kick", "bd", 'F', 4, "normal", true, 36 }, { "Snare", "sn", 'C', 5, "normal", false, 38 }, { "Rim", "ss", 'C', 5, "x", false, 37 }, { "Clap", "hc", 'C', 5, "diamond", false, 39 }, { "Closed hat", "hh", 'G', 5, "x", false, 42 }, { "Open hat", "hho", 'G', 5, "circle-x", false, 46 }, { "Pedal hat", "hhp", 'D', 4, "x", true, 44 },
         { "Crash", "cymc", 'A', 5, "x", false, 49 }, { "Ride", "cymr", 'F', 5, "x", false, 51 }, { "China", "cymch", 'B', 5, "x", false, 52 }, { "Splash", "cyms", 'B', 5, "diamond", false, 55 }, { "High tom", "tomh", 'E', 5, "normal", false, 50 }, { "Mid tom", "tomml", 'D', 5, "normal", false, 47 }, { "Low tom", "tomfh", 'A', 4, "normal", false, 43 }, { "Cowbell", "cb", 'E', 5, "triangle", false, 56 }, { "Tambourine", "tamb", 'B', 4, "x", false, 54 }, { "Shaker", "mar", 'B', 4, "diamond", false, 70 } }; return d;
 }
-static int drumNamed (const String& s)
+int drumNamed (const String& s)
 {
     const auto n = " " + s.toLowerCase() + " "; auto has = [&] (std::initializer_list<const char*> ws) { for (auto* w : ws) if (n.contains (w)) return true; return false; }; const bool hat = has ({ "hat", " hh", "hihat", "hi-hat" });
     if (hat && has ({ "open", " oh", "hho" })) return 5; if (hat && has ({ "pedal", "foot" })) return 6; if (hat || has ({ " ch " })) return 4; if (has ({ "kick", "bass drum", " bd", "bassdrum" })) return 0; if (has ({ "rim", "side stick", "sidestick" })) return 2; if (has ({ "snare", " sd", " sn " })) return 1; if (has ({ "clap" })) return 3;
     if (has ({ "crash" })) return 7; if (has ({ "ride" })) return 8; if (has ({ "china" })) return 9; if (has ({ "splash" })) return 10; if (has ({ "tom" })) return has ({ "high", "hi ", " 1" }) ? 11 : has ({ "low", "floor", " 3" }) ? 13 : 12; if (has ({ "cowbell" })) return 14; if (has ({ "tamb" })) return 15; if (has ({ "shaker", "maraca" })) return 16; if (has ({ "cymbal" })) return 7; return -1;
 }
+int drumOfNote (int n) { const auto& k = drumKinds(); for (size_t q = 0; q < k.size(); ++q) if (k[q].gm == n) return (int) q; static const std::map<int, int> more { { 35, 0 }, { 40, 1 }, { 41, 13 }, { 43, 13 }, { 45, 13 }, { 48, 11 }, { 53, 8 }, { 57, 7 }, { 59, 8 }, { 70, 16 }, { 82, 16 } }; const auto m = more.find (n); return m == more.end() ? -1 : m->second; }
 int drumFor (const Song& s, const Played& n, const String& trackName)
 {
     const auto* i = n.inst >= 0 && n.inst < (int) s.instruments.size() ? s.instruments[(size_t) n.inst].get() : nullptr;

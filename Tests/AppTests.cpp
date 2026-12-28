@@ -1,5 +1,6 @@
 // Drives the program itself, as a controller and a person would, without opening its window.
 #include "../Source/Processor.h"
+#include "../Source/Guitar.h"
 #include "../Source/Editor.h"
 #include "../Source/Patch.h"
 #include "../Source/Kits.h"
@@ -62,7 +63,32 @@ struct AppTest
         std::cout << "A second rack\n"; const int two = rackWith ({ 0, 1, 2 }); p.selectInstrument (two); CHECK (sounding (0, 36) == 3); p.selectInstrument (rack); CHECK (sounding (0, 36) == 1); p.claimKeyboard (kMpd, p.ui.track, two); p.selectInstrument (rack); CHECK (sounding (0, 36) == 3); // kept on one by hand, it stays there
         v.sel = 5; v.playKeys(); CHECK (sounding (0, 36) == 16); p.selectInstrument (two); CHECK (! v.keysOn() && p.engine.keysInst < 0); p.replaceSong (starterSong (false)); CHECK (p.song().boards.empty()); // a new project forgets it
         std::cout << "Library synths opened as code\n"; const int lib = p.addInstrument (makeLibrary (librarySynth ("FMRhodes1"))); CHECK (lib >= 0); auto loudest = [&] { Result z; for (int i = 0; i < 3; ++i) { const auto x = hit (1, 1, 60, 0.4); if (x.peak > z.peak) z = x; } return z; }; const auto a = loudest(); CHECK (p.libraryToCode (lib)); CHECK (p.song().instruments[(size_t) lib]->plugin != nullptr && p.song().instruments[(size_t) lib]->lib == nullptr); const auto b = loudest(); std::cout << "        library " << a.peak << ", code " << b.peak << "\n"; CHECK (a.peak > 0.02f && b.peak > a.peak * 0.5f && b.peak < a.peak * 2.0f);
-        oldPlug(); blocks();
+        guitar(); oldPlug(); blocks();
+    }
+    // A string that is picked, near enough to a guitar for whoever listens for one.
+    static void pick (std::vector<float>& v, double at, double secs, int note, float loud)
+    {
+        const double sr = 48000, hz = 440 * std::pow (2.0, (note - 69) / 12.0); const int from = (int) (at * sr), n = (int) (secs * sr); std::vector<float> d ((size_t) (sr / hz)); juce::Random r (note); float low = 0; for (auto& x : d) { low += 0.5f * (r.nextFloat() * 2 - 1 - low); x = low; }
+        const double part = sr / hz - (double) d.size(); size_t k = 0; float was = 0, ap = 0, last = 0; const float c = (float) ((1 - (part + 0.5)) / (1 + (part + 0.5)));
+        for (int i = 0; i < n && from + i < (int) v.size(); ++i) { const float x = d[k]; const float y = 0.5f * (x + was) * 0.9985f; was = x; ap = c * (y - ap) + last; last = y; d[k] = ap; k = (k + 1) % d.size(); v[(size_t) (from + i)] += loud * x * std::min (1.0f, (float) (n - i) / 1500); }
+    }
+    void guitar()
+    {
+        std::cout << "Notes from a recorded guitar\n"; juce::String why; const auto said = GuitarEar::read ("ok 3 0\n1.0 1.5 45\n0.5 1.0 40\n1.0 0.5 47\n", why); CHECK (said.size() == 2 && said[0].pitch == 40 && said[1].from == 1.0 && why.isEmpty()); GuitarEar::read ("error It was silent.\n", why); CHECK (why == "It was silent.");
+        {   // two pieces of one recording, the second moved; what is played before, between and after them is not theirs
+            auto d = std::make_shared<SampleData>(); d->rate = 48000; d->audio.setSize (1, 48000 * 4); d->audio.clear(); PatternTrack t; t.cells.resize ((size_t) 64 * kCols); Clip a; a.sample = d; a.samplesPerLine = 6000; a.startLine = a.origin = 4; a.length = 48000; auto b = a; b.offset = 96000; b.length = 48000; b.startLine = 32; t.clips = { a, b }; t.cell (5, 0).note = 72; t.cell (20, 0).note = 71;
+            HeardTake h; h.sound = d; h.inst = 3; h.notes = { { 0.0, 2.0, 40, 90 }, { 0.0, 0.5, 47, 90 }, { 0.3125, 0.5, 52, 60 }, { 1.5, 1.8, 60, 90 }, { 2.25, 2.5, 64, 90 } }; const auto w = writeHeard (t, 64, h);
+            CHECK (w.notes == 4 && w.cols == 3); CHECK (t.cell (4, 0).note == 40 && t.cell (4, 1).note == 47 && t.cell (4, 0).inst == 3 && std::abs (t.cell (4, 0).step.len - 8) < 0.01f); CHECK (t.cell (6, 2).note == 52 && t.cell (6, 2).delay == 128 && t.cell (6, 2).vol == 60); CHECK (t.cell (34, 0).note == 64 && t.cell (20, 0).note == 71 && t.cell (5, 0).note == kEmpty);
+        }
+        const auto mercy = juce::File::isAbsolutePath (juce::SystemStats::getEnvironmentVariable ("TWINLANE_MERCY", {})) ? juce::File (juce::SystemStats::getEnvironmentVariable ("TWINLANE_MERCY", {})) : juce::File(); if (mercy == juce::File()) { std::cout << "        without Mercy Suite, so only that much\n"; return; }
+        // The whole way: played in while the song runs, onto the twinlane and into the grid.
+        juce::PluginDescription is; is.name = "Mercy Suite"; is.fileOrIdentifier = mercy.getFullPathName(); is.pluginFormatName = "VST3"; p.plugins.list.addType (is); fresh(); p.edit ([] (Song& s) { s.patterns = { std::make_shared<Pattern> (64), std::make_shared<Pattern> (64) }; s.order = { 0, 1 }; }); p.engine.songMode = true; p.setPlayConfigDetails (2, 2, 48000, 256);
+        const int notes[] = { 45, 48, 52, 57, 55, 52, 48, 50 }; std::vector<float> in (48000 * 9); for (int i = 0; i < 8; ++i) pick (in, 0.5 * i, 0.48, notes[i], i % 2 ? 0.25f : 0.5f); for (int n : { 40, 47, 52, 56 }) pick (in, 4.0, 3.5, n, 0.3f);
+        p.engine.recordLatency = 0; p.recordGuitar (0, true); p.setRecording (true); CHECK (p.song().tracks[0].recordsNotes()); p.togglePlay (0); p.timerCallback(); int at = 0; while (at + 256 <= (int) in.size() && at < 48000 * 8.2) { juce::AudioBuffer<float> x (p.getTotalNumOutputChannels(), 256); x.clear(); for (int c = 0; c < 2; ++c) x.copyFrom (c, 0, in.data() + at, 256); juce::MidiBuffer m; p.processBlock (x, m); at += 256; if (at % 768 == 0) p.timerCallback(); }
+        p.stopSong(); p.setRecording (false); const double t0 = juce::Time::getMillisecondCounterHiRes(); hear (0.2); CHECK (! p.song().patterns[0]->tracks[0].clips.empty()); while (p.listening() > 0 && juce::Time::getMillisecondCounterHiRes() - t0 < 120000) { juce::Thread::sleep (20); } hear (0.2); std::cout << "        " << p.earSays << ", " << juce::String ((juce::Time::getMillisecondCounterHiRes() - t0) / 1000, 1) << " s after the end\n";
+        const auto& pt = p.song().patterns[0]->tracks[0]; int right = 0; for (int l = 0; l < 64; ++l) for (int c = 0; c < kCols; ++c) if (const auto& x = pt.cell (l, c); x.note >= 0) std::cout << "        " << l << "+" << x.delay << ": " << x.note << " vel " << x.vol << " for " << x.step.len << "\n";
+        for (int i = 0; i < 8; ++i) for (int l = std::max (0, i * 4 - 1); l <= i * 4; ++l) for (int c = 0; c < kCols; ++c) if (const auto& x = pt.cell (l, c); x.note == notes[i] && std::abs (l + x.delay / 256.0 - i * 4) < 0.35) { ++right; l = 99; break; } CHECK (right == 8); CHECK (p.earSays.endsWith ("written from the guitar")); int chord = 0; for (int n : { 40, 47, 52, 56 }) for (int l = 31; l < 34; ++l) for (int c = 0; c < kCols; ++c) if (pt.cell (l, c).note == n) { ++chord; l = 99; break; } CHECK (chord >= 3);
+        juce::MemoryBlock keep; p.getStateInformation (keep); p.setStateInformation (keep.getData(), (int) keep.getSize()); CHECK (p.song().tracks[0].recordNotes); p.setArmed (0, false); p.setPlayConfigDetails (0, 2, 48000, 256); p.engine.songMode = false; fresh();
     }
     void oldPlug() // a plug-in of the older kind, with its sound on extra outputs
     {
@@ -113,7 +139,7 @@ int main (int argc, char** argv)
 {
     void reportCrashes(); reportCrashes(); std::cout << std::unitbuf; juce::ScopedJuceInitialiser_GUI gui;
     {
-        juce::AudioProcessor::setTypeOfNextNewPlugin (juce::AudioProcessor::wrapperType_Standalone); auto p = std::make_unique<Processor>(); juce::AudioProcessor::setTypeOfNextNewPlugin (juce::AudioProcessor::wrapperType_Undefined); p->setPlayConfigDetails (0, 2, 48000, 256); p->prepareToPlay (48000, 256); AppTest t { *p }; if (argc > 1 && juce::String (argv[1]) == "--restart") t.restart(); else if (argc > 3 && juce::String (argv[1]) == "--song") t.song (juce::File (argv[2]), juce::File (argv[3])); else t.run();
+        juce::AudioProcessor::setTypeOfNextNewPlugin (juce::AudioProcessor::wrapperType_Standalone); auto p = std::make_unique<Processor>(); juce::AudioProcessor::setTypeOfNextNewPlugin (juce::AudioProcessor::wrapperType_Undefined); p->setPlayConfigDetails (0, 2, 48000, 256); p->prepareToPlay (48000, 256); AppTest t { *p }; if (argc > 1 && juce::String (argv[1]) == "--restart") t.restart(); else if (argc > 1 && juce::String (argv[1]) == "--guitar") t.guitar(); else if (argc > 3 && juce::String (argv[1]) == "--song") t.song (juce::File (argv[2]), juce::File (argv[3])); else t.run();
     }
     std::cout << (failures ? "FAILURES: " : "All passed") << (failures ? juce::String (failures) : juce::String()) << "\n"; return failures;
 }

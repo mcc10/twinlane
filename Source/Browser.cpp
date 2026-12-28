@@ -24,7 +24,7 @@ void BrowserView::open (const File& f)
     star.setToggleState (bookmarks().contains (f.getFullPathName()), juce::dontSendNotification); repaint();
     pool.addJob ([f, w = juce::Component::SafePointer<BrowserView> (this)] // off the message thread: network and USB folders can be slow
     {
-        std::vector<Row> found; const auto wild = audioWildcard();
+        std::vector<Row> found; const auto wild = audioWildcard() + ";*.mid;*.midi";
         for (const auto& e : juce::RangedDirectoryIterator (f, false, "*", File::findFilesAndDirectories | File::ignoreHiddenFiles))
         {
             if (e.isDirectory() || juce::WildcardFileFilter (wild, {}, {}).isFileSuitable (e.getFile())) found.push_back ({ e.getFile(), e.isDirectory() });
@@ -38,7 +38,7 @@ void BrowserView::filter()
 {
     const auto keep = sel >= 0 && sel < (int) rows.size() ? rows[(size_t) sel].file : File(); const auto t = find.getText().trim(); rows.clear(); sel = -1; int files = 0;
     for (auto& r : all) if (t.isEmpty() || r.file.getFileName().containsIgnoreCase (t)) { if (r.file == keep) sel = (int) rows.size(); rows.push_back (r); files += ! r.folder; }
-    info = files == 0 ? String ("No samples here") : String (files) + (files == 1 ? " sample" : " samples"); top = 0; repaint();
+    info = files == 0 ? String ("No sounds or MIDI here") : String (files) + (files == 1 ? " file" : " files"); top = 0; repaint();
 }
 void BrowserView::select (int i, bool play)
 {
@@ -50,6 +50,7 @@ void BrowserView::select (int i, bool play)
 }
 void BrowserView::hear (const File& f)
 {
+    if (isMidiFile (f.getFullPathName())) { ++job; p.engine.audition (nullptr); info = midiSays (f); repaint(); return; } // it has no sound of its own
     const int mine = ++job;
     pool.addJob ([this, f, mine, w = juce::Component::SafePointer<BrowserView> (this)] // the destructor waits for this job, so `job` is safe to read
     {
@@ -66,7 +67,7 @@ void BrowserView::hear (const File& f)
 }
 void BrowserView::load()
 {
-    if (sel < 0 || rows[(size_t) sel].folder) return;
+    if (sel < 0 || rows[(size_t) sel].folder) return; if (const auto f = rows[(size_t) sel].file.getFullPathName(); isMidiFile (f)) return dropMidi (p, f, p.ui.track);
     if (auto s = loadAudioFile (rows[(size_t) sel].file)) loadTo (s); else tell ("Could not load", rows[(size_t) sel].file.getFileName());
 }
 
@@ -116,8 +117,8 @@ void BrowserView::mouseDown (const juce::MouseEvent& e)
     select (i, autoB.getToggleState() && ! e.mods.isPopupMenu());
     if (e.mods.isPopupMenu() && ! rows[(size_t) i].folder)
     {
-        PopupMenu m; const auto f = rows[(size_t) i].file; m.addItem ("Play", [this, f] { hear (f); }); m.addItem ("Load into the selected slot", [this] { load(); });
-        m.addItem ("Load into the first empty slot", [this, f] { if (auto s = loadAudioFile (f)) p.addInstrument (makeInstrument (s)); }); m.addItem ("Show in Explorer", [f] { f.revealToUser(); }); m.showMenuAsync (PopupMenu::Options());
+        PopupMenu m; const auto f = rows[(size_t) i].file; if (isMidiFile (f.getFullPathName())) { m.addItem ("Put it on the selected channel", [this] { load(); }); m.addItem ("Show in Explorer", [f] { f.revealToUser(); }); m.showMenuAsync (PopupMenu::Options()); return; } m.addItem ("Play", [this, f] { hear (f); }); m.addItem ("Load into the selected slot", [this] { load(); });
+        m.addItem ("Replace the selected instrument with it", [this, f] { if (auto s = loadAudioFile (f)) p.replaceInstrument (p.ui.inst, makeInstrument (s)); }); m.addItem ("Load into the first empty slot", [this, f] { if (auto s = loadAudioFile (f)) p.addInstrument (makeInstrument (s)); }); m.addItem ("Show in Explorer", [f] { f.revealToUser(); }); m.showMenuAsync (PopupMenu::Options());
     }
 }
 void BrowserView::mouseDoubleClick (const juce::MouseEvent& e)

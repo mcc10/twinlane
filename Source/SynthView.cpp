@@ -6,7 +6,7 @@ static juce::Colour colourOf (int type)
 {
     switch (type)
     {
-        case mKeys: case mOut: return col::play;                       case mOsc: case mNoise: case mAudioIn: case mString: return col::inst;
+        case mKeys: case mOut: return col::play;                       case mOsc: case mNoise: case mAudioIn: case mString: case mPll: return col::inst;
         case mEnv: return col::vol;                                    case mLfo: return col::curve;
         default: return col::fx;
     }
@@ -289,7 +289,7 @@ void SynthView::addMenu()
     const auto* q = patch(); if (q == nullptr) return; const int id = q->freeId(), inst = p.ui.inst; PopupMenu m;
     if (id < 0) return tell ("The patch is full", "A synth holds up to " + String (kMaxModules) + " modules.");
     auto item = [&] (int type) { m.addItem (String (modSpec (type).name) + "   " + modSpec (type).hint, [this, type, id, inst] { p.editSynth (inst, [=] (SynthPatch& z) { auto at = std::find_if (z.modules.begin(), z.modules.end(), [] (auto& x) { return x.type == mOut; }); z.modules.insert (at, makeModule (type, id)); }); if (auto* c = card (id)) port.setViewPosition (std::max (0, c->getX() - 60), c->getY()); }); };
-    m.addSectionHeader ("Sound"); for (int t : { (int) mOsc, (int) mNoise, (int) mString, (int) mAudioIn }) item (t);
+    m.addSectionHeader ("Sound"); for (int t : { (int) mOsc, (int) mNoise, (int) mString, (int) mAudioIn, (int) mPll }) item (t);
     m.addSectionHeader ("Shape"); for (int t : { (int) mFilter, (int) mVca, (int) mMixer, (int) mShaper, (int) mRing }) item (t);
     m.addSectionHeader ("Move"); for (int t : { (int) mEnv, (int) mLfo }) item (t);
     bool keys = false; for (auto& x : q->modules) keys |= x.type == mKeys; if (! keys) item (mKeys);
@@ -300,8 +300,8 @@ void SynthView::presetMenu (juce::Component& at, int slot)
     PopupMenu m; const auto& n = synthPresetNames();
     for (int i = 0; i < n.size(); ++i)
     {
-        if (i == 1 || i == 8 || i == 11 || i == 13) m.addSeparator();
-        m.addItem (n[i] + (i == 11 || i == 12 ? "   plays your audio input while a note is held" : ""), [this, i, slot]
+        if (i == 1 || i == 8 || i == 11 || i == 13 || i == 14) m.addSeparator();
+        m.addItem (n[i] + (i == 11 || i == 12 ? "   plays your audio input while a note is held" : i == 14 ? "   locks on to your guitar (PLL)" : i == 15 ? "   one and two octaves below it (PLL)" : i == 16 ? "   with a fifth and an octave (PLL)" : i == 17 ? "   a slow, loose PLL that slips and growls" : i >= 18 ? "   takes its notes from your guitar" : ""), [this, i, slot]
         {
             p.edit ([&] (Song& s) { if (slot >= (int) s.instruments.size()) s.instruments.resize ((size_t) slot + 1); s.instruments[(size_t) slot] = makeSynth (i); }); p.selectInstrument (slot);
         });
