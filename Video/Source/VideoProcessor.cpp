@@ -96,7 +96,7 @@ void VideoProcessor::play (bool on) { if (host) host->play (on); else if (alone)
 void VideoProcessor::seek (double b) { b = std::max (0.0, b); if (! isPlaying) at = b; if (host) host->seek (b); else if (alone) seekTo = b; }
 Live VideoProcessor::live() const
 {
-    Live l; const auto p = project(); if (alone && p->take && ! p->take->knobs.empty()) recall (*p, beat(), l); else { auto k = [this] (HostKnob i) { return knobs[(size_t) i]->get(); }; l.fade = k (kFade); for (int i = 0; i < 4; ++i) { l.layer[(size_t) i] = k ((HostKnob) (kLayer1 + i)); l.layer[(size_t) i + 4] = k ((HostKnob) (kLayer5 + i)); } l.hue = k (kHostHue); l.sat = k (kSaturation); l.synthWarp = k (kWarp); l.synthHue = k (kSynthColour); }
+    Live l; const auto p = project(); l.idle = idleOn && ! isPlaying && stopped > 0 ? std::max (0.0, juce::Time::getMillisecondCounterHiRes() - stopped) / 1000 : 0; if (alone && p->take && ! p->take->knobs.empty()) recall (*p, beat(), l); else { auto k = [this] (HostKnob i) { return knobs[(size_t) i]->get(); }; l.fade = k (kFade); for (int i = 0; i < 4; ++i) { l.layer[(size_t) i] = k ((HostKnob) (kLayer1 + i)); l.layer[(size_t) i + 4] = k ((HostKnob) (kLayer5 + i)); } l.hue = k (kHostHue); l.sat = k (kSaturation); l.synthWarp = k (kWarp); l.synthHue = k (kSynthColour); }
     if (Follow f; followed (f), f.here != 0) l.follow = f; else if (alone && p->take) recall (*p, beat(), l);
     if (! alone || ! p->take) for (int i = 0; i < 8; ++i) l.has[(size_t) i] = link.read (i, l.synth[(size_t) i]); return l;
 }
@@ -124,6 +124,7 @@ void VideoProcessor::processBlock (juce::AudioBuffer<float>& b, juce::MidiBuffer
 }
 void VideoProcessor::timerCallback()
 {
+    if (isPlaying) stopped = 0; else if (stopped <= 0) stopped = juce::Time::getMillisecondCounterHiRes();
     tendDesk(); if (host) host->ears.listen (1.0 / 30);
     if (! alone && now->timing.empty() && std::abs (now->bpm - bpmNow) > 0.001) { auto n = std::make_shared<Project> (*now); n->bpm = bpmNow; ProjectPtr o = n; { const juce::SpinLock::ScopedLockType l (lock); std::swap (now, o); } swapMix(); ++version; }
     if (isPlaying && juce::Time::getMillisecondCounterHiRes() - stamp > 600) isPlaying = false; // the host stopped asking for sound

@@ -32,7 +32,9 @@ set_target_properties(TwinlaneData PROPERTIES POSITION_INDEPENDENT_CODE ON)
 # The video editor is a part of Twinlane too. Its code, and the separate programs made from it, are in Video/.
 juce_add_binary_data(VideoHelp HEADER_NAME HelpData.h NAMESPACE HelpData SOURCES Video/Help/help.md)
 set_target_properties(VideoHelp PROPERTIES POSITION_INDEPENDENT_CODE ON)
-set(VIDEO Core Render Media MediaWindows MediaOther Phones Help Pitch Desk Jobs Obs VideoProcessor VideoEditor Timeline MixerView)
+juce_add_binary_data(VideoHydra HEADER_NAME HydraData.h NAMESPACE HydraData SOURCES Video/Hydra/hydra.js)
+set_target_properties(VideoHydra PROPERTIES POSITION_INDEPENDENT_CODE ON)
+set(VIDEO Core Render Media MediaWindows MediaOther Phones Help Pitch Hydra Desk Jobs Obs VideoProcessor VideoEditor Timeline MixerView CodeWindow)
 list(TRANSFORM VIDEO PREPEND Video/Source/)
 list(TRANSFORM VIDEO APPEND .cpp)
 set_source_files_properties(Video/Source/Render.cpp PROPERTIES COMPILE_OPTIONS "$<IF:$<BOOL:${MSVC}>,/fp:fast;/O2,-O3;-ffast-math>")
@@ -56,7 +58,7 @@ target_include_directories(Twinlane PRIVATE Fst) # a free description of the old
 target_compile_definitions(Twinlane PUBLIC
   JUCE_WEB_BROWSER=0 JUCE_USE_MP3AUDIOFORMAT=1 JUCE_USE_CURL=0 JUCE_VST3_CAN_REPLACE_VST2=0 JUCE_PLUGINHOST_VST3=1 JUCE_PLUGINHOST_VST=1 JUCE_DISPLAY_SPLASH_SCREEN=0)
 target_link_libraries(Twinlane
-  PRIVATE juce::juce_audio_utils juce::juce_dsp juce::juce_cryptography TwinlaneData VideoHelp $<$<PLATFORM_ID:Windows>:mfuuid> $<$<PLATFORM_ID:Windows>:propsys> $<$<PLATFORM_ID:Windows>:uuid> scserver twinlane_pd twinlane_csound twinlane_chuck twinlane_verovio
+  PRIVATE juce::juce_audio_utils juce::juce_dsp juce::juce_cryptography TwinlaneData VideoHelp VideoHydra juce::juce_javascript $<$<PLATFORM_ID:Windows>:mfuuid> $<$<PLATFORM_ID:Windows>:propsys> $<$<PLATFORM_ID:Windows>:uuid> scserver twinlane_pd twinlane_csound twinlane_chuck twinlane_verovio
   PUBLIC juce::juce_recommended_config_flags $<$<BOOL:${TWINLANE_LTO}>:juce::juce_recommended_lto_flags>)
 option(TWINLANE_LTO "Optimise the whole program at the end. Slow to build" ON)
 
@@ -85,7 +87,7 @@ if(TWINLANE_TESTS)
   set_target_properties(TwinlaneOldPlug PROPERTIES PREFIX "" CXX_STANDARD 20)
   add_dependencies(TwinlaneAppTests TwinlaneOldPlug)
   target_compile_definitions(TwinlaneAppTests PRIVATE OLD_PLUG="$<TARGET_FILE:TwinlaneOldPlug>")
-  target_link_libraries(TwinlaneAppTests PRIVATE Twinlane TwinlaneData VideoHelp scserver twinlane_pd twinlane_csound twinlane_chuck twinlane_verovio)
+  target_link_libraries(TwinlaneAppTests PRIVATE Twinlane TwinlaneData VideoHelp VideoHydra scserver twinlane_pd twinlane_csound twinlane_chuck twinlane_verovio)
 endif()
 if (TRY_CSOUND)
   add_executable (cstest Csound/try/cstest.cpp)

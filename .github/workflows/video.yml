@@ -1,6 +1,6 @@
 name: Twinlane Video Windows build
 on:
-  push: { branches: [video], paths: ["Video/**", ".github/workflows/video.yml"] }
+  push: { branches: [video, main], paths: ["Video/**", ".github/workflows/video.yml"] }
   workflow_dispatch:
 jobs:
   windows:
@@ -16,9 +16,17 @@ jobs:
       - name: Media Foundation, which Windows Server leaves out
         shell: pwsh
         run: Install-WindowsFeature Server-Media-Foundation | Out-String | Write-Host
+      - name: A graphics card made of software, for Hydra, because this computer has none
+        shell: pwsh
+        run: |
+          $r = Invoke-RestMethod https://api.github.com/repos/pal1000/mesa-dist-win/releases/latest -Headers @{ Authorization = "Bearer ${{ github.token }}" }
+          $a = $r.assets | Where-Object { $_.name -match 'release-msvc\.7z$' } | Select-Object -First 1; Write-Host $a.name
+          Invoke-WebRequest $a.browser_download_url -OutFile $env:RUNNER_TEMP/mesa.7z; 7z x "$env:RUNNER_TEMP/mesa.7z" "-o$env:RUNNER_TEMP/mesa" -y | Out-Null
+          Copy-Item "$env:RUNNER_TEMP/mesa/x64/*.dll" bv/VideoTests_artefacts/Release; Get-ChildItem bv/VideoTests_artefacts/Release -Filter *.dll | ForEach-Object { Write-Host $_.Name }
       - name: Tests, with the finished plug-ins opened as a host opens them
         timeout-minutes: 12
         run: bv/VideoTests_artefacts/Release/VideoTests.exe "bv/TwinlaneVideo_artefacts/Release/VST3/Twinlane Video.vst3" "bv/TwinlaneVideoSynth_artefacts/Release/VST3/Twinlane Video Synth.vst3" "bv/TwinlaneVideoFollow_artefacts/Release/VST3/Twinlane Video Follow.vst3"
+        env: { GALLIUM_DRIVER: llvmpipe }
       - name: Twinlane itself looks at the plug-ins
         shell: pwsh
         timeout-minutes: 5

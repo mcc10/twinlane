@@ -112,7 +112,11 @@ std::shared_ptr<Renderer::Source> Renderer::open (const Clip& c)
     { const std::lock_guard<std::mutex> l (lock); auto& s = sources[c.id]; if (s && s->path == c.file) { s->used = count; return s; } s.reset(); }
     auto s = std::make_shared<Source>(); s->path = c.file; s->used = count; if (! File::isAbsolutePath (c.file) || ! File (c.file).existsAsFile()) s->error = "The file is not there any more"; else { s->reader = openVideo (File (c.file), s->error); if (c.matte.isNotEmpty()) { String e; s->matte = openVideo (File (c.matte), e); if (! s->matte) s->error = "Its second file is missing, so nothing shows through it: " + c.matte; } } const std::lock_guard<std::mutex> l (lock); return sources[c.id] = s;
 }
-String Renderer::problem (int id) const { const std::lock_guard<std::mutex> l (lock); const auto i = sources.find (id); return i == sources.end() || ! i->second ? String() : i->second->error; }
+String Renderer::problem (int id) const { const std::lock_guard<std::mutex> l (lock); const auto i = sources.find (id); return i == sources.end() || ! i->second ? hydra.problem (id) : i->second->error; }
+FramePtr Renderer::code (const Project& p, const Clip& c, double beat, int w, int h, const Hearing& hear, const Live& live, const Frame* below)
+{
+    HydraIn in; in.seconds = c.in + p.secAt (beat) - p.secAt (c.start) + live.idle; in.beat = beat; in.bpm = p.bpm; for (int k = 0; k < 4; ++k) in.knob[(size_t) k] = c.at (pKnob1 + k, beat, &live.follow); in.loud = hear.band[0]; in.wave = &hear.wave; in.below = below; in.exact = live.exact; return hydra.picture (c.id, c.text, w, h, in);
+}
 FramePtr Renderer::text (const Clip& c, double beat, int w, int h, const Follow* fo)
 {
     const float size = c.at (pTextSize, beat, fo) * (float) h, rim = c.at (pOutline, beat, fo); const int total = c.text.length(), seen = juce::roundToInt (juce::jlimit (0.0f, 1.0f, c.at (pReveal, beat, fo)) * (float) total); if (seen <= 0 || size < 1) return nullptr;
@@ -130,6 +134,7 @@ FramePtr Renderer::source (const Project& p, const Clip& c, FramePtr& matte, dou
     if (c.kind == kPicture) { { const std::lock_guard<std::mutex> l (lock); if (const auto i = pictures.find (c.file); i != pictures.end()) return i->second; } FramePtr f = File::isAbsolutePath (c.file) ? fromImage (juce::ImageFileFormat::loadFrom (File (c.file))) : nullptr; const std::lock_guard<std::mutex> l (lock); return pictures[c.file] = f; }
     if (c.kind == kCamera) return live.cameras ? phones->picture (c.file) : nullptr;
     if (c.kind == kText) return text (c, beat, w, h, &live.follow); if (c.kind == kColour) { auto f = std::make_shared<Frame> (w, h); const juce::uint8 q[4] = { (juce::uint8) c.colour, (juce::uint8) (c.colour >> 8), (juce::uint8) (c.colour >> 16), 255 }; for (size_t i = 0; i < f->px.size(); i += 4) std::memcpy (&f->px[i], q, 4); return f; }
+    if (c.kind == kHydra) return Hydra::usesBelow (c.text) ? nullptr : code (p, c, beat, w, h, hear, live, nullptr);
     if (c.kind == kSynth)
     {
         SynthState s; if (c.source > 0) { const auto k = (size_t) c.source - 1; if (live.has[k]) s = live.synth[k]; else if (const auto* t = p.take ? p.take->find (c.source, beat) : nullptr) s = *t; else return nullptr; } else { s = synthOf (c, beat, &live.follow); s.warp += live.synthWarp; s.hue += live.synthHue; }
@@ -144,13 +149,13 @@ FramePtr Renderer::render (const Project& p, double beat, int w, int h, const He
     pool->each ((int) all.size(), [&] (int i) { auto& l = all[(size_t) i]; l.f = source (p, *l.c, l.matte, beat, w, h, hear, live); });
     for (auto& l : all)
     {
-        if (! l.f) continue; const auto& c = *l.c; const float pulse = hear.band[(size_t) c.band]; const bool canvas = c.kind == kText || c.kind == kSynth || c.kind == kColour; const float fx = (float) w / (float) l.f->w, fy = (float) h / (float) l.f->h; Paint q;
+        if (! l.f && l.c->kind == kHydra && Hydra::usesBelow (l.c->text)) l.f = code (p, *l.c, beat, w, h, hear, live, out.get()); /* it wants what is below, which is ready now */ if (! l.f) continue; const auto& c = *l.c; const float pulse = hear.band[(size_t) c.band]; const bool canvas = c.kind == kText || c.kind == kSynth || c.kind == kColour || c.kind == kHydra; const float fx = (float) w / (float) l.f->w, fy = (float) h / (float) l.f->h; Paint q;
         q.scale = (canvas ? 1.0f : c.fill ? std::max (fx, fy) : std::min (fx, fy)) * c.at (pSize, beat, &live.follow) * (1 + c.at (pPulseSize, beat, &live.follow) * pulse); q.cx = (float) w * (0.5f + 0.5f * c.at (pX, beat, &live.follow)); q.cy = (float) h * (0.5f + 0.5f * c.at (pY, beat, &live.follow)); q.turn = c.at (pRotate, beat, &live.follow) * 0.0174532925f;
         q.opacity = c.at (pOpacity, beat, &live.follow) * c.fade (beat) * l.t->opacityAt (beat, &live.follow) * (l.n < 8 ? live.layer[(size_t) l.n] : 1.0f); q.blend = l.t->blend; q.key = c.has (pKey) ? c.at (pKey, beat, &live.follow) : 0; q.keyColour = c.key; q.matte = l.matte.get();
         colourMatrix (q, c.at (pHue, beat, &live.follow), c.at (pSat, beat, &live.follow), c.at (pLight, beat, &live.follow) + c.at (pPulseLight, beat, &live.follow) * pulse, c.at (pContrast, beat, &live.follow), c.at (pTint, beat, &live.follow), c.tint); colourMatrix (q, 0, 1, 0, 1, l.t->tintAt (beat, &live.follow), l.t->tint); draw (*out, *l.f, q, *pool);
     }
     if (live.fade > 0.001f || std::abs (live.hue) > 0.01f || std::abs (live.sat - 1) > 0.001f) { Paint q; colourMatrix (q, live.hue, live.sat, 0, 1, 0, 0); for (auto& m : q.m) m *= 1 - live.fade; q.plain = false; q.cx = (float) w / 2; q.cy = (float) h / 2; auto n = std::make_shared<Frame> (w, h); draw (*n, *out, q, *pool); for (size_t i = 3; i < n->px.size(); i += 4) n->px[i] = 255; out = n; }
-    if (count % 64 == 0) { const std::lock_guard<std::mutex> l (lock); for (auto i = sources.begin(); i != sources.end();) if (! p.find (i->first) || (i->second && count - i->second->used > 600)) i = sources.erase (i); else ++i; for (auto i = words.begin(); i != words.end();) if (! p.find (i->first)) i = words.erase (i); else ++i; if (pictures.size() > 40) pictures.clear(); }
+    if (count % 64 == 0) hydra.forget ([&p] (int id) { const auto* c = p.find (id); return c && c->kind == kHydra; }); if (count % 64 == 0) { const std::lock_guard<std::mutex> l (lock); for (auto i = sources.begin(); i != sources.end();) if (! p.find (i->first) || (i->second && count - i->second->used > 600)) i = sources.erase (i); else ++i; for (auto i = words.begin(); i != words.end();) if (! p.find (i->first)) i = words.erase (i); else ++i; if (pictures.size() > 40) pictures.clear(); }
     return out;
 }
 void Renderer::prepare (const Project& p, double beat, int h) { for (auto& t : p.tracks) for (auto& c : t.clips) if (c.kind == kVideo && c.start > beat && c.start < beat + 4) { bool have = false; { const std::lock_guard<std::mutex> l (lock); const auto i = sources.find (c.id); have = i != sources.end() && i->second && i->second->path == c.file; } if (! have) { const auto s = open (c); if (s->reader) s->reader->at (p.source (c, c.start), h); return; } } }

@@ -26,6 +26,7 @@ Windows 10 or 11, 64-bit. Nothing else has to be installed: Windows itself reads
 - **Automation:** press **A** beside any setting. Its line appears in the clip: click to add a point, drag it, right-click it for smooth or stepped. Moving a setting that is automated adds a point at the playhead.
 - **Layers:** each has opacity, a blend (Normal, Add, Screen, Multiply, Difference, Lighten) and a colour. The top one is in front. Overlap two clips and fade them for a crossfade.
 - **Moves with the music:** any picture can pulse in size and light with the bass, middle, treble or everything.
+- **Hydra**: pictures from code, written while they play. It is the real [Hydra](https://github.com/hydra-synth/hydra), drawn by the graphics card. Its four knobs can be automated or moved by LFOs and tracks, and `src(s0)` is everything on the layers below: videos, cameras, text.
 - **LFOs** move any setting of a clip in time with the beat, and each other's amount and speed.
 - **Bounce** mixes layers down to one and frees the others, as on a tape deck. See-through parts stay see-through, and **Unbounce** brings the layers back.
 - The **mixer** under the picture has a level meter, fader and mute for the internal sound, each phone's microphone, the computer's microphone and everything the computer plays. What it mixes is what is recorded and what OBS gets; the speakers do not change.

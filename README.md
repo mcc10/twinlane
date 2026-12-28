@@ -384,6 +384,7 @@ For guitar, put Drive before Cab, choose **In 1** or **In 2** under the instrume
 
 - **The song and the picture play together.** Space plays both. Click in the video's timeline to play from there.
 - **Channels move the picture.** Press **+ LFO** on a clip and set **With** to a channel's loudness or pitch: a kick can push the size, a melody can choose the colour. LFOs can move each other too.
+- **+ Hydra** makes pictures from code while it plays, with the real Hydra language. A channel can move its knobs.
 - **Saved with the song**, with Ctrl + S. Video files stay where they are on your disk, so keep them there.
 - **Export > The whole song** makes an MP4 with your mix as its sound. Live code only exists while it plays: capture the song as it plays first, in the same menu.
 - **OBS** shows the picture in OBS for streaming, and **Record screen** records your screen onto a layer.

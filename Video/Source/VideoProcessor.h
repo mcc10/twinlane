@@ -33,7 +33,7 @@ public:
     Live live() const; Ears ears;
     // ---- keeping the host's song
     enum Capture { off, armed, running, ended }; std::atomic<int> capture { off }; bool startCapture(); void stopCapture(); double captured() const { return capSamples / std::max (1.0, rate); }
-    bool bounce (const std::vector<int>& layers); bool bouncing() const { return exporter && ! bounced.empty(); } std::vector<int> bounced; /* the ids of the layers that are on their way down */ std::unique_ptr<Exporter> exporter; std::unique_ptr<ScreenRecorder> recorder; std::shared_ptr<SoundTap> hostTap; Desk desk; static bool canTapComputer(); double recordFrom = 0; bool startRecording (ScreenRecorder::Source, const String& layer); std::unique_ptr<ObsFeed> obs; void setObs (bool); std::atomic<bool> obsSound { true };
+    bool bounce (const std::vector<int>& layers); bool bouncing() const { return exporter && ! bounced.empty(); } std::vector<int> bounced; /* the ids of the layers that are on their way down */ std::unique_ptr<Exporter> exporter; std::unique_ptr<ScreenRecorder> recorder; std::shared_ptr<SoundTap> hostTap; Desk desk; static bool canTapComputer(); double recordFrom = 0; bool startRecording (ScreenRecorder::Source, const String& layer); std::unique_ptr<ObsFeed> obs; void setObs (bool); std::atomic<bool> obsSound { true }, idleOn { true }; /* idleOn: code goes on moving while the song is stopped */ std::atomic<double> stopped { 0 }; // since when it is, in milliseconds
     File file; bool dirty = false; static File folder (const char* sub);
     struct Ui { int clip = 0, param = pOpacity; double zoom = 14, from = 0; int top = 0, w = 1180, h = 760, tools = 280; bool snap = true, mixer = true; } ui;
 

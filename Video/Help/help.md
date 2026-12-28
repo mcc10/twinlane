@@ -154,6 +154,53 @@ A **Synth** clip draws moving shapes, without any video file.
 
 The program of the same name works alone, with a MIDI keyboard or the keys on the screen.
 
+# Hydra
+
+**Hydra** (hydra.ojack.xyz) is a language for live visuals, by Olivia Jack and others. A line of code makes a picture, and you change it while it plays.
+
+## The first picture
+1. Press **+ Hydra**. A clip appears, and a window with its code.
+2. Change a number, and press **Ctrl+Enter**. Shift+Enter works too.
+3. **Examples** has more to start from.
+
+A picture is a chain. It starts with a source, goes through changes, and ends with **.out()**:
+
+osc(12, 0.1, 1).kaleid(5).rotate(0.3).out()
+
+- **Sources:** osc, noise, voronoi, shape, gradient, solid, src.
+- **Turn and bend:** rotate, scale, repeat, kaleid, pixelate, scrollX, scrollY.
+- **Colour:** color, hue, saturate, contrast, brightness, invert, posterize, luma, thresh, colorama.
+- **Mix two:** add, blend, mult, diff, layer, mask.
+- **Bend one with another:** modulate, modulateRotate, modulateScale, modulateKaleid and more.
+
+As you type, a list offers the names: **Tab** takes one. Inside the brackets, the line under the code says what goes there.
+
+**With a mistake in it**, the line under the code says where and what. What played before goes on, so nothing goes black on stage.
+
+## With your song
+- **Four knobs:** the clip has **Knob 1** to **Knob 4**. In the code they are k1 to k4, from 0 to 1. Write them as a function: osc(() => k1 * 60).out()
+- Automate a knob, or give it an LFO. The LFO can be a channel's loudness or pitch, so any channel can play your code.
+- **The sound:** a.fft[0] is the bass and a.fft[3] the treble: shape(4, () => a.fft[0]).out()
+- **The beat:** a list goes one step on with every beat: color([1, 0, 0.5]). With .fast(2) it goes twice as fast, and .smooth() makes it glide. There is also **beat**, the song's own count.
+- **time** is in seconds from the start of the clip.
+
+## With your videos and cameras
+**s0** is everything on the layers below the clip. src(s0).kaleid(4).out() mirrors your video, text and phone cameras. The clip's **Opacity** mixes the plain picture back in.
+
+s0.initCam() and the like are for web pages. Put a **Camera** or **Video** clip on a layer below instead.
+
+## Feedback
+**src(o0)** is the picture before this one. Mix a little of something new into it, and it leaves trails: src(o0).scale(1.02).blend(osc(9), 0.1).out()
+
+There are four pictures, **o0** to **o3**: .out(o1) draws into the second. **render(o1)** shows it, and **render()** shows all four.
+
+## Good to know
+- With **Moves while the song is stopped** on, you see what you write without playing the song. When the song plays, the picture always follows it, and an export is the same every time.
+- Dark parts are see-through, so the layers behind show there. Put a black **Colour** clip below to stop that.
+- It needs a graphics card with OpenGL 3, which nearly every computer since 2010 has.
+- Code from the Hydra web page works here, except for what needs a web page: other scripts, web cameras and the mouse.
+- Every function, with examples: hydra.ojack.xyz/api
+
 # Bounce
 
 On a tape deck you mix some tracks down to one, to have the others free again. **Bounce** does that with layers.

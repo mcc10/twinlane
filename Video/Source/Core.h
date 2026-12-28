@@ -45,12 +45,12 @@ struct ComThread { ComThread(); ~ComThread(); bool on = false; }; // every threa
 
 // ---------------------------------------------------------------- settings of a clip
 enum P { pOpacity, pX, pY, pSize, pRotate, pHue, pSat, pLight, pContrast, pTint, pKey, pPulseSize, pPulseLight, pPulseWarp, pSound,
-         pTextSize, pReveal, pOutline, pFreqX, pFreqY, pWarp, pRate, pSynHue, pSpread, pSynSat, pFold, pMirror, pPixel, kParams };
+         pTextSize, pReveal, pOutline, pFreqX, pFreqY, pWarp, pRate, pSynHue, pSpread, pSynSat, pFold, pMirror, pPixel, pKnob1, pKnob2, pKnob3, pKnob4, kParams };
 struct ParamInfo { const char* id; const char* name; float lo, hi, def; const char* unit; float skew; const char* help; };
 const ParamInfo& info (int p);
 String paramText (int p, float v);
 
-enum Kind { kVideo, kPicture, kText, kSynth, kColour, kAudio, kCamera };
+enum Kind { kVideo, kPicture, kText, kSynth, kColour, kAudio, kCamera, kHydra };
 enum Blend { bNormal, bAdd, bScreen, bMultiply, bDifference, bLighten, kBlends };
 extern const char* const blendNames[kBlends];
 enum Shape { sBars, sRings, sPlasma, sTunnel, sWeave, sMoire, sScope, sClouds, kShapes };

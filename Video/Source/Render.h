@@ -2,6 +2,7 @@
 #include "Core.h"
 #include "Media.h"
 #include "Phones.h"
+#include "Hydra.h"
 
 namespace tv
 {
@@ -16,7 +17,7 @@ private:
 
 struct Live // what comes from outside the project: the host's knobs and the video synth plug-ins
 {
-    std::array<float, 8> layer { 1, 1, 1, 1, 1, 1, 1, 1 }; float fade = 0, hue = 0, synthWarp = 0, synthHue = 0, sat = 1; std::array<bool, 8> has {}; bool cameras = true; juce::uint8 ground = 0; /* what is behind everything: 0 black, 255 white */ Follow follow; std::array<SynthState, 8> synth;
+    std::array<float, 8> layer { 1, 1, 1, 1, 1, 1, 1, 1 }; float fade = 0, hue = 0, synthWarp = 0, synthHue = 0, sat = 1; std::array<bool, 8> has {}; bool cameras = true; bool exact = false; double idle = 0; /* exact: for a file. idle: seconds that code goes on while the song stands still */ juce::uint8 ground = 0; /* what is behind everything: 0 black, 255 white */ Follow follow; std::array<SynthState, 8> synth;
 };
 
 void drawSynth (Frame&, const SynthState&, const Hearing&, Pool&);
@@ -31,9 +32,9 @@ class Renderer // one per place that needs pictures: it keeps the files open
 public:
     FramePtr render (const Project&, double beat, int w, int h, const Hearing&, const Live&);
     void prepare (const Project&, double beat, int h); // opens the files of clips that come up soon
-    juce::String problem (int clip) const; // why its file does not show
+    juce::String problem (int clip) const; int problemLine (int clip) const { return hydra.problemLine (clip); } // why its file does not show, or what is wrong with its code
 private:
     struct Source { std::unique_ptr<VideoReader> matte; String path, error; std::unique_ptr<VideoReader> reader; int used = 0; }; std::map<int, std::shared_ptr<Source>> sources; std::map<String, FramePtr> pictures; struct Words { String key; FramePtr f; }; std::map<int, Words> words; mutable std::mutex lock; int count = 0;
-    struct Pair { FramePtr picture, matte; }; FramePtr source (const Project&, const Clip&, FramePtr& matte, double beat, int w, int h, const Hearing&, const Live&); FramePtr text (const Clip&, double beat, int w, int h, const Follow*); std::shared_ptr<Source> open (const Clip&); juce::SharedResourcePointer<Pool> pool; juce::SharedResourcePointer<Phones> phones;
+    struct Pair { FramePtr picture, matte; }; FramePtr source (const Project&, const Clip&, FramePtr& matte, double beat, int w, int h, const Hearing&, const Live&); FramePtr code (const Project&, const Clip&, double beat, int w, int h, const Hearing&, const Live&, const Frame* below); FramePtr text (const Clip&, double beat, int w, int h, const Follow*); std::shared_ptr<Source> open (const Clip&); juce::SharedResourcePointer<Pool> pool; juce::SharedResourcePointer<Phones> phones; Hydra hydra;
 };
 } // namespace tv

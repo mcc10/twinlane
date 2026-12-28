@@ -23,6 +23,9 @@ jobs:
       - name: Drive the whole program with a pretend controller
         timeout-minutes: 5
         run: build/TwinlaneAppTests_artefacts/Release/TwinlaneAppTests.exe
+      - name: Media Foundation, which Windows Server leaves out
+        shell: pwsh
+        run: Install-WindowsFeature Server-Media-Foundation | Out-String | Write-Host
       - name: Use the video editor inside Twinlane, as a person would
         timeout-minutes: 5
         run: build/TwinlaneAppTests_artefacts/Release/TwinlaneAppTests.exe --video build/video-inside
