@@ -38,7 +38,7 @@ for _ in range(4):
     except socket.timeout: pass
 print(who); right(bool(who) and who["app"] == "twinlane-camera" and who["port"] == 47801, "it answers who is there")
 right(join("000000" if code != "000000" else "111111")[1] == "NO code", "a wrong code is refused")
-s, a = join(code); print(a); right(a.startswith("OK "), "the right code is taken"); st = json.loads(a[3:]); right(len(st["lenses"]) >= 1, "it names its cameras")
+s, a = join(code); print(a); right(a.startswith("OK "), "the right code is taken"); st = json.loads(a[3:]); right(st["lenses"][st["lens"]] == "Back", "it starts with the back camera")
 k, turn, j = part(s)
 while k != b"TLJF": k, turn, j = part(s)
 print(size(j), "turn", turn, len(j), "bytes"); right(min(size(j)) >= 480, "pictures come"); open("frame.jpg", "wb").write(j); t0 = time.time(); n = 0
@@ -51,16 +51,18 @@ def state(f, secs=15):
         if k == b"TLJS" and f(json.loads(b)): return True
     return False
 s.sendall(b"HEIGHT 1080\n"); right(state(lambda v: v["height"] == 1080), "it changes the size"); time.sleep(1); s.sendall(b"ZOOM 2\nRUBBISH\nLENS 99\n"); print("zoom", state(lambda v: v["zoom"] > 1.5, 6))
-if len(st["lenses"]) > 1: s.sendall(b"LENS 1\n"); right(state(lambda v: v["lens"] == 1), "it changes the camera"); k = b""; t0 = time.time(); 
+if len(st["lenses"]) > 1: front = st["lenses"].index("Front"); s.sendall(f"LENS {front}\n".encode()); right(state(lambda v: v["lens"] == front), "it changes the camera"); k = b""; t0 = time.time(); 
 while time.time() - t0 < 10 and part(s)[0] != b"TLJF": pass
 def web(p):
     try: r = urllib.request.urlopen("http://127.0.0.1:47801" + p, timeout=10); return r.status, r.read(60000)
     except urllib.error.HTTPError as e: return e.code, b""
 right(web(f"/obs?code={code}")[0] == 200, "the page for OBS opens"); right(web("/obs?code=1")[0] == 403, "but not without the code"); x = web(f"/video?code={code}")[1]; right(x.count(b"--twinlane") >= 1 and b"\xff\xd8" in x, "and has pictures"); s.close()
-s, _ = join(code); s.sendall(b"HEIGHT 720\nLENS 0\n"); s.close(); time.sleep(2); subprocess.run(["timeout", "40", "google-chrome", "--headless=new", "--no-sandbox", "--disable-gpu", "--window-size=640,360", "--timeout=6000", "--screenshot=obs.png", f"http://127.0.0.1:47801/obs?code={code}"], capture_output=True)
-adb("shell", "input", "keyevent", "HOME"); time.sleep(2)
-try: a = join(code)[1]; gone = False
-except Exception: gone = True
+s, _ = join(code); s.sendall(f"HEIGHT 720\nLENS {st['lens']}\n".encode()); s.close(); time.sleep(2); subprocess.run(["timeout", "40", "google-chrome", "--headless=new", "--no-sandbox", "--disable-gpu", "--window-size=640,360", "--timeout=6000", "--screenshot=obs.png", f"http://127.0.0.1:47801/obs?code={code}"], capture_output=True)
+adb("shell", "input", "keyevent", "HOME"); gone = False
+for _ in range(15):
+    time.sleep(1)
+    try: join(code)[0].close()
+    except Exception: gone = True; break
 right(gone, "it stops when the app is left"); adb("shell", "am", "start", "-W", "-n", "com.twinlane.camera/.MainActivity"); time.sleep(4); s, a = join(code); right(a.startswith("OK "), "and starts again"); k = part(s)[0]
 while k != b"TLJF": k = part(s)[0]
 for _ in range(5): last = join("123")[1]

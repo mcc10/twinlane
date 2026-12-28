@@ -2,7 +2,7 @@
 
 A video editor and a video synthesizer for [Twinlane](../README.md). Both are VST3 plug-ins and programs of their own.
 
-- **Twinlane Video**: layers of video, pictures, text, colour and video synth on a timeline in beats, with a colour, opacity and blend for every layer. It records the screen and exports MP4.
+- **Twinlane Video**: layers of video, pictures, text, colour and video synth on a timeline in beats, with a colour, opacity and blend for every layer. It records the screen, takes phone cameras live, feeds OBS, and exports MP4.
 - **Twinlane Video Synth**: an instrument. Notes from a track play its picture, and the editor can show it as a clip.
 
 Windows 10 or 11, 64-bit. Nothing else has to be installed: Windows itself reads and writes the video.
@@ -30,6 +30,24 @@ Windows 10 or 11, 64-bit. Nothing else has to be installed: Windows itself reads
 ## Recording the screen
 
 **Record screen**, choose the screen, press **Stop**. The recording appears as a clip on a layer named Screen, and is kept in `Videos\Twinlane Video\Recordings`. In the same menu: the song in Twinlane, what the computer plays, the microphone.
+
+## Phone cameras
+
+With **Twinlane Camera** (in [Camera](../Camera/README.md)), an Android phone is a live layer.
+
+1. Open Twinlane Camera on the phone, on the same Wi-Fi as the computer.
+2. Press **+ Camera**, choose the phone and type its code. After that it connects by itself.
+3. The clip shows the phone live, with colour, blend, key and automation like any other. The camera, zoom, light and size are in its settings.
+4. A live clip is not exported. Press **Record this camera**, and the take lands on a layer of its own.
+
+Each phone is a clip of its own, so you can use several.
+
+## OBS
+
+1. Press **OBS > Send the picture to OBS**. The address is copied.
+2. In OBS: **Sources > + > Browser**, paste it as the URL, and set the width and height that the menu shows (1280 x 720 for full HD projects).
+
+OBS then shows the finished picture, all layers and effects included, also when the editor's window is closed. The address stays the same and only works on this computer. OBS takes the sound from the desktop, or with its Application Audio Capture.
 
 ## Known limits
 

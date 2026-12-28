@@ -6,7 +6,7 @@ jobs:
   windows:
     if: ${{ ! github.event.repository.private }} # Windows builds are free only while this repo is public
     runs-on: windows-latest
-    permissions: { contents: read }
+    permissions: { contents: write } # only to save the finished programs on their own branch
     defaults: { run: { shell: bash } }
     steps:
       - uses: actions/checkout@v4
@@ -32,12 +32,18 @@ jobs:
         shell: pwsh
         run: |
           foreach ($n in "TwinlaneVideo", "TwinlaneVideoSynth") { $e = Get-ChildItem "bv/${n}_artefacts/Release/Standalone/*.exe" | Select-Object -First 1; $p = Start-Process $e.FullName -PassThru; Start-Sleep 8; $p.Refresh(); if ($p.HasExited) { Write-Error "$($e.Name) closed by itself, exit code $($p.ExitCode)"; exit 1 }; Write-Host "$($e.Name): '$($p.MainWindowTitle)'"; Stop-Process -Id $p.Id }
-      - uses: actions/upload-artifact@v4
-        if: always()
-        with: { name: video-test-output, path: video-test-output, if-no-files-found: ignore }
       - name: Gather
+        if: always()
         run: |
-          mkdir -p "out/VST3" && cp -r bv/TwinlaneVideo_artefacts/Release/VST3/*.vst3 bv/TwinlaneVideoSynth_artefacts/Release/VST3/*.vst3 out/VST3/
+          mkdir -p out/VST3 out/test && cp -r bv/TwinlaneVideo_artefacts/Release/VST3/*.vst3 bv/TwinlaneVideoSynth_artefacts/Release/VST3/*.vst3 out/VST3/
           cp bv/TwinlaneVideo_artefacts/Release/Standalone/*.exe bv/TwinlaneVideoSynth_artefacts/Release/Standalone/*.exe out/ && cp Video/README.md LICENSE LICENSES.txt out/
-      - uses: actions/upload-artifact@v4
-        with: { name: Twinlane-Video-Windows, path: out }
+          cp video-test-output/* out/test/ || true
+      - name: Save the result on the twinlane-video-build branch
+        if: always()
+        run: |
+          # One commit, replaced every time, so the repo does not grow with each build.
+          mkdir -p out && cd out && printf '* -text\n' > .gitattributes && git init -q -b twinlane-video-build
+          git config user.name "github-actions[bot]"; git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add -A && git commit -qm "Twinlane Video build of $GITHUB_SHA, ${{ job.status }}"
+          git -c http.extraheader="AUTHORIZATION: basic $(printf 'x-access-token:%s' "$TOKEN" | base64 -w0)" push -q --force "https://github.com/$GITHUB_REPOSITORY.git" twinlane-video-build
+        env: { TOKEN: "${{ github.token }}" }

@@ -76,7 +76,7 @@ class MainActivity : ComponentActivity() {
     private val tilt by lazy { object : OrientationEventListener(this) { override fun onOrientationChanged(d: Int) { if (d < 0) return; val r = when (d) { in 60..120 -> Surface.ROTATION_270; in 150..210 -> Surface.ROTATION_180; in 240..300 -> Surface.ROTATION_90; in 0..30, in 330..360 -> Surface.ROTATION_0; else -> return }; analysis?.let { if (it.targetRotation != r) it.targetRotation = r } } } }
 
     override fun onCreate(b: Bundle?) {
-        super.onCreate(b); window.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON); code = prefs.getString("code", null) ?: newCode(); lens = prefs.getInt("lens", 0); height = prefs.getInt("height", 720); build()
+        super.onCreate(b); window.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON); code = prefs.getString("code", null) ?: newCode(); lens = prefs.getInt("lens", -1); height = prefs.getInt("height", 720); build()
         if (checkSelfPermission(Manifest.permission.CAMERA) == PackageManager.PERMISSION_GRANTED) startCamera() else ask.launch(Manifest.permission.CAMERA)
     }
     override fun onStart() {
@@ -92,7 +92,7 @@ class MainActivity : ComponentActivity() {
     // ---- the camera
     private fun startCamera() { val f = ProcessCameraProvider.getInstance(this); f.addListener({ val p = runCatching { f.get() }.getOrNull(); if (p == null) { state.text = "The camera could not be opened"; return@addListener }; provider = p; infos = p.availableCameraInfos; val seen = HashMap<String, Int>(); names = infos.map { i -> val n = when (i.lensFacing) { CameraSelector.LENS_FACING_FRONT -> "Front"; CameraSelector.LENS_FACING_BACK -> "Back"; else -> "Other" }; val k = (seen[n] ?: 0) + 1; seen[n] = k; if (k > 1) "$n $k" else n }; bind() }, mainExecutor) }
     private fun bind() {
-        val p = provider ?: return; if (infos.isEmpty()) { state.text = "This phone has no camera that can be used"; return }; if (lens !in infos.indices) lens = 0; val want = infos[lens]
+        val p = provider ?: return; if (infos.isEmpty()) { state.text = "This phone has no camera that can be used"; return }; if (lens !in infos.indices) lens = infos.indexOfFirst { it.lensFacing == CameraSelector.LENS_FACING_BACK }.coerceAtLeast(0); val want = infos[lens]
         val pick = ResolutionSelector.Builder().setResolutionStrategy(ResolutionStrategy(Size(height * 16 / 9, height), ResolutionStrategy.FALLBACK_RULE_CLOSEST_HIGHER_THEN_LOWER)).setAspectRatioStrategy(androidx.camera.core.resolutionselector.AspectRatioStrategy.RATIO_16_9_FALLBACK_AUTO_STRATEGY).build()
         val old = analysis?.targetRotation; val a = ImageAnalysis.Builder().setResolutionSelector(pick).setBackpressureStrategy(ImageAnalysis.STRATEGY_KEEP_ONLY_LATEST).build(); if (old != null) a.targetRotation = old; a.setAnalyzer(worker, ::look); val v = Preview.Builder().build(); v.surfaceProvider = view.surfaceProvider
         try { p.unbindAll(); camera = p.bindToLifecycle(this, CameraSelector.Builder().addCameraFilter { l -> l.filter { it == want }.ifEmpty { l } }.build(), v, a); analysis = a; camera?.cameraInfo?.zoomState?.observe(this) { note() }; camera?.cameraInfo?.torchState?.observe(this) { note() } } catch (e: Exception) { camera = null; state.text = "This camera could not be opened: ${e.message}" }
