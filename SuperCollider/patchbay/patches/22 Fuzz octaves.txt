@@ -1,0 +1,16 @@
+# group: Your patches
+# no pitch tracking at all: instant, follows the string itself
+gtr.out > track.in
+gtr.out > out.clean
+gtr.out > divide.in
+divide.fuzz > mix.in1
+divide.sub1 > mix.in2
+divide.sub2 > mix.in3
+divide.up > mix.in4
+mix.out > vcf1.in
+track.env > vcf1.cv
+vcf1.lp > out.l
+vcf1.cutoff = 350
+vcf1.res = 0.45
+vcf1.cv = 4
+out.blend = 0.7

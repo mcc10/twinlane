@@ -19,7 +19,6 @@ A new project holds one modular synth: play it with the Z and Q rows of the keyb
 - **Paper Trail**, a band piece made to test the sheet music: guitar with tab, chords, triplets, ties, 7/8 bars, an alto sax part and drums. Its code lane brings SuperCollider parts in and out. See Windows > Sheet music.
 - **Loose Threads**, chopped breaks: retriggers, reversed slices, lanes at 3:2 and 5:4 that drift, a lane that changes speed, and a part where the code lane takes the break over from the grid and shuffles its slices. The break is made by Twinlane, not sampled.
 
-The code in the last two needs SuperCollider installed; the rest plays without it.
 
 ## The window
 
@@ -48,9 +47,22 @@ Every setting shows its real value and unit, with its range on the bar. Drag the
 
 Velocity, chance, length, cutoff, decay, pan, bend, speed and late by, for one note at a time. **Speed** makes the whole track run faster or slower from that step on, until its pattern restarts. In the grid, `70%` is a chance, `x1.5` a speed, and `*` means something else is set.
 
+## Updates
+**Windows > Check for updates** shows every language and engine inside Twinlane with its version: SuperCollider, sc3-plugins, Csound, ChucK, Pure Data, Hydra and Verovio. Press **Check for updates** to see the newest ones beside them.
+
+- **Download and install** puts the new Twinlane in place of this one, the program and the plug-in. Save your song first. Close Twinlane, and your DAW if it runs there, and open it again.
+- The languages are built into the program, so they arrive with a new Twinlane, not one by one.
+- Every download is compared with its checksum before anything changes. If Windows does not allow a folder to be changed, Twinlane says which one and shows the new files, so you can copy them.
+- Nothing is checked or downloaded until you press the button.
+
+New releases of the languages are looked for every week. One goes into Twinlane only after the whole program was built with it and passed its tests.
+
 ## SuperCollider
 
-This needs SuperCollider installed (supercollider.github.io). Twinlane finds it by itself; its sound engine is built in, so no second audio device opens.
+SuperCollider is inside Twinlane: its language, its classes, its help and its sound engine. Nothing has to be installed, and no second audio device opens.
+
+- **If you have SuperCollider installed**, Twinlane uses that one's language, because it can also open windows. **Alt+click** the button with SuperCollider's state on the code page to use the one inside Twinlane instead.
+- **The one inside has no windows of its own.** Code that opens a window, such as **Workstation** or anything with `Window` and `Slider`, needs the full SuperCollider (free, supercollider.github.io).
 
 Press **Code**, or **code** on any track. Each track is a stack of blocks that you build yourself, and so is the master.
 
@@ -330,7 +342,7 @@ WAV, AIFF, MP3, FLAC and OGG load everywhere a sample can go: slots, pads, lanes
 
 The box beside each name in the instrument list says which channel it plays on. It starts as a dash: notes play on the channel they are written on, and your keyboard or pads play on the channel you have selected. Click the box and type a number, and from then on that instrument always plays on that channel, whether the notes come from the grid or from your hands. They go through that channel's volume, pan and effects. Empty the box to go back. Notes of a recording are still written on the channel you record on. A pad in a drum rack with an **Out** of its own keeps it.
 
-An LFO can move the number: right-click the box, or press **+ Control to move** on the LFO tab and then click the box. Alt+click automates it. **Lowest** and **Highest** say between which channels it goes. Each note goes to the channel the LFO points at when it starts, and stays there until it ends, so nothing is cut off. A box that moves shows `~`.
+An LFO can move the number: right-click the box, or press **+ Control to move** on the LFO tab and then click the box. Alt+click automates it. **Lowest** and **Highest** say between which channels it goes. Each note goes to the channel the LFO points at when it starts, and stays there until it ends, so nothing is cut off. A VST has a single output, so its ringing notes move along with the new one. A box that moves shows `~`.
 
 ### The order of the list
 
@@ -402,6 +414,20 @@ Drag a numbered handle, or its fader. Below the graph are the selected band's ki
 Five built-in speaker cabinets with mic position and distance, or your own impulse response: press **Load file** and pick a WAV. It adds no delay. Mic and Distance only affect the built-in cabinets.
 
 For guitar, put Drive before Cab, choose **In 1** or **In 2** under the instrument list, and turn on **hear in** for the track.
+
+## Patchbay: a guitar synth with cables
+A whole wall of modules, patched with cables, played by your guitar or by the notes in the grid. It is Matt's own SuperCollider guitar synth, made into an instrument.
+
+- **As an instrument:** Sound > New > **Patchbay instrument**. It plays the notes of its track, and a keyboard. For your guitar, choose the track and press **Hear my guitar** in its window (or *hear in* on the track). The last pick or key wins.
+- **As an effect:** Add effect > **Portal: Patchbay**, on the track with your guitar. It takes what is on the track, live or recorded, so you can record first and change the patch afterwards. Exports have it.
+- **Patching:** drag from socket to socket. Drag a plug out to move it, or drop it in the open to unplug it. Click a plugged input to choose its cable, and set how much goes through at the top. Right-click a socket to empty it. Several cables may share a socket, and loops are allowed.
+- **Knobs:** drag up and down, Shift for fine steps, double-click to reset, right-click to type a value.
+- **As text** shows the patch as lines like `vco1.saw > mix.in1` and `vcf1.cutoff = 900`. Patches saved by the SuperCollider version open here too: drop the .txt on the window.
+- **Beef**, on the output: more bottom, a compressor, soft saturation and width. At 0 the synth is as it was.
+- **Your patches** has the nine of the original. **Beefed up** has seven new ones, with the saw stack, the amp and the ensemble.
+- Your input settings (gain, gate, sensitivity, pick, master) stay when you choose another patch.
+- It hears one note at a time. **Fuzz amp** and **Fuzz octaves** follow the string itself, so they take chords and have no delay.
+- **Test string** plays a built-in string, to try patches without a guitar. SuperCollider does not have to be installed.
 
 ## Video
 **Video**, at the top right, or Tab + V, opens a video editor in place of the grid: layers of videos, pictures, text, colours and phone cameras, and a video synth, on a timeline that counts in beats.
@@ -799,7 +825,7 @@ The channel goes onto the song's own clock, so that it stays with the rest. One 
 - An effect is a function that starts with `in`: `{ |in, cutoff = 800| LPF.ar(in, cutoff) }`. An instrument is one without: `{ |freq, gate, amp| ... }`. A SynthDef works too, for either. If a function has no envelope that ends the note, it gets a short one.
 - **Every other argument is a slider.** A comment on a line of its own sets its range: `// cutoff 50 12000 exp Hz`. Or its choices: `// shape: sine, saw, square`. The first 15 can be automated in lanes, the window shows up to 32.
 - `bpm`, `beat` and `playing` follow the song, if the function asks for them.
-- **Run** (Ctrl+Enter) needs SuperCollider on the computer, because only it can read the language. What it makes is kept with the song, so patches play with SuperCollider off, or on a computer without it. After a mistake, what worked before plays on.
+- **Run** (Ctrl+Enter) asks the SuperCollider inside Twinlane, because only it can read the language. What it makes is kept with the song, so patches play with SuperCollider off, or on a computer without it. After a mistake, what worked before plays on.
 - Code that arrives in somebody else's song is not run by itself. Its compiled sound plays; the code runs when you press Run.
 - The output is held to 12 dB over full scale, whatever the code does.
 

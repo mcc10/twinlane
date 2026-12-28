@@ -1,0 +1,25 @@
+# group: Your patches
+# your real string FMs the oscillator and rings against it
+gtr.out > track.in
+gtr.out > out.clean
+track.pitch > vco1.pitch
+gtr.out > vco1.fm
+gtr.out > ring.a
+vco1.sin > ring.b
+vco1.tri > mix.in1
+ring.ring > mix.in2
+mix.out > fold.in
+track.env > fold.cv
+fold.fold > vca1.in
+track.env > vca1.cv
+vca1.out > vcf1.in
+vcf1.lp > delay.in
+delay.l > out.l
+delay.r > out.r
+vco1.fm = 3
+ring.drive = 6
+fold.amount = 1.2
+fold.cv = 2
+vcf1.cutoff = 5000
+vcf1.res = 0.1
+delay.mix = 0.2

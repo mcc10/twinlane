@@ -6,6 +6,7 @@
 #include "ScPatch.h"
 #include "SynthLibrary.h"
 #include "Editor.h"
+#include "Updates.h"
 #include <juce_cryptography/juce_cryptography.h>
 #if JucePlugin_Build_Standalone
  #include <juce_audio_plugin_client/Standalone/juce_StandaloneFilterWindow.h>
@@ -20,7 +21,7 @@ Processor::Processor()
     : AudioProcessor (allBuses())
 {
     code.onGrid = [this] (const juce::String& to, const std::vector<CodeBridge::GridNote>& n) { notesFromCode (to, n); };
-    ui.curve.fill (-1); ui.groupCurve.fill (-1); { const auto r = guitarRules(); engine.pickKeys = (int) keyMask (r.key, r.scale); engine.pickMove = r.move; } if (const auto f = settings().getValue ("sclang"); f.isNotEmpty()) CodeBridge::chosenLanguage() = juce::File (f);
+    ui.curve.fill (-1); ui.groupCurve.fill (-1); { const auto r = guitarRules(); engine.pickKeys = (int) keyMask (r.key, r.scale); engine.pickMove = r.move; } tl::Updates::tidy(); CodeBridge::onlyBuiltIn = settings().getBoolValue ("ownSclang", false); if (const auto f = settings().getValue ("sclang"); f.isNotEmpty()) CodeBridge::chosenLanguage() = juce::File (f);
     keys.reset (44100);
     userSynthFolder() = settings().getValue ("synthFolder"); code.onDef = [this] (int id, bool ok, juce::String t) { if (! ScForge::get().heard (id, ok, t)) mySynths.heard (id, ok, t); }; loadPadMap(); model = *starterSong (false);
     plugins.enabled = true; engine.setShelf (&plugins); offlineShelf() = [this] (const Song& s, double r) { return plugins.copies (s, r); };
@@ -121,7 +122,7 @@ void Processor::editInstrument (int i, const std::function<void (Instrument&)>& 
 void Processor::replaceSong (std::shared_ptr<Song> s)
 { ++songsOpened; if (room) room->keep (true); if (plugins.enabled) { model = plugins.withStates (model); plugins.forget(); }
     engine.stop(); setHushed (false); codeTried = false; wanted.clear(); for (int c = 0; c < kCodeChannels; ++c) for (int r = 0; r < kCodeRows; ++r) if (code.cells[(size_t) c][(size_t) r] != CodeBridge::stopped) code.stop (c, r); if (std::find (code.loose.begin(), code.loose.end(), true) != code.loose.end() && code.state == CodeBridge::ready) { code.loose.fill (false); code.eval ("CmdPeriod.run"); } // also what a clip started by itself
-    engine.seqPos = 0; engine.editPattern = 0; ui.line = 0; openKeys (-1, -1); engine.blocks->clear(); for (auto& m : made) m = {}; Shared::all().forget(); for (auto& t : termCores) t = nullptr;
+    for (auto& x : engine.listenOn) x = -1; engine.seqPos = 0; engine.editPattern = 0; ui.line = 0; openKeys (-1, -1); engine.blocks->clear(); for (auto& m : made) m = {}; Shared::all().forget(); for (auto& t : termCores) t = nullptr;
     edit ([&] (Song& m) { m = *s; });
 }
 
@@ -464,7 +465,7 @@ void Processor::replaceInstrument (int i, InstPtr with)
 void Processor::setInstrumentChannel (int i, int pos) { if (pos >= (int) model.layout.size()) return; editInstrument (i, [&] (Instrument& x) { x.out = pos < 0 ? -1 : model.layout[(size_t) pos]; }); }
 void Processor::moveInstrument (int from, int to)
 {
-    if (from == to || from < 0 || to < 0 || from >= kMaxInst || to >= kMaxInst) return; for (auto& i : model.instruments) if (i && i->plugin) { engine.panic(); break; } openKeys (-1, -1); edit ([&] (Song& s) { tl::moveInstrument (s, from, to); }); selectInstrument (to);
+    if (from == to || from < 0 || to < 0 || from >= kMaxInst || to >= kMaxInst) return; openKeys (-1, -1); edit ([&] (Song& s) { tl::moveInstrument (s, from, to); }); selectInstrument (to);
 }
 void Processor::removeInstrument (int i)
 {
@@ -1088,7 +1089,7 @@ void Processor::blockTick()
 void Processor::codeTick()
 {
     if (! code.onReady) { code.onReady = [this] { codeReady(); }; code.onChange = [this] { sendChangeMessage(); }; }
-    code.poll(); engine.dropCode(); feedSynths(); feedPads(); if (plugins.poll (model)) publish(); if (const auto t = juce::Time::getMillisecondCounter(); room && t > nextVideo) { nextVideo = t + 1000; videoNew |= room->keep (false); } keepRecovery();
+    code.poll(); engine.dropCode(); feedSynths(); feedPads(); if (plugins.poll (model)) publish(); if (! ui.master && model.has (ui.track) && ui.inst >= 0 && ui.inst < kMaxInst && engine.monitor[(size_t) ui.track]) engine.listenOn[(size_t) ui.inst] = ui.track; if (const auto t = juce::Time::getMillisecondCounter(); room && t > nextVideo) { nextVideo = t + 1000; videoNew |= room->keep (false); } keepRecovery();
     if (code.state == CodeBridge::ready || code.state == CodeBridge::starting) { if (code.rate != rate()) { code.shutdown(); startCode(); } } // the server is built for one sample rate
     else if (! codeTried && code.state == CodeBridge::off) { bool any = false; for (int c = 0; c < kCodeChannels; ++c) if (c == kMaster || model.has (c)) for (int r = 0; r < kCodeRows; ++r) any |= ! model.codeOf (c).native (r) && (model.codeOf (c).runs (r) || (c != kMaster && r < kClips && stepped (c, r))) && allowed (model.codeOf (c).text[(size_t) r]); if (any) startCode(); }
     if (code.state == CodeBridge::ready && codeInsts != model.instruments) { codeInsts = model.instruments; code.sendSamples (model); }

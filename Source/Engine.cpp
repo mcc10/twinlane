@@ -18,7 +18,7 @@ static inline float hermite (const float* d, int len, double pos)
 static bool runsOver (const Clip&, int len);
 
 Engine::~Engine() = default;
-Engine::Engine() : blocks (std::make_unique<BlockRack>()) { for (auto& x : padMap) x = -1; padScratch.ensureSize (8192); setSong (std::make_shared<Song>()); std::swap (graph, pending); hasPending = false; song = graph->song; prepare (44100, 512); }
+Engine::Engine() : blocks (std::make_unique<BlockRack>()) { for (auto& x : padMap) x = -1; for (auto& x : listenOn) x = -1; padScratch.ensureSize (8192); setSong (std::make_shared<Song>()); std::swap (graph, pending); hasPending = false; song = graph->song; prepare (44100, 512); }
 
 void Engine::prepare (double newRate, int block)
 {
@@ -339,6 +339,15 @@ void Engine::runCode()
     numCodeHits = std::min (numCodeHits, CodeSource::kMaxHits / 2); std::array<CodeSource::PadHit, CodeSource::kMaxHits> hits; const float* through[kCodeChannels * 2]; std::copy_n (in, kCodeChannels * 2, through); blocks->begin (codeClock, through, live, rate); const int got = code->run (through, out, live, codeClock, hits.data()); blocks->finish (in, out); for (int i = 0; i < got && numCodeHits < CodeSource::kMaxHits; ++i) codeHits[(size_t) numCodeHits++] = hits[(size_t) i];
 }
 
+// An instrument changed places in the list: the notes that sound, and what each column played last, go by its new number.
+void Engine::followMove()
+{
+    const auto was = std::exchange (moveSeen, song->moved); int from, to; if (moveSeen.was == was.id) { from = moveSeen.from; to = moveSeen.to; } else if (was.was == moveSeen.id) { from = was.to; to = was.from; } // undone
+    else { for (auto& t : tracks) { for (auto& v : t.synths) v.dying = true; letLibsGo (t, true); } return; }
+    auto go = [&] (int& i) { i = movedSlot (i, from, to); }; auto turn = [&] (auto& a, int each) { const auto b = a.begin(); if (from < to) std::rotate (b + from * each, b + (from + 1) * each, b + (to + 1) * each); else std::rotate (b + to * each, b + from * each, b + (from + 1) * each); };
+    for (auto& t : tracks) { for (auto& l : t.last) go (l.inst); for (auto& v : t.voices) { go (v.slot); go (v.from); } for (auto& v : t.synths) go (v.inst); for (auto& v : t.libs) { go (v.inst); go (v.rack); } for (auto& a : t.arps) go (a.inst); }
+    turn (padOn, 1); turn (turns, 1); turn (padOwner, kPads); std::array<int, kMaxInst> hear; for (size_t i = 0; i < hear.size(); ++i) hear[i] = listenOn[i]; turn (hear, 1); for (size_t i = 0; i < hear.size(); ++i) listenOn[i] = hear[i];
+}
 void Engine::stopNow()
 {
     if (ringOut) for (int t = 0; t < kTracks; ++t) { auto& ts = tracks[(size_t) t]; const auto& pat = *song->patterns[(size_t) currentPattern()]; if (const double line = ts.twin - (double) ts.lap * pat.lines; playing && line > 0.5) carry (t, pat, line); }
@@ -360,7 +369,7 @@ void Engine::process (juce::AudioBuffer<float>& out, const juce::AudioBuffer<flo
     juce::ScopedNoDenormals nd;
     {
         const juce::SpinLock::ScopedTryLockType sl (swapLock);
-        if (sl.isLocked() && hasPending) { std::swap (graph, pending); song = graph->song; hasPending = false; } // the old graph still holds the old song, so nothing is freed here
+        if (sl.isLocked() && hasPending) { std::swap (graph, pending); song = graph->song; hasPending = false; if (song->moved.id != moveSeen.id) followMove(); } // the old graph still holds the old song, so nothing is freed here
         if (sl.isLocked() && hasNextClip) { std::swap (clip, nextClip); hasNextClip = false; clipPos = 0; }
         if (sl.isLocked() && hasNextHost) { std::swap (synthHost, nextHost); hasNextHost = false; hostPos = 0; hostOut.clear(); for (auto& t : tracks) for (auto& v : t.libs) v = {}; }
         if (sl.isLocked() && hasNextCode) { std::swap (code, nextCode); hasNextCode = false; codePos = 0; codeIn.clear(); codeWas.clear(); codeOut.clear(); if (code) startCode (playing); }
@@ -440,7 +449,7 @@ void Engine::process (juce::AudioBuffer<float>& out, const juce::AudioBuffer<flo
     while (pos < n)
     {
         int seg = n - pos;
-        if (hosting) { if (hostPos == 0) { ++hostBlock; if (! synthHost) hostOut.clear(); float* o[(kTracks + kPadBuses) * 2] {}; for (int t : song->layout) for (int c = 0; c < 2; ++c) o[t * 2 + c] = hostOut.getWritePointer (t * 2 + c); for (int t = kTracks; t < kTracks + (int) graph->pads.size(); ++t) for (int c = 0; c < 2; ++c) o[t * 2 + c] = hostOut.getWritePointer (t * 2 + c); if (synthHost) synthHost->run (o); if (graph->anyPlug) runPlugins(); } seg = std::min (seg, SynthHost::kBlock - hostPos); }
+        if (hosting) { if (hostPos == 0) { ++hostBlock; if (! synthHost) hostOut.clear(); float* o[(kTracks + kPadBuses) * 2] {}; for (int t : song->layout) for (int c = 0; c < 2; ++c) o[t * 2 + c] = hostOut.getWritePointer (t * 2 + c); for (int t = kTracks; t < kTracks + (int) graph->pads.size(); ++t) for (int c = 0; c < 2; ++c) o[t * 2 + c] = hostOut.getWritePointer (t * 2 + c); if (synthHost) synthHost->run (o); if (graph->anyPlug) { std::swap (plugLive, plugLiveWas); plugLive.clear(); runPlugins(); } else taken.fill (false); } seg = std::min (seg, SynthHost::kBlock - hostPos); }
         if (code) { if (codePos == 0) runCode(); seg = std::min (seg, CodeSource::kBlock - codePos); }
         if (lead > 0) seg = std::min (seg, lead);
         double endsAt = -1; // samples until the master pattern ends, if it ends in this segment
@@ -464,6 +473,7 @@ void Engine::process (juce::AudioBuffer<float>& out, const juce::AudioBuffer<flo
         }
         const bool ends = endsAt >= 0;
         if (code && seg > 0 && in.getNumChannels() > 0) for (int c = 0; c < 2; ++c) codeLive.copyFrom (c, codePos, in, std::min (c, in.getNumChannels() - 1), pos, seg);
+        if (hosting && graph->anyPlug && seg > 0 && in.getNumChannels() > 0) for (int c = 0; c < 2; ++c) plugLive.copyFrom (c, hostPos, in, std::min (c, in.getNumChannels() - 1), pos, seg);
         if (seg > 0) segment (out, in, midi, pos, seg, endsAt);
         pos += seg; clock += seg;
         if (hosting) hostPos = (hostPos + seg) % SynthHost::kBlock;
@@ -827,14 +837,14 @@ void Engine::libKill (int offset, LibVoice& v) { if (v.synth >= 0) { if (synthHo
 // Once every 64 samples: plug-in instruments are played into the track that last sent them a note, and told what automation says.
 void Engine::runPlugins()
 {
-    const bool run = playing; const auto* pat = run ? song->patterns[(size_t) currentPattern()].get() : nullptr;
+    taken.fill (false); const bool run = playing; const auto* pat = run ? song->patterns[(size_t) currentPattern()].get() : nullptr;
     for (size_t i = 0; i < graph->plugs.size(); ++i)
     {
         auto* b = graph->plugs[i].get(); if (b == nullptr) continue; const auto& in = *song->instruments[i]; std::array<float, kPlugKnobs> v = in.plugV;
         if (run) for (int t : song->layout) if (const auto& cs = pat->tracks[(size_t) t].curves; cs.hasSynth()) for (int k = 0; k < kPlugKnobs; ++k) { const int key = synKey ((int) i, k / 6, k % 6); if (const auto& c = cs[key]; ! c.empty() && ! held (key)) v[(size_t) k] = evalCurve (c, std::fmod (tracks[(size_t) t].local, (double) pat->lines)); }
         tick = 1 << 20; for (int k = 0; k < kPlugKnobs; k += 6) { const int m = std::min (6, kPlugKnobs - k); applyLfo (-1, synKey ((int) i, k / 6, 0), m, v.data() + k); }
         for (int k = 0; k < (int) std::min<size_t> (kPlugKnobs, in.plugin->knobs.size()); ++k) if (std::abs (v[(size_t) k] - b->sent[(size_t) k].load()) > 1.0e-5f) { b->sent[(size_t) k] = v[(size_t) k]; b->set (k, v[(size_t) k]); }
-        float l[PluginBox::kBlock] {}, r[PluginBox::kBlock] {}; b->run (l, r, song->bpm, absLines / song->lpb, run); const int t = b->bus > 0 && b->bus <= (int) graph->pads.size() ? kTracks + b->bus - 1 : song->has (b->track) ? b->track : song->layout.front(); const float g = in.gain / 0.8f;
+        float l[PluginBox::kBlock] {}, r[PluginBox::kBlock] {}; if (b->listens()) { int from = listenOn[i]; if (from < 0 || ! song->has (from) || ! monitor[(size_t) from]) from = b->track >= 0 && song->has (b->track) && monitor[(size_t) b->track] ? b->track : -1; if (from >= 0) { taken[(size_t) from] = true; b->track = from; std::copy_n (plugLiveWas.getReadPointer (0), PluginBox::kBlock, l); std::copy_n (plugLiveWas.getReadPointer (1), PluginBox::kBlock, r); } } b->run (l, r, song->bpm, absLines / song->lpb, run); const int t = b->bus > 0 && b->bus <= (int) graph->pads.size() ? kTracks + b->bus - 1 : song->has (b->track) ? b->track : song->layout.front(); const float g = in.gain / 0.8f;
         if (! (juce::FloatVectorOperations::findMaximum (l, PluginBox::kBlock) < 40.0f && juce::FloatVectorOperations::findMaximum (r, PluginBox::kBlock) < 40.0f)) continue; // never pass on a runaway
         juce::FloatVectorOperations::addWithMultiply (hostOut.getWritePointer (t * 2), l, g, PluginBox::kBlock); juce::FloatVectorOperations::addWithMultiply (hostOut.getWritePointer (t * 2 + 1), r, g, PluginBox::kBlock);
     }
@@ -1368,7 +1378,7 @@ void Engine::renderTrack (int t, juce::AudioBuffer<float>& out, const juce::Audi
     else if (taping) { if (tr.recordOwnOutput) record (t, wl, wr, n, len, twinc); else record (t, il, ir, n, len, twinc); }
     else if (ts.recActive) { endTake (t); ts.recActive = false; ts.numSplits = 0; }
     if (guitarOn) { juce::FloatVectorOperations::add (wl, gl, n); juce::FloatVectorOperations::add (wr, gr, n); } // the clean guitar, as loud as the mix lets it be
-    else if (monitor[(size_t) t] && il != nullptr)
+    else if (monitor[(size_t) t] && il != nullptr && ! taken[(size_t) t])
     {
         juce::FloatVectorOperations::add (wl, il, n);
         juce::FloatVectorOperations::add (wr, ir, n);

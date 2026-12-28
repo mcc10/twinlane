@@ -12,7 +12,7 @@ struct PluginHost::Live : PluginBox, juce::AudioProcessorListener, juce::AudioPl
     ~Live() override { if (plug) { plug->removeListener (this); plug->setPlayHead (nullptr); plug->releaseResources(); } }
     void start (double r)
     {
-        rate = r; plug->releaseResources(); auto l = plug->getBusesLayout(); const auto st = juce::AudioChannelSet::stereo(), mono = juce::AudioChannelSet::mono(); for (int i = 1; i < l.inputBuses.size(); ++i) l.inputBuses.getReference (i) = juce::AudioChannelSet::disabled(); for (int i = 1; i < l.outputBuses.size(); ++i) l.outputBuses.getReference (i) = juce::AudioChannelSet::disabled();
+        if (auto* q = dynamic_cast<PatchPlug*> (plug.get())) ear = q->language().listens && q->getPluginDescription().isInstrument; rate = r; plug->releaseResources(); auto l = plug->getBusesLayout(); const auto st = juce::AudioChannelSet::stereo(), mono = juce::AudioChannelSet::mono(); for (int i = 1; i < l.inputBuses.size(); ++i) l.inputBuses.getReference (i) = juce::AudioChannelSet::disabled(); for (int i = 1; i < l.outputBuses.size(); ++i) l.outputBuses.getReference (i) = juce::AudioChannelSet::disabled();
         auto with = [&] (const juce::AudioChannelSet& a, const juce::AudioChannelSet& b) { auto x = l; if (! x.inputBuses.isEmpty()) x.inputBuses.getReference (0) = a; if (! x.outputBuses.isEmpty()) x.outputBuses.getReference (0) = b; return plug->setBusesLayout (x); };
         if (plug->getPluginDescription().pluginFormatName == "VST") {} /* the older kind has the channels it has */ else if (! with (st, st) && ! with (juce::AudioChannelSet::disabled(), st) && ! with (mono, st)) with (mono, mono);
         plug->setPlayHead (this); plug->setRateAndBufferSizeDetails (r, kBlock); plug->prepareToPlay (r, kBlock); ins = plug->getTotalNumInputChannels(); outs = plug->getTotalNumOutputChannels(); buf.setSize (std::max ({ 2, ins, outs }), kBlock); queue.ensureSize (8192); late = std::max (0, plug->getLatencySamples());
@@ -35,7 +35,7 @@ struct PluginHost::Live : PluginBox, juce::AudioProcessorListener, juce::AudioPl
         plug->processBlock (buf, queue); queue.clear(); clock += kBlock; if (outs < 1) return; std::copy_n (buf.getReadPointer (0), kBlock, l); std::copy_n (buf.getReadPointer (outs > 1 ? 1 : 0), kBlock, r); for (int c = 2; c < outs; ++c) juce::FloatVectorOperations::add (c % 2 ? r : l, buf.getReadPointer (c), kBlock); // the older kind can't switch its extra outputs off, and a drum kit uses them
     }
     void set (int k, float v) override { if (auto* p = on[(size_t) k].load()) p->setValue (v); }
-    int latency() const override { return late; }
+    int latency() const override { return late; } bool ear = false; bool listens() const override { return ear; }
     juce::Optional<PositionInfo> getPosition() const override { PositionInfo i; i.setBpm (bpm); i.setTimeSignature (TimeSignature { 4, 4 }); i.setIsPlaying (playing); i.setPpqPosition (beat); i.setPpqPositionOfLastBarStart (std::floor (beat / 4) * 4); i.setTimeInSeconds (beat * 60 / std::max (1.0, bpm)); i.setTimeInSamples ((juce::int64) (beat * 60 / std::max (1.0, bpm) * rate)); return i; }
     void audioProcessorParameterChanged (juce::AudioProcessor*, int i, float v) override
     {

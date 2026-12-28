@@ -1,3 +1,4 @@
+#include <atomic>
 #include "ClipEdit.h"
 
 namespace tl
@@ -105,7 +106,7 @@ void takeEverywhere (Song& s, const std::set<int>& ids, int t, const std::set<in
 
 void moveInstrument (Song& s, int from, int to)
 {
-    if (from == to || from < 0 || to < 0 || from >= kMaxInst || to >= kMaxInst) return; if ((int) s.instruments.size() <= std::max (from, to)) s.instruments.resize ((size_t) std::max (from, to) + 1); auto now = [=] (int i) { return i < 0 || i >= kMaxInst ? i : i == from ? to : from < to && i > from && i <= to ? i - 1 : from > to && i >= to && i < from ? i + 1 : i; }; auto key = [&] (int k) { return isSynKey (k) ? synKey (now (synInst (k)), synMod (k), synKnob (k)) : k; };
+    if (from == to || from < 0 || to < 0 || from >= kMaxInst || to >= kMaxInst) return; { static std::atomic<int> ids { 0 }; s.moved = { ++ids, s.moved.id, from, to }; } if ((int) s.instruments.size() <= std::max (from, to)) s.instruments.resize ((size_t) std::max (from, to) + 1); auto now = [=] (int i) { return movedSlot (i, from, to); }; auto key = [&] (int k) { return isSynKey (k) ? synKey (now (synInst (k)), synMod (k), synKnob (k)) : k; };
     { auto x = s.instruments[(size_t) from]; s.instruments.erase (s.instruments.begin() + from); s.instruments.insert (s.instruments.begin() + to, x); }
     for (auto& i : s.instruments) if (i) { bool racks = false; if (i->rack) for (auto& p : i->rack->pads) racks |= p.via >= 0 || p.keys >= 0; if (i->fromRack < 0 && ! racks) continue; auto n = std::make_shared<Instrument> (*i); n->fromRack = now (n->fromRack); if (racks) { auto r = std::make_shared<Rack> (*n->rack); for (auto& p : r->pads) { p.via = now (p.via); p.keys = now (p.keys); } n->rack = r; } i = n; }
     for (auto& p : s.patterns)

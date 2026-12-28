@@ -157,7 +157,7 @@ struct HelpView : juce::Component, juce::ListBoxModel
         {
             say (HelpBlock::title, "." + m->first); say (HelpBlock::text, "These classes understand it. Press one for its help."); for (auto& x : m->second) { HelpBlock y; y.kind = HelpBlock::item; y.runs = { { x.first, HelpRun::link, x.first }, { x.second.isEmpty() ? String() : "   (" + x.second + ")", HelpRun::code, {} } }; b.push_back (y); }
         }
-        else if (index.pages.empty()) { say (HelpBlock::title, "SuperCollider help"); say (HelpBlock::text, "The help pages come with SuperCollider, which was not found on this computer. Install it from supercollider.github.io and open this window again."); }
+        else if (index.pages.empty()) { say (HelpBlock::title, "SuperCollider help"); say (HelpBlock::text, "The help pages come with SuperCollider, which could not be unpacked. Is the disk full? You can also install SuperCollider from supercollider.github.io and open this window again."); }
         else { say (HelpBlock::title, what.isEmpty() ? "Help" : what); say (HelpBlock::text, "There is no help page with this name. Try the search on the left."); }
         fillPage (b);
     }

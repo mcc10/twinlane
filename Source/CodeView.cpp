@@ -113,8 +113,9 @@ CodeView::CodeView (Processor& pr) : p (pr)
     loadB.onClick = [this] { loadMenu(); }; loadB.setTooltip ("Load a patch into this channel: a SuperCollider, Csound, ChucK or Pure Data file, or one of your own. It goes into the selected block if that is empty, otherwise into a new one"); saveB.onClick = [this] { saveBlock(); }; saveB.setTooltip ("Save this block as a file, among your own patches");
     after.setTooltip ("What happens to the clips that are on when the song stops. Come back: the same ones start again with Play. Reset: they are all switched off, and you start from nothing"); after.onClick = [this] { Processor::setClipsReset (! Processor::clipsReset()); refresh(); };
     when.onClick = [this] { auto& q = p.code.quantBars; q = q == 0 ? 1 : q == 1 ? 2 : q == 2 ? 4 : 0; refresh(); }; when.setTooltip ("When a clip starts, counted on its own channel's clock");
-    power.onClick = [this]
+    power.setTooltip ("SuperCollider: on or off. Alt+click to choose between the one inside Twinlane and one you installed"); power.onClick = [this]
     {
+        if (juce::ModifierKeys::currentModifiers.isAltDown()) return help();
         if (p.code.state == CodeBridge::ready || p.code.state == CodeBridge::starting) { p.code.shutdown(); refresh(); return; }
         if (p.code.state == CodeBridge::missing) return help(); if (p.code.state == CodeBridge::failed) p.code.shutdown(); p.startCode();
     };
@@ -319,9 +320,11 @@ void CodeView::outMenu (int c)
 void CodeView::mouseWheelMove (const juce::MouseEvent& e, const juce::MouseWheelDetails& w) { if (! grid.contains (e.getPosition())) return; if (std::abs (w.deltaY) >= std::abs (w.deltaX) && ! e.mods.isShiftDown() && tallest() > rowsShown) { wheel += w.deltaY * 6; const int by = (int) wheel; wheel -= (float) by; scrollY = juce::jlimit (0, tallest() - rowsShown, scrollY - by); repaint(); return; } const float d = std::abs (w.deltaX) > std::abs (w.deltaY) ? w.deltaX : w.deltaY; scrollX = juce::jlimit (0, std::max (0, ((int) p.song().layout.size() + 1) * colW - (grid.getWidth() - sceneW - 6)), scrollX - (int) (d * 300)); repaint(); }
 void CodeView::help()
 {
-    PopupMenu m; m.addSectionHeader ("Terminals need SuperCollider installed");
+    PopupMenu m; const auto exe = CodeBridge::findLanguage(); const bool own = CodeBridge::isBuiltIn (exe);
+    m.addSectionHeader (own ? "Using the SuperCollider inside Twinlane" : "Using " + exe.getParentDirectory().getFileName());
+    m.addItem ("Use the one inside Twinlane, not the installed one", true, CodeBridge::onlyBuiltIn, [this] { CodeBridge::onlyBuiltIn = ! CodeBridge::onlyBuiltIn; settings().setValue ("ownSclang", CodeBridge::onlyBuiltIn); if (CodeBridge::onlyBuiltIn) { CodeBridge::chosenLanguage() = juce::File(); settings().removeValue ("sclang"); } p.code.shutdown(); p.startCode(); });
     m.addItem ("Show me where sclang is...", [this] { static std::unique_ptr<juce::FileChooser> f; f = std::make_unique<juce::FileChooser> ("Find sclang in your SuperCollider folder", juce::File::getSpecialLocation (juce::File::globalApplicationsDirectory), "sclang*"); f->launchAsync (juce::FileBrowserComponent::openMode | juce::FileBrowserComponent::canSelectFiles, [this] (const juce::FileChooser& c) { if (c.getResult().existsAsFile()) { settings().setValue ("sclang", c.getResult().getFullPathName()); CodeBridge::chosenLanguage() = c.getResult(); p.code.shutdown(); p.startCode(); } }); });
-    m.addItem ("Download it (supercollider.github.io)", [] { juce::URL ("https://supercollider.github.io/downloads").launchInDefaultBrowser(); }); m.addItem ("Look again", [this] { p.code.shutdown(); p.startCode(); }); m.showMenuAsync (PopupMenu::Options().withTargetComponent (power));
+    m.addItem ("Download the full SuperCollider, for code that opens windows", [] { juce::URL ("https://supercollider.github.io/downloads").launchInDefaultBrowser(); }); m.addItem ("Look again", [this] { p.code.shutdown(); p.startCode(); }); m.showMenuAsync (PopupMenu::Options().withTargetComponent (power));
 }
 void CodeView::samples()
 {

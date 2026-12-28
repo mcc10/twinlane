@@ -89,3 +89,5 @@ else()
     target_link_libraries (scserver PRIVATE pthread dl rt)
 endif()
 include (SC3Plugins.cmake)
+
+include (Language.cmake)

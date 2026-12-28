@@ -6,6 +6,7 @@
 #include "ProjectIO.h"
 #include "ScServer.h"
 #include <BinaryData.h>
+#include <LanguageData.h>
 #include <chrono>
 #include <set>
 #if JUCE_WINDOWS
@@ -273,19 +274,37 @@ String codeToRun (const String& code, int line, int& from, int& to)
 
 // ---------------------------------------------------------------- the bridge
 File& CodeBridge::chosenLanguage() { static File f; return f; }
+// Twinlane carries SuperCollider's language in itself (SuperCollider/Language.cmake). It is unpacked once, the first time it is needed.
+static File builtInFolder() { return File::getSpecialLocation (File::userApplicationDataDirectory).getChildFile ("Twinlane").getChildFile ("sclang-" + String (TWINLANE_SC_VERSION) + "-" + String::toHexString (LanguageData::sclang_zipSize)); }
+File CodeBridge::builtInLanguage()
+{
+    static juce::CriticalSection one; const juce::ScopedLock sl (one); const auto root = builtInFolder(), done = root.getChildFile ("complete");
+   #if JUCE_WINDOWS
+    const auto exe = root.getChildFile ("sclang.exe");
+   #else
+    const auto exe = root.getChildFile ("sclang");
+   #endif
+    if (done.existsAsFile() && exe.existsAsFile()) return exe;
+    static juce::InterProcessLock across ("TwinlaneUnpacksSclang"); const juce::InterProcessLock::ScopedLockType held (across); if (done.existsAsFile() && exe.existsAsFile()) return exe; // another Twinlane may be doing it at this moment
+    root.deleteRecursively(); juce::MemoryInputStream in (LanguageData::sclang_zip, (size_t) LanguageData::sclang_zipSize, false); juce::ZipFile zip (in);
+    if (zip.uncompressTo (root).failed() || ! exe.existsAsFile()) return {}; exe.setExecutePermission (true); done.create();
+    for (auto& d : root.getParentDirectory().findChildFiles (File::findDirectories, false, "sclang-*")) if (d != root) d.deleteRecursively(); // the one from before an update
+    return exe;
+}
+bool CodeBridge::isBuiltIn (const File& exe) { return exe.getParentDirectory() == builtInFolder(); }
 File CodeBridge::findLanguage()
 {
-    if (chosenLanguage().existsAsFile()) return chosenLanguage();
+    if (chosenLanguage().existsAsFile()) return chosenLanguage(); if (onlyBuiltIn) return builtInLanguage();
    #if JUCE_WINDOWS
     juce::Array<File> found;
     for (auto* v : { "ProgramFiles", "ProgramW6432", "ProgramFiles(x86)", "LOCALAPPDATA", "USERPROFILE" })
         if (const auto p = juce::SystemStats::getEnvironmentVariable (v, {}); p.isNotEmpty())
             for (auto d : File (p).findChildFiles (File::findDirectories, false, "SuperCollider*")) if (d.getChildFile ("sclang.exe").existsAsFile()) found.add (d.getChildFile ("sclang.exe"));
     struct Newest { static int compareElements (const File& a, const File& b) { return b.getParentDirectory().getFileName().compareNatural (a.getParentDirectory().getFileName()); } } cmp; found.sort (cmp);
-    return found.isEmpty() ? File() : found[0];
+    return found.isEmpty() ? builtInLanguage() : found[0];
    #else
     for (auto* p : { "/usr/bin/sclang", "/usr/local/bin/sclang" }) if (File (p).existsAsFile()) return File (p);
-    return {};
+    return builtInLanguage();
    #endif
 }
 
@@ -331,9 +350,9 @@ static File unpackPlugins (const File& exe)
 {
     std::set<String> theirs; juce::StringArray places { userFolder().getChildFile ("Extensions").getFullPathName(), userFolder().getChildFile ("downloaded-quarks").getFullPathName(), exe.getSiblingFile ("SCClassLibrary").getFullPathName() };
    #if JUCE_WINDOWS
-    places.add (juce::SystemStats::getEnvironmentVariable ("ProgramData", {}) + "\\SuperCollider\\Extensions");
+    if (! CodeBridge::isBuiltIn (exe)) places.add (juce::SystemStats::getEnvironmentVariable ("ProgramData", {}) + "\\SuperCollider\\Extensions");
    #else
-    for (auto* d : { "/usr/share/SuperCollider", "/usr/local/share/SuperCollider" }) for (auto* k : { "/SCClassLibrary", "/Extensions" }) places.add (String (d) + k);
+    for (auto* d : { "/usr/share/SuperCollider", "/usr/local/share/SuperCollider" }) for (auto* k : { "/SCClassLibrary", "/Extensions" }) if (! CodeBridge::isBuiltIn (exe)) places.add (String (d) + k);
    #endif
     places.remove (1); for (auto& q : configList (userConfig().loadFileAsString(), "includePaths")) places.addIfNotAlreadyThere (q); // quarks count when they are switched on
     for (auto& d : places) if (File::isAbsolutePath (d)) for (const auto& f : juce::RangedDirectoryIterator (File (d), true, "*.sc", File::findFiles)) if (f.getFileSize() < 2000000) for (auto& c : classesIn (f.getFile().loadFileAsString())) theirs.insert (c);
@@ -344,17 +363,19 @@ static File unpackPlugins (const File& exe)
     ScServer::setSampleFolder ((root.getChildFile ("rawwaves").getFullPathName() + File::getSeparatorString()).toRawUTF8()); root.getChildFile ("classes/SystemOverwrites").createDirectory(); root.getChildFile ("classes/SystemOverwrites/TwinlaneRoute.sc").replaceWithData (BinaryData::TwinlaneRoute_sc, (size_t) BinaryData::TwinlaneRoute_scSize); return root.getChildFile ("classes");
 }
 // The user's settings for the language, plus our folder. Quarks installed from a terminal are written to this copy, so keepConfig takes them back.
-static String configWith (const File& classes)
+static String configWith (const File& classes, const File& exe)
 {
     const auto mine = userConfig().loadFileAsString(); String y = "includePaths:\n    - '" + classes.getFullPathName().replace ("'", "''") + "'\n"; for (auto& l : configList (mine, "includePaths")) y << "    - '" << l.replace ("'", "''") << "'\n";
+    const bool own = CodeBridge::isBuiltIn (exe); // it must not take the classes of another SuperCollider, so it is told every folder
+    if (own) { y << "    - '" << exe.getSiblingFile ("SCClassLibrary").getFullPathName().replace ("'", "''") << "'\n"; if (const auto e = userFolder().getChildFile ("Extensions"); e.isDirectory()) y << "    - '" << e.getFullPathName().replace ("'", "''") << "'\n"; }
     const auto ex = configList (mine, "excludePaths"); y << "excludePaths:" << (ex.isEmpty() ? " []\n" : "\n"); for (auto& l : ex) y << "    - '" << l.replace ("'", "''") << "'\n";
-    for (auto& l : juce::StringArray::fromLines (mine)) if (l.startsWith ("postInlineWarnings:") || l.startsWith ("excludeDefaultPaths:")) y << l << "\n";
-    if (! y.contains ("postInlineWarnings:")) y << "postInlineWarnings: false\n"; return y;
+    for (auto& l : juce::StringArray::fromLines (mine)) if (l.startsWith ("postInlineWarnings:") || (! own && l.startsWith ("excludeDefaultPaths:"))) y << l << "\n";
+    if (! y.contains ("postInlineWarnings:")) y << "postInlineWarnings: false\n"; if (own) y << "excludeDefaultPaths: true\n"; return y;
 }
 void CodeBridge::keepConfig()
 {
     if (config == File() || ! config.existsAsFile() || config.getLastModificationTime() == configTime) return; configTime = config.getLastModificationTime(); const auto now = config.loadFileAsString(); juce::StringArray kept;
-    for (auto& l : juce::StringArray::fromLines (now)) if (! l.contains ("sc3-plugins-") || ! l.contains ("Twinlane")) kept.add (l);
+    for (auto& l : juce::StringArray::fromLines (now)) if (! (l.contains ("Twinlane") && (l.contains ("sc3-plugins-") || l.contains ("sclang-"))) && ! (isBuiltIn (findLanguage()) && (l.startsWith ("excludeDefaultPaths:") || l.contains (userFolder().getChildFile ("Extensions").getFullPathName())))) kept.add (l);
     auto text = kept.joinIntoString ("\n"); if (configList (text, "includePaths").isEmpty()) text = text.replace ("includePaths:\n", "includePaths:\n    []\n"); const auto old = userConfig().loadFileAsString();
     if (configList (text, "includePaths") == configList (old, "includePaths") && configList (text, "excludePaths") == configList (old, "excludePaths")) return;
     userConfig().getParentDirectory().createDirectory(); if (userConfig().replaceWithText (text, false, false, "\n")) line ("Your Quarks settings were saved. Restart SuperCollider here to use them");
@@ -377,7 +398,7 @@ void CodeBridge::start (double sampleRate)
     if (juce::SystemStats::getEnvironmentVariable ("DISPLAY", {}).isEmpty()) env.set ("QT_QPA_PLATFORM", "offscreen");
    #endif
     juce::StringArray args { "-D", "-u", String (freePort) }; config = File();
-    if (withPlugins) if (const auto classes = unpackPlugins (exe); classes != File()) { config = folder.getChildFile ("sclang_conf.yaml"); config.replaceWithText (configWith (classes), false, false, "\n"); configTime = config.getLastModificationTime(); args.addArray ({ "-l", config.getFullPathName() }); }
+    if (withPlugins) if (const auto classes = unpackPlugins (exe); classes != File()) { config = folder.getChildFile ("sclang_conf.yaml"); config.replaceWithText (configWith (classes, exe), false, false, "\n"); configTime = config.getLastModificationTime(); args.addArray ({ "-l", config.getFullPathName() }); }
     args.add (boot.getFullPathName());
     if (! s->server || ! s->language.start (exe, args, env)) { state = failed; problem = "SuperCollider could not start"; if (onChange) onChange(); return; }
     s->net = std::thread ([raw] { raw->netLoop(); }); s->reader = std::thread ([raw] { raw->readLoop(); });
@@ -448,7 +469,10 @@ void CodeBridge::sendSamples (const Song& s)
     }
 }
 
-void CodeBridge::line (const String& s) { log << s << "\n"; if (log.length() > 60000) log = log.substring (log.length() - 40000).fromFirstOccurrenceOf ("\n", false, false); ++logCount; }
+void CodeBridge::line (const String& s)
+{
+    log << s << "\n"; if (s.contains ("A primitive was not bound") && ! toldWindows && isBuiltIn (findLanguage())) { toldWindows = true; log << "(This code uses a part that the SuperCollider inside Twinlane leaves out: windows and sliders of its own. For those, install the full SuperCollider, free, from supercollider.github.io. Twinlane then uses that one.)\n"; }
+    if (log.length() > 60000) log = log.substring (log.length() - 40000).fromFirstOccurrenceOf ("\n", false, false); ++logCount; }
 void CodeBridge::poll()
 {
     if (! session) return; session->quant = quantBars; juce::StringArray in; { std::lock_guard<std::mutex> l (session->textLock); in.swapWith (session->lines); }

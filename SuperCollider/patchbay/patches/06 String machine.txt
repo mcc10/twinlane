@@ -1,0 +1,34 @@
+# group: Beefed up
+gtr.out > track.in
+gtr.out > out.clean
+track.pitch > uni.pitch
+track.pitch > vco1.pitch
+uni.mono > mix.in1
+vco1.pulse > mix.in2
+lfo2.tri > vco1.pwm 0.6
+mix.out > vcf1.in
+env2.out > vcf1.cv 0.5
+track.gate > env1.gate
+track.gate > env2.gate
+vcf1.lp > vca1.in
+env1.out > vca1.cv
+vca1.out > ens.l
+ens.l > reverb.l
+ens.r > reverb.r
+reverb.l > out.l
+reverb.r > out.r
+uni.semis = 12
+uni.sub = 0.5
+env1.a = 0.35
+env1.s = 1
+env1.r = 1.8
+env2.a = 0.6
+env2.s = 0.7
+vcf1.cutoff = 1800
+vcf1.res = 0.05
+ens.mix = 0.9
+ens.depth = 0.7
+reverb.mix = 0.45
+reverb.size = 0.85
+out.beef = 0.4
+out.blend = 0.65

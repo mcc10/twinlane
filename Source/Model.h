@@ -380,6 +380,8 @@ inline int pointKey (int inst, int which) { return synKey (inst, kPointMod, whic
 inline int routeKey (int inst) { return synKey (inst, kPointMod, 5); } inline bool isRouteKey (int key) { return isSynKey (key) && synMod (key) == kPointMod && synKnob (key) == 5; } // the track it plays on as a control: 0 none, then the first channel, the second...
 inline float routeValue (int pos) { return (float) (pos + 1) / (float) kTracks; } inline int routePos (float v) { return juce::roundToInt (v * (float) kTracks) - 1; }
 inline int padPointKey (int inst, int pad, int which) { return synKey (inst, pad / 4, pad % 4 * 2 + which); }
+// Where a slot is once the instrument in `from` went to `to`; those between make room.
+inline int movedSlot (int i, int from, int to) { return i < 0 || i >= kMaxInst ? i : i == from ? to : from < to && i > from && i <= to ? i - 1 : from > to && i >= to && i < from ? i + 1 : i; }
 struct Points { int inst = -1, pad = -1, which = 0; explicit operator bool() const { return inst >= 0; } };
 inline Points pointsOf (const std::vector<InstPtr>& all, int key)
 {
@@ -565,6 +567,7 @@ struct Song
     std::vector<int> order;
     std::array<Track, kTracks> tracks;
     std::vector<InstPtr> instruments;
+    struct Move { int id = 0, was = 0, from = 0, to = 0; } moved; // the last time an instrument changed places, so that what sounds goes along
     std::vector<CcMap> ccMap;
     std::vector<Board> boards;    // MIDI controllers that stay on one instrument. One that is not here follows what is chosen
     const Board* boardOf (const juce::String& name) const { for (auto& b : boards) if (b.name == name) return &b; return nullptr; }
