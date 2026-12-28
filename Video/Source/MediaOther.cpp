@@ -47,6 +47,15 @@ std::unique_ptr<ScreenGrabber> ScreenGrabber::create (const Screen& s, int fps, 
 {
     auto g = std::make_unique<PipeGrabber>(); g->w = s.area.getWidth() & ~1; g->h = s.area.getHeight() & ~1; g->p = popen (("ffmpeg -v quiet -nostdin -f x11grab -framerate " + String (fps) + " -video_size " + String (g->w) + "x" + String (g->h) + " -i $DISPLAY+" + String (s.area.getX()) + "," + String (s.area.getY()) + " -f rawvideo -pix_fmt bgra - 2>/dev/null").toRawUTF8(), "r"); if (! g->p || ! g->grab()) { e = "The screen could not be read"; return nullptr; } return g;
 }
+// Webcams by ffmpeg. For the tests, TWINLANE_WEBCAM_TEST names a made-up one that sends a moving picture.
+static std::vector<std::pair<String, String>> webcams() { std::vector<std::pair<String, String>> v; const auto t = juce::SystemStats::getEnvironmentVariable ("TWINLANE_WEBCAM_TEST", {}); if (t.isNotEmpty()) v.push_back ({ t, "" }); for (auto& d : File ("/sys/class/video4linux").findChildFiles (File::findDirectories, false)) { auto n = d.getChildFile ("name").loadFileAsString().trim().replaceCharacter ('|', '/'); if (d.getChildFile ("index").loadFileAsString().trim() != "0") continue; int same = 1; for (auto& x : v) if (x.first == n || x.first.startsWith (n + " (")) ++same; if (same > 1) n << " (" << same << ")"; v.push_back ({ n, "/dev/" + d.getFileName() }); } return v; }
+juce::StringArray webcamNames() { juce::StringArray n; for (auto& w : webcams()) n.add (w.first); return n; }
+struct PipeWebcam : WebcamReader { FILE* p = nullptr; int w = 0, h = 0; ~PipeWebcam() override { if (p) pclose (p); } FramePtr next() override { auto f = std::make_shared<Frame> (w, h); return fread (f->px.data(), 1, f->px.size(), p) == f->px.size() ? f : nullptr; } };
+std::unique_ptr<WebcamReader> openWebcam (const String& name, int tall, String& e)
+{
+    for (auto& [n, dev] : webcams()) if (n == name) { auto c = std::make_unique<PipeWebcam>(); c->h = tall; c->w = (tall * 16 / 9 + 1) & ~1; const auto size = String (c->w) + "x" + String (c->h); c->p = popen (((dev.isEmpty() ? "ffmpeg -v quiet -nostdin -re -f lavfi -i testsrc=size=" + size + ":rate=30" : "ffmpeg -v quiet -nostdin -f v4l2 -framerate 30 -video_size " + size + " -i " + dev + " -vf scale=" + String (c->w) + ":" + String (c->h)) + " -f rawvideo -pix_fmt bgra - 2>/dev/null").toRawUTF8(), "r"); if (c->p && c->next()) return c; e = "The webcam did not start"; return nullptr; }
+    e = "This webcam is not plugged in"; return nullptr;
+}
 std::shared_ptr<SoundTap> tapComputer() { return nullptr; }
 String videoFiles() { return "*.mp4;*.mov;*.m4v;*.mkv;*.webm;*.avi;*.wmv"; } String soundFiles() { return "*.wav;*.aif;*.aiff;*.flac;*.ogg;*.mp3;*.m4a;*.aac"; }
 } // namespace tv

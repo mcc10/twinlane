@@ -38,6 +38,10 @@ Windows 10 or 11, 64-bit. Nothing else has to be installed: Windows itself reads
 
 **Record screen**, choose the screen, press **Stop**. The recording appears as a clip on a layer named Screen, and is kept in `Videos\Twinlane Video\Recordings`. Its sound is what the mixer mixes: unmute **Computer** there for other programs, or **Microphone** for your voice.
 
+## Webcams
+
+Press **+ Camera** and choose the webcam. It is a live window in the picture: drag it to move it, drag its corners to size it, and press **Record this webcam** to keep a take.
+
 ## Phone cameras
 
 With **Twinlane Camera** (in [Camera](../Camera/README.md)), an Android phone is a live layer.

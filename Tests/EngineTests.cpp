@@ -1091,6 +1091,14 @@ static void testPatches (bool list)
     }
 }
 
+static void testRates()
+{
+    std::printf ("Sample rates\n"); auto tone = [] (double hz) { SampleData d; d.rate = 48000; d.audio.setSize (2, 48000); for (int c = 0; c < 2; ++c) for (int i = 0; i < 48000; ++i) d.audio.setSample (c, i, 0.5f * (float) std::sin (2 * juce::MathConstants<double>::pi * hz * i / 48000)); return d; }; auto level = [] (const SampleData& d) { const int n = d.length(); return d.audio.getRMSLevel (0, n / 4, n / 2); };
+    for (double r : { 44100.0, 22050.0, 16000.0, 8000.0, 4000.0 }) { const auto low = wave::atRate (tone (500), r, false), high = wave::atRate (tone (r * 0.8), r, false), rough = wave::atRate (tone (r * 0.8), r, true); CHECK (low.sample && low.sample->rate == r && std::abs (low.sample->length() - r) < 2); CHECK_NEAR (level (*low.sample), 0.3535, 0.004); CHECK (level (*high.sample) < (r > 40000 ? 1.0 : 0.003) && level (*rough.sample) > 0.3f); } // what the rate cannot hold is gone, or rings on purpose
+    { auto i = std::make_shared<Instrument>(); auto d = std::make_shared<SampleData> (tone (500)); i->sample = d; i->start = 0.25; i->end = 0.75; i->slices = { 0, 12000, 24000 }; wave::apply (*i, wave::atRate (*d, 16000, false)); CHECK_NEAR (i->start, 0.25, 0.001); CHECK_NEAR (i->end, 0.75, 0.001); CHECK (i->slices.size() == 3 && std::abs (i->slices[1] - 4000) < 2 && std::abs (i->slices[2] - 8000) < 2); }
+    { const auto f = juce::File::createTempFile (".wav"); CHECK (writeWav (f, tone (500).audio, 44100, 16)); juce::WavAudioFormat w; std::unique_ptr<juce::AudioFormatReader> r (w.createReaderFor (f.createInputStream().release(), true)); CHECK (r && r->sampleRate == 44100 && r->bitsPerSample == 16); f.deleteFile(); }
+    { auto s = starterSong (true); const auto dir = juce::File::createTempFile ("d"); ExportJob j; j.stems = false; j.to = 16000; j.patterns = { 0 }; CHECK (exportFiles (*s, dir, 48000, j) == 1); juce::WavAudioFormat w; const auto all = dir.findChildFiles (juce::File::findFiles, false, "*.wav"); std::unique_ptr<juce::AudioFormatReader> r (all.isEmpty() ? nullptr : w.createReaderFor (all[0].createInputStream().release(), true)); CHECK (r && r->sampleRate == 16000 && r->lengthInSamples > 16000); dir.deleteRecursively(); }
+}
 // An instrument with a channel of its own, an LFO on that number, and instruments that change places.
 static void testChannels()
 {
@@ -1138,7 +1146,7 @@ int main (int argc, char** argv)
 {
     void reportCrashes(); reportCrashes();
     std::cout << std::unitbuf; // so that a crash leaves its last words
-    if (argc > 1 && juce::String (argv[1]) == "--channels") { testChannels(); std::printf ("%d failed\n", failures); return failures; }
+    if (argc > 1 && juce::String (argv[1]) == "--channels") { testRates(); testChannels(); std::printf ("%d failed\n", failures); return failures; }
     if (argc > 4 && juce::String (argv[1]) == "--demo") return playDemo (juce::String (argv[2]).getIntValue(), juce::File (argv[3]), juce::String (argv[4]).getDoubleValue(), argc > 5);
     if (argc > 3 && juce::String (argv[1]) == "--savedemo") { juce::File o (argv[3]); o.deleteFile(); juce::FileOutputStream f (o); saveSong (*demoSong (juce::String (argv[2]).getIntValue()), f); return 0; }
     if (argc > 2 && juce::String (argv[1]) == "--demomix") { demoMix (juce::String (argv[2]).getIntValue()); return 0; }
@@ -1184,7 +1192,7 @@ int main (int argc, char** argv)
     if (argc > 1 && juce::String (argv[1]) == "--twins") { testTwins(); std::cout << (failures ? "FAILURES" : "All passed") << "\n"; return failures; }
     if (argc > 2 && juce::String (argv[1]) == "--songs") { void writeSongs (const juce::File&); writeSongs (juce::File::getCurrentWorkingDirectory().getChildFile (argv[2])); return 0; }
     if (argc > 1 && juce::String (argv[1]) == "--guitar") { testGuitarSynth(); std::cout << (failures ? "FAILURES" : "All passed") << "\n"; return failures; }
-    if (argc > 1 && juce::String (argv[1]) == "--points") { testMutes(); testRendering(); testPatternText(); testMidiIn(); testTracks (false); testGenerators(); testLoopsAndHand(); testRepeats(); testSending(); testPoints(); testLfo(); testChannels(); std::cout << (failures ? "FAILURES" : "All passed") << "\n"; return failures; }
+    if (argc > 1 && juce::String (argv[1]) == "--points") { testMutes(); testRendering(); testPatternText(); testMidiIn(); testTracks (false); testGenerators(); testLoopsAndHand(); testRepeats(); testSending(); testPoints(); testLfo(); testChannels(); testRates(); std::cout << (failures ? "FAILURES" : "All passed") << "\n"; return failures; }
     if (argc > 1 && juce::String (argv[1]) == "--notes") { testNoteFx(); testSlices(); std::cout << (failures ? "FAILURES" : "All passed") << "\n"; return failures; }
     if (argc > 1 && juce::String (argv[1]) == "--commands") { testCommands(); std::cout << (failures ? "FAILURES" : "All passed") << "\n"; return failures; }
     if (argc > 1 && juce::String (argv[1]) == "--guides") { testGuides(); std::cout << (failures ? "FAILURES" : "All passed") << "\n"; return failures; }

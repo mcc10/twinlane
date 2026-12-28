@@ -462,6 +462,24 @@ void Processor::replaceInstrument (int i, InstPtr with)
     int notes = 0, heard = 0; if (with->rack) for (auto& q : model.patterns) for (auto& t : q->tracks) for (auto& c : t.cells) if (c.note >= 0 && c.inst == i) { ++notes; if (const int k = with->rack->padFor (c.note); k >= 0) { const auto& p = with->rack->pads[(size_t) k]; heard += p.sample != nullptr || p.synthOn(); } }
     earSays = notes > 0 && heard == 0 ? juce::String ("Your notes are not on pads of this rack that have a sound, so it is silent. Its first pads are C-2, C#2, D-2 and up") : had ? "Slot " + juce::String (i).paddedLeft ('0', 2) + " is now " + with->name + ". Its notes stay, and Undo brings the old one back" : juce::String(); earSaid = juce::Time::getMillisecondCounter();
 }
+void Processor::audioSettings()
+{
+   #if JucePlugin_Build_Standalone
+    if (wrapperType == wrapperType_Standalone) if (auto* h = juce::StandalonePluginHolder::getInstance()) h->showAudioSettingsDialog();
+   #endif
+}
+bool Processor::noAudio() const { const auto now = juce::Time::getMillisecondCounter(); return wrapperType == wrapperType_Standalone && now - born > 5000 && now - lastBlock > 2000; }
+juce::String Processor::whySilent (int note) const
+{
+    if (noAudio()) return "No sound: no audio device is running. Click the red box at the top right, or Options > Audio/MIDI Settings, and choose where the sound goes";
+    const int k = engine.currentInst; const auto* in = k >= 0 && k < (int) model.instruments.size() ? model.instruments[(size_t) k].get() : nullptr; const auto two = juce::String (k).paddedLeft ('0', 2);
+    if (in == nullptr) return "Slot " + two + " is empty, so the keys are silent. Choose an instrument on the Sound tab, or load a sound into this slot from Files";
+    const int t = model.has (in->out) ? in->out : ui.track; if (! model.has (t)) return {}; const auto& tr = model.tracks[(size_t) t]; bool solo = false; for (int q : model.layout) solo |= model.tracks[(size_t) q].solo;
+    if (tr.mute) return tr.name + " is muted, so " + in->name + " is silent there"; if (solo && ! tr.solo) return "Another track is on solo, so " + in->name + " is silent on " + tr.name; if (tr.params[pVolume] <= 0) return "The volume of " + tr.name + " is all the way down";
+    if (in->rack) { const int pad = in->rack->padFor (note); if (pad < 0 || ! in->rack->pads[(size_t) pad].sounds()) return "This key has no sound in " + in->name + ". Other keys, or another octave with [ and ], may reach its pads"; }
+    if (in->synth && ! engine.monitor[(size_t) t]) { bool guitar = false, own = false; for (auto& m : in->synth->modules) { guitar |= m.type == mAudioIn; own |= m.type == mOsc || m.type == mNoise; } if (guitar && ! own) return in->name + " is played by your guitar. Turn on hear in for " + tr.name + ", or choose another instrument for the keys"; }
+    return {};
+}
 void Processor::setInstrumentChannel (int i, int pos) { if (pos >= (int) model.layout.size()) return; editInstrument (i, [&] (Instrument& x) { x.out = pos < 0 ? -1 : model.layout[(size_t) pos]; }); }
 void Processor::moveInstrument (int from, int to)
 {
@@ -878,7 +896,7 @@ bool Processor::isBusesLayoutSupported (const BusesLayout& l) const
 
 void Processor::processBlock (juce::AudioBuffer<float>& buffer, juce::MidiBuffer& midi)
 {
-    const int n = buffer.getNumSamples();
+    lastBlock = juce::Time::getMillisecondCounter(); const int n = buffer.getNumSamples();
     if (n == 0) return;
     const juce::AudioProcessLoadMeasurer::ScopedTimer timing (load, n);
     if (inHost()) for (const auto m : midi) if (m.numBytes == 3 && (m.data[0] & 0xf0) == 0x90 && m.data[2] > 0) { hostNote = m.data[1]; hostMidiAt = juce::Time::getMillisecondCounter(); }

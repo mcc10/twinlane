@@ -82,6 +82,21 @@ Edit mono (const SampleData& s, int which)
     if (which == 0) for (int c = 0; c < ch; ++c) d->audio.addFrom (0, 0, s.audio, c, 0, s.length(), 1.0f / (float) ch); else d->audio.copyFrom (0, 0, s.audio, std::min (which - 1, ch - 1), 0, s.length());
     return { done (d) };
 }
+juce::AudioBuffer<float> toRate (const juce::AudioBuffer<float>& in, double from, double to, bool rough)
+{
+    const double step = from / to; const int len = in.getNumSamples(), n = std::max (1, (int) std::llround (len / step)); juce::AudioBuffer<float> o (in.getNumChannels(), n); if (std::abs (step - 1) < 1.0e-9) { o.makeCopyOf (in); return o; }
+    if (rough) { for (int c = 0; c < o.getNumChannels(); ++c) for (int i = 0; i < n; ++i) o.setSample (c, i, in.getSample (c, std::min (len - 1, (int) (i * step)))); return o; }
+    const double cut = std::min (1.0, 1 / step) * 0.96, half = 24 / cut; constexpr int fine = 512; std::vector<float> table ((size_t) (24 * fine) + 2); for (size_t i = 0; i < table.size(); ++i) { const double x = (double) i / fine, w = x >= 24 ? 0 : 0.42 + 0.5 * std::cos (juce::MathConstants<double>::pi * x / 24) + 0.08 * std::cos (2 * juce::MathConstants<double>::pi * x / 24); table[i] = (float) (w * (i == 0 ? 1.0 : std::sin (juce::MathConstants<double>::pi * x) / (juce::MathConstants<double>::pi * x))); } // a windowed sinc
+    for (int i = 0; i < n; ++i)
+    {
+        const double at = i * step; const int a = std::max (0, (int) std::ceil (at - half)), b = std::min (len - 1, (int) std::floor (at + half)); float sum = 0; std::array<float, 8> v {}; const int ch = std::min (8, o.getNumChannels()); for (int k = a; k <= b; ++k) { const double x = std::abs (k - at) * cut * fine; const auto j = (size_t) x; if (j + 1 >= table.size()) continue; const float f = (float) (x - (double) j), w = table[j] + (table[j + 1] - table[j]) * f; sum += w; for (int c = 0; c < ch; ++c) v[(size_t) c] += w * in.getReadPointer (c)[k]; }
+        const bool edge = at < half || at > len - 1 - half; const float g = edge && sum > 0.3f ? 1 / std::max (sum, (float) (0.5 / cut)) : (float) cut; for (int c = 0; c < ch; ++c) o.getWritePointer (c)[i] = v[(size_t) c] * g;
+    } return o;
+}
+Edit atRate (const SampleData& s, double rate, bool rough)
+{
+    if (rate <= 0 || std::abs (rate - s.rate) < 0.5 || (double) s.length() * rate / s.rate < kShortest) return {}; auto d = std::make_shared<SampleData>(); d->name = s.name; d->rate = rate; d->audio = toRate (s.audio, s.rate, rate, rough); Edit e; e.sample = done (d); e.scale = rate / s.rate; return e;
+}
 Edit smoothLoop (const SampleData& s, int a, int b, double seconds)
 {
     order (s, a, b); const int n = std::min ({ (int) (seconds * s.rate), a, (b - a) / 2 }); if (n < 16) return {};
@@ -113,7 +128,7 @@ int slicesToPads (const Instrument& in, Rack& r)
 }
 
 static double moved (const Edit& e, double x, int was, int now)
-{
+{ if (e.scale > 0) return juce::jlimit (0.0, (double) now, x * e.scale);
     if (x >= was - 0.5) return now; // the very end stays the very end
     if (x > e.at || (e.removed > 0 && x == e.at)) x = x >= e.at + e.removed ? x - e.removed + e.added : e.at;
     return juce::jlimit (0.0, (double) now, x);

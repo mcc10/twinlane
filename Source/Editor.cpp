@@ -1607,7 +1607,8 @@ void Editor::paint (juce::Graphics& g)
         auto f = sans (19, true); g.setFont (f); const int a = juce::roundToInt (juce::GlyphArrangement::getStringWidth (f, "twin")), b = juce::roundToInt (juce::GlyphArrangement::getStringWidth (f, "lane")), y = logo.getY(), h = logo.getHeight(), x = logo.getCentreX() - (a + b + 20) / 2; // three stripes: the notes, the code and the audio
         if (logo.getWidth() > a + b + 24) { g.setColour (col::text); g.drawText ("twin", x, y, a + 4, h, juce::Justification::centredLeft); g.setColour (col::inst); g.fillRect (x + a + 5, y + 5, 2, h - 10); g.setColour (col::rec); g.fillRect (x + a + 9, y + 5, 2, h - 10); g.setColour (col::audio); g.fillRect (x + a + 13, y + 5, 2, h - 10); g.setColour (col::text); g.drawText ("lane", x + a + 19, y, b + 4, h, juce::Justification::centredLeft); }
     }
-    if (meter.getWidth() > 60)
+    if (p.noAudio()) { g.setColour (col::rec); g.fillRoundedRectangle (meter.toFloat().reduced (2, 4), 3); g.setColour (col::text); g.setFont (sans (12, true)); g.drawFittedText ("No audio device", meter.reduced (6, 4), juce::Justification::centred, 2, 0.8f); }
+    else if (meter.getWidth() > 60)
     {
         auto m = meter.reduced (4, 4); auto bar = [&] (Rectangle<int> b, float v, Colour c) { g.setColour (col::bg); g.fillRect (b); g.setColour (v >= 1 ? col::rec : c); g.fillRect (b.withWidth ((int) ((float) b.getWidth() * std::sqrt (std::min (1.0f, v))))); };
         auto a = m.removeFromTop (m.getHeight() / 2).reduced (0, 1), b = m.reduced (0, 1); g.setFont (sans (11)); g.setColour (col::dim); g.drawText ("Out", a.removeFromLeft (24), juce::Justification::centredLeft); g.drawText ("In", b.removeFromLeft (24), juce::Justification::centredLeft);
@@ -1620,7 +1621,7 @@ void Editor::paint (juce::Graphics& g)
         const float use = (float) p.load.getLoadAsPercentage() / 100, v = std::max (use, cpuShown + (use - cpuShown) * 0.08f); cpuShown = v; const auto c = v > 0.85f ? col::rec : v > 0.6f ? col::play : col::audio; const int drops = p.load.getXRunCount(); if (drops != dropsSeen) { dropsSeen = drops; dropsAt = juce::Time::getMillisecondCounter(); }
         g.setFont (sans (12)); g.setColour (v > 0.6f ? c : col::text); g.drawText (dropsAt != 0 && juce::Time::getMillisecondCounter() - dropsAt < 1500 ? String ("CPU too busy") : "CPU " + String (juce::roundToInt (v * 100)) + "%", cpu.removeFromLeft (74), juce::Justification::centredLeft); auto b = cpu.withSizeKeepingCentre (cpu.getWidth(), 8); g.setColour (col::bg); g.fillRect (b); g.setColour (c); g.fillRect (b.withWidth ((int) ((float) b.getWidth() * std::min (1.0f, v))));
     }
-    g.setFont (sans (12)); g.setColour (p.learnTrack != -2 || p.linkLfo >= 0 ? col::curve : col::dim); g.drawText (s, foot, juce::Justification::centredLeft);
+    g.setFont (sans (12)); g.setColour (p.learnTrack != -2 || p.linkLfo >= 0 ? col::curve : p.earSays.isNotEmpty() && s == p.earSays ? col::text : col::dim); g.drawText (s, foot, juce::Justification::centredLeft);
     if (const auto midi = p.midiText(); midi.isNotEmpty() && p.unallowed() == 0) { g.setColour (p.busyMidi.isEmpty() ? (p.midiLit ? col::code : col::text) : col::rec); g.drawFittedText ("MIDI  " + midi, foot, juce::Justification::centredRight, 1, 0.8f); }
     if (const int n = p.unallowed()) { g.setColour (col::rec); g.drawText (String (n) + " code cell" + (n == 1 ? "" : "s") + " in this file waiting for you to press Run", foot, juce::Justification::centredRight); }
 }
@@ -1649,7 +1650,7 @@ void Editor::mouseDrag (const juce::MouseEvent& e) { if (sizing) { panelW = getW
 void Editor::mouseUp (const juce::MouseEvent&) { if (std::exchange (sizing, false)) { settings().setValue ("panelW", panelW); repaint(); } }
 void Editor::mouseDown (const juce::MouseEvent& e)
 {
-    grabKeyboardFocus(); if (! away() && std::abs (e.x - panel.getX() - 2) < 5 && e.y > 74) { sizing = true; return; }
+    grabKeyboardFocus(); if (meter.contains (e.getPosition()) && p.noAudio()) { p.audioSettings(); return; } if (! away() && std::abs (e.x - panel.getX() - 2) < 5 && e.y > 74) { sizing = true; return; }
 }
 void Editor::windowMenu()
 {
@@ -1693,6 +1694,7 @@ bool Editor::keyPressed (const juce::KeyPress& k)
     const int n = noteForKey (code); if (n < 0) return false;
     if (held.count (code) == 0) // ignore key repeat
     {
+        if (const auto why = p.whySilent (n); why.isNotEmpty()) { p.earSays = why; p.earSaid = juce::Time::getMillisecondCounter(); } else if (p.earSays.contains ("silent") || p.earSays.startsWith ("No sound")) p.earSays = {};
         held[code] = n; p.keys.addMessageToQueue (juce::MidiMessage::noteOn (1, n, (juce::uint8) 100).withTimeStamp (juce::Time::getMillisecondCounterHiRes() * 0.001));
     }
     return true;

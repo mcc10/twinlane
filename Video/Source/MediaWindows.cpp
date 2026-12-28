@@ -20,7 +20,8 @@ using Microsoft::WRL::ComPtr;
 struct Mf
 {
     HMODULE plat = LoadLibraryW (L"mfplat.dll"), rw = LoadLibraryW (L"mfreadwrite.dll"); bool ok = false;
-    TV_CALL (plat, MFStartup) TV_CALL (plat, MFCreateMediaType) TV_CALL (plat, MFCreateAttributes) TV_CALL (plat, MFCreateSample) TV_CALL (plat, MFCreateMemoryBuffer) TV_CALL (rw, MFCreateSourceReaderFromURL) TV_CALL (rw, MFCreateSinkWriterFromURL)
+    TV_CALL (plat, MFStartup) TV_CALL (plat, MFCreateMediaType) TV_CALL (plat, MFCreateAttributes) TV_CALL (plat, MFCreateSample) TV_CALL (plat, MFCreateMemoryBuffer) TV_CALL (rw, MFCreateSourceReaderFromURL) TV_CALL (rw, MFCreateSinkWriterFromURL) TV_CALL (rw, MFCreateSourceReaderFromMediaSource)
+    HMODULE cam = LoadLibraryW (L"mf.dll"); TV_CALL (cam, MFEnumDeviceSources)
     Mf() { ok = MFStartup && MFCreateMediaType && MFCreateAttributes && MFCreateSample && MFCreateMemoryBuffer && MFCreateSourceReaderFromURL && MFCreateSinkWriterFromURL && SUCCEEDED (MFStartup (MF_VERSION, MFSTARTUP_LITE)); }
     static const Mf& get() { static const Mf m; return m; }
 };
@@ -137,6 +138,40 @@ struct WinGrabber : ScreenGrabber
     }
 };
 std::unique_ptr<ScreenGrabber> ScreenGrabber::create (const Screen& s, int, String& e) { auto g = std::make_unique<WinGrabber>(); g->a = s.area; if (s.area.getWidth() > 2600 || s.area.getHeight() > 1700) g->down = 2; if (! g->open() || ! g->grab()) { e = "Windows did not allow the screen to be read"; return nullptr; } return g; }
+
+// ---------------------------------------------------------------- webcams
+static std::vector<std::pair<String, ComPtr<IMFActivate>>> webcams()
+{
+    std::vector<std::pair<String, ComPtr<IMFActivate>>> v; const auto& m = Mf::get(); if (! m.ok || ! m.MFEnumDeviceSources) return v; ComPtr<IMFAttributes> a; if (FAILED (m.MFCreateAttributes (&a, 1))) return v; a->SetGUID (MF_DEVSOURCE_ATTRIBUTE_SOURCE_TYPE, MF_DEVSOURCE_ATTRIBUTE_SOURCE_TYPE_VIDCAP_GUID); IMFActivate** all = nullptr; UINT32 n = 0; if (FAILED (m.MFEnumDeviceSources (a.Get(), &all, &n))) return v;
+    for (UINT32 i = 0; i < n; ++i) { WCHAR* s = nullptr; UINT32 len = 0; String name ("Webcam"); if (SUCCEEDED (all[i]->GetAllocatedString (MF_DEVSOURCE_ATTRIBUTE_FRIENDLY_NAME, &s, &len)) && s) { name = String (s).trim().replaceCharacter ('|', '/'); CoTaskMemFree (s); } int same = 1; for (auto& x : v) if (x.first == name || x.first.startsWith (name + " (")) ++same; if (same > 1) name << " (" << same << ")"; ComPtr<IMFActivate> c; c.Attach (all[i]); v.push_back ({ name, c }); } CoTaskMemFree (all); return v;
+}
+juce::StringArray webcamNames() { juce::StringArray n; for (auto& w : webcams()) n.add (w.first); return n; }
+struct WinWebcam : WebcamReader
+{
+    WinReader v; ComPtr<IMFMediaSource> source; ~WinWebcam() override { v.cur = {}; v.r.Reset(); if (source) source->Shutdown(); }
+    static String reason (HRESULT h)
+    {
+        if (h == E_ACCESSDENIED) return "Windows keeps the camera from programs. In Windows' Settings, open Privacy > Camera and allow desktop apps to use it"; if (h == (HRESULT) 0xC00D3EA2L) return "The webcam was unplugged"; if (h == (HRESULT) 0xC00D3704L || h == (HRESULT) 0xC00D3EA3L || h == HRESULT_FROM_WIN32 (ERROR_SHARING_VIOLATION) || h == HRESULT_FROM_WIN32 (ERROR_BUSY)) return "Another program is using this webcam. Close it there first"; return "The webcam did not start" + why (h);
+    }
+    bool open (const String& name, int tall, String& e)
+    {
+        const auto& m = Mf::get(); if (! m.ok || ! m.MFCreateSourceReaderFromMediaSource) { e = kMissing; return false; } ComPtr<IMFActivate> who; for (auto& w : webcams()) if (w.first == name) who = w.second; if (! who) { e = "This webcam is not plugged in"; return false; }
+        HRESULT h = who->ActivateObject (IID_PPV_ARGS (&source)); if (FAILED (h)) { e = reason (h); return false; } ComPtr<IMFAttributes> a; m.MFCreateAttributes (&a, 1); a->SetUINT32 (MF_SOURCE_READER_ENABLE_VIDEO_PROCESSING, TRUE); h = m.MFCreateSourceReaderFromMediaSource (source.Get(), a.Get(), &v.r); if (FAILED (h)) { e = reason (h); return false; } v.r->SetStreamSelection (kAll, FALSE); v.r->SetStreamSelection (kVideoStream, TRUE);
+        struct Way { DWORD n; double cost; ComPtr<IMFMediaType> t; }; std::vector<Way> ways; for (DWORD i = 0; i < 400; ++i) { ComPtr<IMFMediaType> t; if (FAILED (v.r->GetNativeMediaType (kVideoStream, i, &t))) break; UINT32 w = 0, hh = 0, q = 0, p = 0; if (FAILED (MFGetAttributeSize (t.Get(), MF_MT_FRAME_SIZE, &w, &hh)) || hh == 0) continue; MFGetAttributeRatio (t.Get(), MF_MT_FRAME_RATE, &q, &p); const double fps = p > 0 ? (double) q / p : 30, shape = (double) w / hh; ways.push_back ({ i, std::abs ((double) hh - tall) / 100 + (fps < 24 ? (24 - fps) : fps > 31 ? 0.5 : 0) + std::abs (shape - 16.0 / 9) * 1.5, t }); } // the size first, then enough pictures a second
+        std::stable_sort (ways.begin(), ways.end(), [] (auto& x, auto& y) { return x.cost < y.cost; }); h = E_FAIL; const size_t most = std::min<size_t> (ways.size(), 12);
+        for (size_t i = 0; i <= most; ++i) // the last try leaves the choice to Windows
+        {
+            ComPtr<IMFMediaType> want; m.MFCreateMediaType (&want); want->SetGUID (MF_MT_MAJOR_TYPE, MFMediaType_Video); want->SetGUID (MF_MT_SUBTYPE, MFVideoFormat_RGB32); if (i < most) { auto* t = ways[i].t.Get(); if (FAILED (h = v.r->SetCurrentMediaType (kVideoStream, nullptr, t))) continue; UINT32 x = 0, y = 0; if (SUCCEEDED (MFGetAttributeSize (t, MF_MT_FRAME_SIZE, &x, &y))) MFSetAttributeSize (want.Get(), MF_MT_FRAME_SIZE, x, y); if (SUCCEEDED (MFGetAttributeRatio (t, MF_MT_FRAME_RATE, &x, &y))) MFSetAttributeRatio (want.Get(), MF_MT_FRAME_RATE, x, y); }
+            if (FAILED (h = v.r->SetCurrentMediaType (kVideoStream, nullptr, want.Get())) || ! v.shape()) continue; DWORD flags = 0; LONGLONG t = 0; ComPtr<IMFSample> s; h = v.r->ReadSample (kVideoStream, 0, nullptr, &flags, &t, &s); if (SUCCEEDED (h) && ! (flags & MF_SOURCE_READERF_ERROR)) return true; if (h == E_ACCESSDENIED || h == (HRESULT) 0xC00D3704L || h == (HRESULT) 0xC00D3EA3L || h == (HRESULT) 0xC00D3EA2L) break;
+        }
+        e = reason (h); return false;
+    }
+    FramePtr next() override
+    {
+        for (int i = 0; i < 60; ++i) { DWORD flags = 0; LONGLONG t = 0; ComPtr<IMFSample> s; const HRESULT h = v.r->ReadSample (kVideoStream, 0, nullptr, &flags, &t, &s); if (FAILED (h) || (flags & (MF_SOURCE_READERF_ERROR | MF_SOURCE_READERF_ENDOFSTREAM))) { error = reason (FAILED (h) ? h : (HRESULT) 0xC00D3EA2L); return nullptr; } if (flags & MF_SOURCE_READERF_CURRENTMEDIATYPECHANGED) v.shape(); if (s) return v.convert (s.Get(), 1); } return nullptr;
+    }
+};
+std::unique_ptr<WebcamReader> openWebcam (const String& n, int h, String& e) { auto w = std::make_unique<WinWebcam>(); if (! w->open (n, h, e)) return nullptr; return w; }
 
 struct Loopback : SoundTap
 {

@@ -338,6 +338,8 @@ WAV, AIFF, MP3, FLAC and OGG load everywhere a sample can go: slots, pads, lanes
 
 **Hear** sets whether an instrument plays a note when you click it.
 
+**No sound from the keys?** The line at the bottom says why when you press one: an empty slot, a muted track, a pad without a sound, or an instrument that waits for your guitar. A red **No audio device** at the top right means nothing can be heard at all, for example because the headphones or the interface were off when Twinlane started. Click it to choose where the sound goes.
+
 ### The channel an instrument plays on
 
 The box beside each name in the instrument list says which channel it plays on. It starts as a dash: notes play on the channel they are written on, and your keyboard or pads play on the channel you have selected. Click the box and type a number, and from then on that instrument always plays on that channel, whether the notes come from the grid or from your hands. They go through that channel's volume, pan and effects. Empty the box to go back. Notes of a recording are still written on the channel you record on. A pad in a drum rack with an **Out** of its own keeps it.
@@ -372,6 +374,7 @@ Open the **Effects** tab. Sound runs from top to bottom.
 - **Add effect** puts one at the end. Move it with the arrows on its title, or drag the title. Click the dot to switch it off, the x to remove it. Right-click the title to duplicate it or move it to another chain.
 - Every setting automates and takes MIDI learn: Alt+click it.
 - **Master** holds the effects on everything.
+- Crush lowers the bits and the sample rate, shown in Hz. Its menu has the common rates.
 - Drive, Crush, Cab, Filter, EQ, EQ 10, Compressor, Chop, Chorus, Phaser, Delay, Reverb. Delay, Chop and the Filter's LFO are timed in lines of the track's own clock.
 - **Mix** blends an effect with the sound going in. Delay and Reverb have **Send** instead: automate it up for one hit and back down, and only that hit echoes.
 
@@ -571,6 +574,8 @@ Press **Edit** on an instrument's waveform, or **Edit** next to Load on a drum r
 - Keys: Space plays, Delete removes, Ctrl+X, C, V, A, Z, Ctrl+T trims, + and - zoom.
 
 Only the slot or pad you are editing changes. The file on disk is never touched; **Save WAV** writes a new one.
+
+**Rate** changes the sample rate: 48000, 44100 (as on a CD), 32000, 22050, 16000, 11025, 8000 or 4000 Hz. Lower is darker. **Rough** leaves out the filter, so it rings like an old sampler. The pitch and length stay, and Undo brings the sound back.
 
 ## Sample commands
 
@@ -816,7 +821,7 @@ The channel goes onto the song's own clock, so that it stays with the rest. One 
 - The line at the bottom right says what MIDI last arrived.
 
 ## Exporting files
-**File > Export WAV mix and tracks** asks which tracks, the whole song or some patterns, and whether a track's grid and twinlane go in one file or two. It can leave out the effects and write MIDI files of the same parts. Live code is not included: record it into a twinlane first.
+**File > Export WAV mix and tracks** asks which tracks, the whole song or some patterns, and whether a track's grid and twinlane go in one file or two. It can leave out the effects and write MIDI files of the same parts. **Quality** sets the sample rate from 96000 down to 8000 Hz, or CD: 44100 Hz and 16 bit. Live code is not included: record it into a twinlane first.
 
 ## SuperCollider effects and instruments as code
 

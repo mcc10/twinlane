@@ -53,7 +53,7 @@ public:
     void removeEffect (int id);
     void editSynth (int inst, const std::function<void (tl::SynthPatch&)>&, bool undoable = true);
     void removeModule (int inst, int module);
-    void removeInstrument (int inst); void moveInstrument (int from, int to); void setInstrumentChannel (int inst, int pos); /* pos: the channel's place, or -1 for wherever its notes are */ void replaceInstrument (int slot, tl::InstPtr); // the notes stay, and play the new one
+    juce::String whySilent (int note) const; /* why a typed note is not heard, or nothing */ void audioSettings(); bool noAudio() const; /* the standalone has no sound device that runs */ std::atomic<juce::uint32> lastBlock { 0 }; const juce::uint32 born = juce::Time::getMillisecondCounter(); void removeInstrument (int inst); void moveInstrument (int from, int to); void setInstrumentChannel (int inst, int pos); /* pos: the channel's place, or -1 for wherever its notes are */ void replaceInstrument (int slot, tl::InstPtr); // the notes stay, and play the new one
     int  addTrack (int position); void duplicateTrack (int track); void removeTrack (int track); void moveTrack (int track, int by);
     void setGroups (std::vector<int> tracks, int group); // -2: a new one
     void setGroup (int track, int group, bool undoable = true);        // -1 takes it out; a group that does not exist yet is made

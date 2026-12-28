@@ -11,7 +11,7 @@ struct SampleView : juce::Component, juce::Timer, juce::ScrollBar::Listener
 {
     explicit SampleView (Processor& q) : p (q)
     {
-        for (auto* b : { &playB, &loopB, &trimB, &cutB, &copyB, &pasteB, &quietB, &inB, &outB, &normB, &levelB, &revB, &monoB, &marksB, &smoothB, &sliceB, &sendB, &saveB, &snapB, &allB, &minusB, &plusB, &undoB, &redoB, &layerB }) addAndMakeVisible (b);
+        for (auto* b : { &playB, &loopB, &trimB, &cutB, &copyB, &pasteB, &quietB, &inB, &outB, &normB, &levelB, &revB, &monoB, &rateB, &marksB, &smoothB, &sliceB, &sendB, &saveB, &snapB, &allB, &minusB, &plusB, &undoB, &redoB, &layerB }) addAndMakeVisible (b);
         addAndMakeVisible (bar); bar.setAutoHide (false); bar.addListener (this); setWantsKeyboardFocus (true); snapB.setToggleState (snap, juce::dontSendNotification);
         playB.setTooltip ("Plays the selection, or from the cursor on. Space does the same"); loopB.setTooltip ("Plays the selection round and round while you listen here"); trimB.setTooltip ("Keeps only the selection"); cutB.setTooltip ("Takes the selection out. Delete takes it out without keeping a copy"); copyB.setTooltip ("Ctrl+C"); pasteB.setTooltip ("Puts the copied sound at the cursor, or in place of the selection. It works between slots and pads. Ctrl+V");
         quietB.setTooltip ("Silences the selection without changing the length"); inB.setTooltip ("Over the selection, or from the beginning to the cursor"); outB.setTooltip ("Over the selection, or from the cursor to the end"); normB.setTooltip ("As loud as it goes without clipping: the selection, or everything"); levelB.setTooltip ("Louder or softer: the selection, or everything"); revB.setTooltip ("Turns the selection, or everything, back to front");
@@ -21,6 +21,7 @@ struct SampleView : juce::Component, juce::Timer, juce::ScrollBar::Listener
         quietB.onClick = [this] { put (wave::silence (*s, a, b)); }; normB.onClick = [this] { auto [x, y] = part(); put (wave::normalise (*s, x, y)); }; revB.onClick = [this] { auto [x, y] = part(); put (wave::reverse (*s, x, y)); };
         inB.onClick = [this] { put (wave::fade (*s, b > a ? a : 0, b, true)); }; outB.onClick = [this] { put (wave::fade (*s, a, b > a ? b : s->length(), false)); };
         levelB.onClick = [this] { PopupMenu m; for (int db : { 12, 6, 3, 1, -1, -3, -6, -12 }) m.addItem ((db > 0 ? "+" : "") + String (db) + " dB", [this, db] { if (! s) return; auto [x, y] = part(); put (wave::gain (*s, x, y, juce::Decibels::decibelsToGain ((float) db))); }); m.showMenuAsync (PopupMenu::Options().withTargetComponent (levelB)); };
+        rateB.setTooltip ("The sample rate: lower is darker and rougher, as in old samplers. Undo brings the sound back"); rateB.onClick = [this] { if (! s) return; PopupMenu m, rough; for (int r : { 48000, 44100, 32000, 22050, 16000, 11025, 8000, 4000 }) { const bool here = std::abs (s->rate - r) < 1; const auto n = String (r) + " Hz" + (r == 44100 ? "   (CD)" : ""); m.addItem (n, ! here, here, [this, r] { setRate (r, false); }); if (r < 44100) rough.addItem (n, (double) r < s->rate, here, [this, r] { setRate (r, true); }); } m.addSeparator(); m.addSubMenu ("Rough, with the ringing of old samplers", rough); m.showMenuAsync (PopupMenu::Options().withTargetComponent (rateB)); };
         monoB.onClick = [this] { PopupMenu m; const char* const n[] = { "Both sides together", "Left side only", "Right side only" }; for (int i = 0; i < 3; ++i) m.addItem (n[i], [this, i] { if (s) put (wave::mono (*s, i)); }); m.showMenuAsync (PopupMenu::Options().withTargetComponent (monoB)); };
         marksB.onClick = [this] { marksMenu(); }; lfoB.setTooltip ("Move the start, the end or the loop with an LFO. The white lines show where it has them"); lfoB.onClick = [this] { lfoPointsMenu (p, p.ui.inst, pad() ? p.ui.pad : -1, &lfoB); }; smoothB.onClick = [this] { smooth(); }; sliceB.onClick = [this] { slice(); }; sendB.onClick = [this] { send(); }; saveB.onClick = [this] { save(); };
         snapB.onClick = [this] { snap = ! snap; snapB.setToggleState (snap, juce::dontSendNotification); }; allB.onClick = [this] { zoomTo (0, len()); }; plusB.onClick = [this] { zoom (0.5, middle()); }; minusB.onClick = [this] { zoom (2, middle()); };
@@ -49,7 +50,7 @@ struct SampleView : juce::Component, juce::Timer, juce::ScrollBar::Listener
             slot = p.ui.inst; padWas = k; layerWas = p.ui.layer;
         }
         const bool on = s != nullptr && len() > 1, sel = on && b > a, isPad = pad() != nullptr;
-        for (auto* c : { &playB, &normB, &levelB, &revB, &monoB, &marksB, &lfoB, &saveB, &allB, &minusB, &plusB }) c->setEnabled (on); for (auto* c : { &trimB, &cutB, &copyB, &quietB, &sendB }) c->setEnabled (sel);
+        for (auto* c : { &playB, &normB, &levelB, &revB, &monoB, &rateB, &marksB, &lfoB, &saveB, &allB, &minusB, &plusB }) c->setEnabled (on); for (auto* c : { &trimB, &cutB, &copyB, &quietB, &sendB }) c->setEnabled (sel);
         inB.setEnabled (sel || (on && a > 0)); outB.setEnabled (sel || (on && a < len())); pasteB.setEnabled (on && clipboard()); sliceB.setEnabled (on && ! isPad); smoothB.setEnabled (on && loops()); monoB.setVisible (true); if (on) monoB.setEnabled (s->audio.getNumChannels() > 1);
         sendB.setButtonText (isPad ? "To next pad" : "To new slot"); playB.setButtonText (playing ? "Stop" : "Play"); playB.setToggleState (playing, juce::dontSendNotification); layerB.setVisible (isPad && ! pad()->more.empty()); if (isPad) layerB.setButtonText ("Layer " + String (p.ui.layer + 1) + " of " + String (1 + (int) pad()->more.size()));
         bar.setRangeLimits (0, std::max (1, len())); bar.setCurrentRange (from, std::max (1.0, span), juce::dontSendNotification); repaint();
@@ -67,6 +68,7 @@ struct SampleView : juce::Component, juce::Timer, juce::ScrollBar::Listener
     }
     void cut() { if (b <= a) return; const int at = a; auto e = wave::cut (*s, a, b); if (! e.sample) return tell ("Nothing would be left", "Clear the pad or remove the instrument instead."); b = a; put (e); a = b = std::min (at, len()); look(); }
     void trim() { if (b <= a) return; auto e = wave::trim (*s, a, b); if (! e.sample) return tell ("Too short", "Select a little more."); put (e); a = b = 0; from = 0; span = len(); look(); }
+    void setRate (int r, bool rough) { if (! s) return; const double k = r / s->rate; auto e = wave::atRate (*s, r, rough); if (! e.sample) return tell ("Too short", "There would be nothing left of it at that rate."); const int x = a, y = b; put (e); a = std::min (len(), (int) (x * k)); b = std::min (len(), (int) (y * k)); from = 0; span = len(); look(); }
     void copy() { if (s && b > a) { clipboard() = wave::copy (*s, a, b); look(); } }
     void paste() { if (! s || ! clipboard()) return; const int at = a; auto e = wave::paste (*s, a, std::max (a, b), *clipboard()); const int n = e.added; const bool whole = span >= len() - 0.5; put (e); a = at; b = at + n; if (whole) { from = 0; span = len(); } look(); }
     void smooth()
@@ -177,7 +179,7 @@ struct SampleView : juce::Component, juce::Timer, juce::ScrollBar::Listener
     {
         auto r = getLocalBounds().reduced (8); title = r.removeFromTop (24); layerB.setBounds (title.removeFromRight (110)); if (! layerB.isVisible()) title = title.withRight (r.getRight()); r.removeFromTop (4);
         auto row = [&] (std::initializer_list<Btn*> v) { auto q = r.removeFromTop (27); r.removeFromTop (4); int n = (int) v.size(); for (auto* x : v) { x->setBounds (q.removeFromLeft ((q.getWidth() - 4 * (n - 1)) / n)); q.removeFromLeft (4); --n; } };
-        row ({ &playB, &loopB, &trimB, &cutB, &copyB, &pasteB, &quietB, &undoB, &redoB }); row ({ &inB, &outB, &normB, &levelB, &revB, &monoB, &sendB, &saveB }); row ({ &marksB, &lfoB, &smoothB, &sliceB, &snapB, &minusB, &plusB, &allB });
+        row ({ &playB, &loopB, &trimB, &cutB, &copyB, &pasteB, &quietB, &undoB, &redoB }); row ({ &inB, &outB, &normB, &levelB, &revB, &monoB, &rateB, &sendB, &saveB }); row ({ &marksB, &lfoB, &smoothB, &sliceB, &snapB, &minusB, &plusB, &allB });
         r.removeFromTop (2); bar.setBounds (r.removeFromBottom (14)); r.removeFromBottom (3); strip = r.removeFromTop (34); view = r;
     }
 
@@ -222,7 +224,7 @@ struct SampleView : juce::Component, juce::Timer, juce::ScrollBar::Listener
 
     std::array<double, 4> now4 { -1, -1, -1, -1 }; enum { none, select, flag }; Processor& p; SamplePtr s; const Instrument* seen = nullptr; int slot = -2, padWas = -2, layerWas = 0, a = 0, b = 0, anchor = 0, hold = none, which = 0, heardFrom = 0; double from = 0, span = 0; bool snap = true, looping = false, playing = false; juce::uint32 began = 0, saidAt = 0; String said;
     std::vector<float> low[2], high[2]; Rectangle<int> title, strip, view; juce::ScrollBar bar { false }; std::unique_ptr<juce::FileChooser> chooser;
-    Btn playB { "Play", col::play }, loopB { "Repeat" }, trimB { "Trim" }, cutB { "Cut" }, copyB { "Copy" }, pasteB { "Paste" }, quietB { "Silence" }, undoB { "Undo" }, redoB { "Redo" }, inB { "Fade in" }, outB { "Fade out" }, normB { "Normalise" }, levelB { "Level" }, revB { "Reverse" }, monoB { "Mono" }, sendB { "To new slot" }, saveB { "Save WAV" }, marksB { "Start, end, loop" }, lfoB { "LFO", col::fx }, smoothB { "Smooth loop" }, sliceB { "Slice here" }, snapB { "Snap to zero" }, minusB { "Zoom out" }, plusB { "Zoom in" }, allB { "See all" }, layerB { "" };
+    Btn playB { "Play", col::play }, loopB { "Repeat" }, trimB { "Trim" }, cutB { "Cut" }, copyB { "Copy" }, pasteB { "Paste" }, quietB { "Silence" }, undoB { "Undo" }, redoB { "Redo" }, inB { "Fade in" }, outB { "Fade out" }, normB { "Normalise" }, levelB { "Level" }, revB { "Reverse" }, monoB { "Mono" }, rateB { "Rate" }, sendB { "To new slot" }, saveB { "Save WAV" }, marksB { "Start, end, loop" }, lfoB { "LFO", col::fx }, smoothB { "Smooth loop" }, sliceB { "Slice here" }, snapB { "Snap to zero" }, minusB { "Zoom out" }, plusB { "Zoom in" }, allB { "See all" }, layerB { "" };
 };
 juce::Component* makeSampleView (Processor& p) { return new SampleView (p); }
 void editSample (Processor& p, int layer) { p.ui.layer = layer; p.ui.keepLayer = true; openWindow (p, sampleWindow); }

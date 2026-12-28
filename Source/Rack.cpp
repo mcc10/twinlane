@@ -300,6 +300,7 @@ void RackView::Card::menu()
     m.addItem ("Duplicate", [=] { p->edit ([=] (Song& g) { auto& ch = g.chain (t, c); for (size_t i = 0; i < ch.size(); ++i) if (ch[i].id == slot) { auto x = ch[i]; x.id = g.newFx (x.type); ch.insert (ch.begin() + (long) i + 1, x); return; } }); });
     auto* r = &rack; m.addItem ("Move up", [=] { r->nudge (slot, -1); }); m.addItem ("Move down", [=] { r->nudge (slot, 1); });
     if (! isNoteFx (s->type)) m.addSubMenu ("Move to another chain", move, ! splitter);
+    if (s->type == fxCrush) { PopupMenu q; for (int hz : { 48000, 44100, 32000, 22050, 16000, 11025, 8000, 4000, 2000 }) q.addItem (String (hz) + " Hz" + (hz == 44100 ? "   (CD)" : ""), [=] { p->setParam (t, fxKey (slot, 1), std::sqrt (std::max (0.0f, (48000.0f / (float) hz - 1) / 39))); }); m.addSubMenu ("Sample rate", q); }
     if (s->type == fxCab) m.addItem ("Remove the loaded file", s->ir != nullptr, false, [=] { p->edit ([=] (Song& g) { if (auto* x = g.slot (slot)) { x->ir = nullptr; x->v[0] = fxSpec (fxCab).knobs[0].def; } }); });
     if (s->plugin) { m.addSeparator(); addPluginKnobItems (m, *p, slot, *s->plugin); m.addSeparator(); }
     m.addItem ("Remove", [=] { p->removeEffect (slot); });

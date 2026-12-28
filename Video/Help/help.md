@@ -44,7 +44,14 @@ Hold the mouse over any setting for a moment to see what it does.
 - Click the layer's name for all its settings, with LFOs. The round dot gives the whole layer a colour. Right-click the layer for how much, and to move or delete it. Double-click its name to change it.
 
 ## In the picture
-Drag moves the chosen clip, the wheel sizes it, and a double-click fills the screen.
+Every video, picture, camera or text is a window that you can move and size:
+
+- **Click** it to choose it, and **drag** it to move it. It catches at the middle and at the edges. Hold **Alt** to place it freely.
+- **Drag a corner** to size it. With **Shift** it grows from its middle. The mouse wheel sizes it too.
+- **Right-click** it for a small, medium or large window in a corner, the left or right half, the whole picture, and to bring it to the front.
+- A double-click fills the screen.
+
+**Full screen** also has **In a window you can move and size**: the finished picture in a window of its own, for a second monitor. Double-click that window for its whole screen.
 
 ## Video clips
 - **Speed**, **Starts at** and **Playing** (once, again and again, backwards) are in the clip's settings.
@@ -241,6 +248,17 @@ The mixer changes what is **recorded** and what **OBS** gets. It does not change
 
 A phone's microphone is not played through your speakers, so it cannot whistle.
 
+# Webcams
+
+1. Press **+ Camera** and choose the webcam. It is a live layer.
+2. If something is in the picture already, it starts as a small window in the bottom right corner. Drag it where you like.
+3. Press **Record this webcam** in the clip's settings, and press it again to stop. The take lands in front, in the same place and size.
+
+- For your voice, turn on **Microphone** in the mixer first.
+- **Mirror** shows you as in a mirror. **Webcam sends** sets the size it sends.
+- Live webcams are not exported. Their takes are.
+- Capture cards that Windows shows as a camera are in the list too.
+
 # Phone cameras
 
 An Android phone with **Twinlane Camera** is a live layer, with its microphone.
@@ -330,6 +348,10 @@ Windows reads the videos. MP4 and MOV files with H.264 always work. Many phones 
 
 ## The preview is slower than the music
 An export still has every picture. For a faster preview, make the window smaller, or have fewer synth layers at once.
+
+## A webcam does not start
+- Close other programs that use it, such as a video call.
+- In Windows' Settings, open **Privacy > Camera** and allow desktop apps to use the camera.
 
 ## A phone is not found
 - Is the app open on the phone, and is the phone on the same Wi-Fi? Guest networks often keep devices apart.

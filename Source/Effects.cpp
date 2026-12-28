@@ -40,7 +40,7 @@ const FxSpec& fxSpec (int type)
     if (type >= kNoteFx) return noteSpec (type);
     static const std::array<FxSpec, fxAmp> specs {{
         { "Drive", { { "Amount", 0.35f, pct }, { "Type", 0, [] (float v) { return String (std::array { "Tube", "Hard", "Fuzz", "Fold" }[(size_t) stepOf (v, 4)]); }, 4 }, { "Tone", 1, pct }, { "Output", 0.5f, db18 } }, "Mix", 1 },
-        { "Crush", { { "Bits", 0.5f, [] (float v) { return String (16 - 12.5f * v, 1) + " bits"; } }, { "Rate", 0.3f, [] (float v) { return "1/" + String (1 + 39 * v * v, 1) + " rate"; } } }, "Mix", 1 },
+        { "Crush", { { "Bits", 0.5f, [] (float v) { return String (16 - 12.5f * v, 1) + " bits"; } }, { "Rate", 0.3f, [] (float v) { return String (juce::roundToInt (48000 / (1 + 39 * v * v))) + " Hz"; } } }, "Mix", 1 },
         { "Filter", { { "Cutoff", 0.6f, [] (float v) { return hzText (cutoffHz (v)); } }, { "Reso", 0.3f, pct }, { "Mode", 0, [] (float v) { return String (std::array { "Low", "Band", "High", "Notch" }[(size_t) stepOf (v, 4)]); }, 4 },
                       { "LFO", 0, pct }, { "LFO rate", 0.75f, [] (float v) { return linesText (lineRate (v)); }, 11 } }, "Mix", 1 },
         { "EQ", { { "Low cut", 0, [] (float v) { return v <= 0 ? String ("Off") : hzText (lowCutHz (v)); } }, { "Low", 0.5f, db18 }, { "Mid", 0.5f, db18 }, { "Mid freq", 0.5f, [] (float v) { return hzText (midHz (v)); } }, { "High", 0.5f, db18 } }, "Mix", 1 },

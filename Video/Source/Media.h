@@ -25,6 +25,10 @@ struct Screen { String name; juce::Rectangle<int> area; };
 std::vector<Screen> screens();
 class ScreenGrabber { public: virtual ~ScreenGrabber() = default; virtual std::shared_ptr<const Frame> grab() = 0; static std::unique_ptr<ScreenGrabber> create (const Screen&, int fps, String& error); };
 
+juce::StringArray webcamNames(); // two of the same kind are told apart by a number
+class WebcamReader { public: virtual ~WebcamReader() = default; virtual FramePtr next() = 0; /* waits for the next picture; null: none came */ String error; };
+std::unique_ptr<WebcamReader> openWebcam (const String& name, int height, String& error); // the size that comes closest to that height
+
 class SoundTap // sound that arrives by itself, turned into 48000 a second
 {
 public:

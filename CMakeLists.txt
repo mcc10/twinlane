@@ -1,5 +1,5 @@
 cmake_minimum_required(VERSION 3.22)
-project(Twinlane VERSION 0.43.1 LANGUAGES C CXX)
+project(Twinlane VERSION 0.44.0 LANGUAGES C CXX)
 # Build the Microsoft runtime in, so the program runs without installing it separately.
 set(CMAKE_MSVC_RUNTIME_LIBRARY "MultiThreaded$<$<CONFIG:Debug>:Debug>")
 set(CMAKE_CXX_STANDARD 20)
@@ -39,7 +39,7 @@ juce_add_binary_data(VideoHelp HEADER_NAME HelpData.h NAMESPACE HelpData SOURCES
 set_target_properties(VideoHelp PROPERTIES POSITION_INDEPENDENT_CODE ON)
 juce_add_binary_data(VideoHydra HEADER_NAME HydraData.h NAMESPACE HydraData SOURCES Video/Hydra/hydra.js)
 set_target_properties(VideoHydra PROPERTIES POSITION_INDEPENDENT_CODE ON)
-set(VIDEO Core Render Media MediaWindows MediaOther Phones Help Pitch Hydra Desk Jobs Obs VideoProcessor VideoEditor Timeline MixerView CodeWindow)
+set(VIDEO Core Render Media MediaWindows MediaOther Phones Webcam Help Pitch Hydra Desk Jobs Obs VideoProcessor VideoEditor Timeline MixerView CodeWindow)
 list(TRANSFORM VIDEO PREPEND Video/Source/)
 list(TRANSFORM VIDEO APPEND .cpp)
 set_source_files_properties(Video/Source/Render.cpp PROPERTIES COMPILE_OPTIONS "$<IF:$<BOOL:${MSVC}>,/fp:fast;/O2,-O3;-ffast-math>")

@@ -1,5 +1,6 @@
 #include <sndfile.h>
 #include "ProjectIO.h"
+#include "SampleEdit.h"
 #include "UserSynths.h"
 #include "Engine.h"
 #include "Kits.h"
@@ -431,14 +432,14 @@ SamplePtr loadAudioFile (const juce::File& f, double maxSeconds)
     return d;
 }
 
-bool writeWav (const juce::File& f, const juce::AudioBuffer<float>& b, double rate)
+bool writeWav (const juce::File& f, const juce::AudioBuffer<float>& b, double rate, int bits)
 {
     const auto shape = b.getNumChannels() == 6 ? juce::AudioChannelSet::create5point1() : b.getNumChannels() == 1 ? juce::AudioChannelSet::mono() : juce::AudioChannelSet::stereo();
     f.deleteFile();
     auto os = f.createOutputStream();
     if (! os) return false;
     juce::WavAudioFormat wav;
-    std::unique_ptr<juce::AudioFormatWriter> w (wav.createWriterFor (os.get(), rate, shape, 24, {}, 0));
+    std::unique_ptr<juce::AudioFormatWriter> w (wav.createWriterFor (os.get(), rate, shape, bits, {}, 0));
     if (! w) return false;
     os.release();
     return w->writeFromAudioSampleBuffer (b, 0, b.getNumSamples());
@@ -542,7 +543,7 @@ static juce::int64 overhang (const Song& s, double rate)
 
 int exportFiles (const Song& whole, const juce::File& folder, double rate, const ExportJob& job, const std::function<void (String)>& progress)
 {
-    folder.createDirectory(); int written = 0; auto want = [&job] (int t) { return job.tracks.empty() || std::find (job.tracks.begin(), job.tracks.end(), t) != job.tracks.end(); }; bool all = true; for (int t : whole.layout) all &= want (t);
+    folder.createDirectory(); int written = 0; auto write = [&job] (const juce::File& f, const juce::AudioBuffer<float>& b, double r) { const double to = job.to > 0 ? job.to : r; return writeWav (f, std::abs (to - r) < 0.5 ? b : wave::toRate (b, r, to), to, job.bits); }; auto want = [&job] (int t) { return job.tracks.empty() || std::find (job.tracks.begin(), job.tracks.end(), t) != job.tracks.end(); }; bool all = true; for (int t : whole.layout) all &= want (t);
     std::vector<std::pair<String, std::vector<int>>> parts; if (job.patterns.empty()) parts.push_back ({ {}, whole.order }); else if (job.each) for (int k : job.patterns) parts.push_back ({ " - Pattern " + String (k + 1), { k } }); else parts.push_back ({ {}, job.patterns });
     for (auto& [suffix, order] : parts)
     {
@@ -553,13 +554,13 @@ int exportFiles (const Song& whole, const juce::File& folder, double rate, const
         };
         if (job.mix)
         {
-            auto m = std::make_shared<Song> (s); if (! all) for (int t = 0; t < kTracks; ++t) if (! want (t)) m->tracks[(size_t) t].mute = true; say ("the mix"); if (writeWav (folder.getChildFile ("00 Mix" + suffix + ".wav"), render (m), rate)) ++written;
-            bool behind = false; for (int t : s.layout) if (want (t)) { behind |= s.tracks[(size_t) t].params[pSurround] > 0; for (auto& p : s.patterns) for (auto& q : p->tracks[(size_t) t].curves[pSurround]) behind |= q.v > 0; } if (behind && writeWav (folder.getChildFile ("00 Mix 5.1" + suffix + ".wav"), render (m, 6), rate)) ++written; // left, right, centre, sub, left and right surround
+            auto m = std::make_shared<Song> (s); if (! all) for (int t = 0; t < kTracks; ++t) if (! want (t)) m->tracks[(size_t) t].mute = true; say ("the mix"); if (write (folder.getChildFile ("00 Mix" + suffix + ".wav"), render (m), rate)) ++written;
+            bool behind = false; for (int t : s.layout) if (want (t)) { behind |= s.tracks[(size_t) t].params[pSurround] > 0; for (auto& p : s.patterns) for (auto& q : p->tracks[(size_t) t].curves[pSurround]) behind |= q.v > 0; } if (behind && write (folder.getChildFile ("00 Mix 5.1" + suffix + ".wav"), render (m, 6), rate)) ++written; // left, right, centre, sub, left and right surround
         }
         if (job.stems) for (int t : s.layout) if (want (t)) for (int half = job.split ? 0 : -1; half < (job.split ? 2 : 0); ++half)
         {
             auto c = std::make_shared<Song> (s); for (int k = 0; k < kTracks; ++k) { c->tracks[(size_t) k].solo = false; if (k != t) c->tracks[(size_t) k].mute = true; } for (auto& g : c->groups) g.solo = false; auto& tr = c->tracks[(size_t) t]; if (half == 0) tr.audio = false; if (half == 1) tr.triggers = false; if (! job.tracks.empty()) tr.mute = false; // you asked for it by name
-            if (job.dry) { for (int k = 0; k < kPaths; ++k) tr.fx[(size_t) k].clear(); tr.group = -1; c->master.fx.clear(); } const auto name = safeName (s.posOf (t), s.tracks[(size_t) t].name) + (half == 0 ? " grid" : half == 1 ? " twinlane" : ""); say (name); auto b = render (c); if (b.getMagnitude (0, b.getNumSamples()) > 1.0e-5f && writeWav (folder.getChildFile (name + suffix + ".wav"), b, rate)) ++written;
+            if (job.dry) { for (int k = 0; k < kPaths; ++k) tr.fx[(size_t) k].clear(); tr.group = -1; c->master.fx.clear(); } const auto name = safeName (s.posOf (t), s.tracks[(size_t) t].name) + (half == 0 ? " grid" : half == 1 ? " twinlane" : ""); say (name); auto b = render (c); if (b.getMagnitude (0, b.getNumSamples()) > 1.0e-5f && write (folder.getChildFile (name + suffix + ".wav"), b, rate)) ++written;
         }
         if (job.midi) { say ("MIDI"); if (suffix.isEmpty()) written += exportMidi (s, folder, midiPerTrack, job.tracks); else written += exportMidi (s, folder.getChildFile ("MIDI" + suffix), midiPerTrack, job.tracks); }
     }

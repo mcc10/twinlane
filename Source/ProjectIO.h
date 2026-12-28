@@ -7,12 +7,12 @@ void saveSong (const Song&, juce::OutputStream&);
 std::shared_ptr<Song> loadSong (juce::InputStream&);              // null if it is not a Twinlane project
 SamplePtr loadAudioFile (const juce::File&, double maxSeconds = 0);
 juce::String audioWildcard();
-bool writeWav (const juce::File&, const juce::AudioBuffer<float>&, double rate);
+bool writeWav (const juce::File&, const juce::AudioBuffer<float>&, double rate, int bits = 24);
 struct Played { double at, end; int note, vel, inst; };             // in beats from the start of the song
 std::vector<Played> playedNotes (const Song&, int track);          // what the song plays on a track, block after block
 enum MidiFiles { midiPerTrack, midiTogether }; int exportMidi (const Song&, const juce::File& folder, int how = midiPerTrack, std::vector<int> only = {}); // returns files written
 int exportStems (const Song&, const juce::File& folder, double rate); // mix + one .wav per track
-struct ExportJob { std::vector<int> tracks, patterns; bool mix = true, stems = true, split = false, each = false, dry = false, midi = false; }; // empty: all tracks, the whole song. split: grid and twinlane apart. each: every pattern by itself
+struct ExportJob { std::vector<int> tracks, patterns; bool mix = true, stems = true, split = false, each = false, dry = false, midi = false; double to = 0; int bits = 24; }; // empty: all tracks, the whole song. split: grid and twinlane apart. each: every pattern by itself
 int exportFiles (const Song&, const juce::File& folder, double rate, const ExportJob&, const std::function<void (juce::String)>& progress = {});
 InstPtr makeInstrument (SamplePtr);
 std::shared_ptr<Song> starterSong (bool withDemoPattern);
