@@ -23,11 +23,11 @@ static double memory() { return 0; }
 #endif
 static void longFilm() // 1080p, pictures that are hard to encode, handed over as fast as it goes. Without waiting for the encoder they pile up in memory
 {
-    std::vector<Frame> v; juce::Random r (5); for (int k = 0; k < 6; ++k) { v.emplace_back (1920, 1080); for (size_t i = 0; i < v.back().px.size(); ++i) v.back().px[i] = (juce::uint8) ((i & 3) == 3 ? 255 : (int) (i / 7680 / 5 + (size_t) k * 20 + (size_t) r.nextInt (40)) & 255); }
+    std::vector<std::shared_ptr<Frame>> v; juce::Random r (5); for (int k = 0; k < 6; ++k) { v.push_back (std::make_shared<Frame> (1920, 1080)); auto& px = v.back()->px; for (size_t i = 0; i < px.size(); ++i) px[i] = (juce::uint8) ((i & 3) == 3 ? 255 : (i / 7680 / 5 + (size_t) k * 20 + (size_t) r.nextInt (40)) & 255); }
     for (bool waits : { false, true })
     {
         MovieWriter::patient() = waits; const auto f = out.getChildFile ("long.mp4"); f.deleteFile(); String e; auto w = MovieWriter::create (f, 1920, 1080, 30, true, 1, e); if (! w) { std::cout << "No long film here: " << e << std::endl; break; } const double was = memory(), t0 = juce::Time::getMillisecondCounterHiRes(); double top = 0; std::vector<float> s (1600); bool ok = true; const int n = 700;
-        for (int i = 0; i < n && ok; ++i) { ok = w->sound (s.data(), s.data(), 1600) && w->picture (v[(size_t) i % v.size()]); top = std::max (top, memory() - was); } const double t1 = juce::Time::getMillisecondCounterHiRes(); ok = ok && w->finish(); const int most = w->most; w.reset();
+        for (int i = 0; i < n && ok; ++i) { ok = w->sound (s.data(), s.data(), 1600) && w->picture (*v[(size_t) i % v.size()]); top = std::max (top, memory() - was); } const double t1 = juce::Time::getMillisecondCounterHiRes(); ok = ok && w->finish(); const int most = w->most; w.reset();
         std::cout << (waits ? "Waiting for the encoder: " : "Not waiting: ") << (int) top << " MB more at the most, " << most << " pictures in the queue, handed over in " << (t1 - t0) / 1000 << " s, done after " << (juce::Time::getMillisecondCounterHiRes() - t0) / 1000 << " s" << std::endl; CHECK (ok); if (waits) { auto q = openVideo (f, e); CHECK (q != nullptr); if (q) NEAR (q->info.seconds, n / 30.0, 0.1);
            #if JUCE_WINDOWS
             CHECK (top < 900 && most <= 100);
