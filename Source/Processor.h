@@ -51,7 +51,7 @@ public:
     void removeEffect (int id);
     void editSynth (int inst, const std::function<void (tl::SynthPatch&)>&, bool undoable = true);
     void removeModule (int inst, int module);
-    void removeInstrument (int inst);
+    void removeInstrument (int inst); void replaceInstrument (int slot, tl::InstPtr); // the notes stay, and play the new one
     int  addTrack (int position); void duplicateTrack (int track); void removeTrack (int track); void moveTrack (int track, int by);
     void setGroups (std::vector<int> tracks, int group); // -2: a new one
     void setGroup (int track, int group, bool undoable = true);        // -1 takes it out; a group that does not exist yet is made

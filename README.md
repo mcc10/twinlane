@@ -306,6 +306,12 @@ The **Examples** folder of the repository has whole songs made with grid and cod
 
 WAV, AIFF, MP3, FLAC and OGG load everywhere a sample can go: slots, pads, lanes, kits and the browser. So do AIFC, CAF, AU and SND, W64, RF64, VOC, IFF and 8SVX. M4A and AAC load on Windows, except on its N editions. Opus does not load.
 
+## Changing an instrument
+
+**Replace** on the Sound tab puts something else in the selected slot: a sample, a synth, a drum rack, a VST, or a copy of another instrument in the song. The notes in your patterns stay and play the new one. Dropping a sound file on a name in the list does the same, and so does a right-click there or on a file in the Files tab. Undo brings the old one back.
+
+**Hear** sets whether an instrument plays a note when you click it.
+
 ## Two controllers at once
 
 **Sound > Controllers** lists your MIDI controllers and what each one plays. Point at one and pick:

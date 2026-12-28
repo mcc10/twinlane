@@ -438,6 +438,13 @@ void Processor::removeModule (int i, int id)
     editSynth (i, [id] (SynthPatch& q) { std::erase_if (q.modules, [id] (auto& m) { return m.id == id; }); std::erase_if (q.cables, [id] (auto& c) { return c.from == id || c.to == id; }); });
     edit ([&] (Song& s) { eraseCurves (s, [&] (int key) { return isSynKey (key) && synInst (key) == i && synMod (key) == id; }); }, false);
 }
+void Processor::replaceInstrument (int i, InstPtr with)
+{
+    if (i < 0 || i >= kMaxInst || with == nullptr) return; const bool had = i < (int) model.instruments.size() && model.instruments[(size_t) i];
+    edit ([&] (Song& s) { if (i >= (int) s.instruments.size()) s.instruments.resize ((size_t) i + 1); if (had) eraseCurves (s, [&] (int key) { return isSynKey (key) && synInst (key) == i; }); s.instruments[(size_t) i] = with; }); selectInstrument (i); // the automation of the old one's knobs means nothing to the new one
+    int notes = 0, heard = 0; if (with->rack) for (auto& q : model.patterns) for (auto& t : q->tracks) for (auto& c : t.cells) if (c.note >= 0 && c.inst == i) { ++notes; if (const int k = with->rack->padFor (c.note); k >= 0) { const auto& p = with->rack->pads[(size_t) k]; heard += p.sample != nullptr || p.synthOn(); } }
+    earSays = notes > 0 && heard == 0 ? juce::String ("Your notes are not on pads of this rack that have a sound, so it is silent. Its first pads are C-2, C#2, D-2 and up") : had ? "Slot " + juce::String (i).paddedLeft ('0', 2) + " is now " + with->name + ". Its notes stay, and Undo brings the old one back" : juce::String(); earSaid = juce::Time::getMillisecondCounter();
+}
 void Processor::removeInstrument (int i)
 {
     if (i >= (int) model.instruments.size()) return;

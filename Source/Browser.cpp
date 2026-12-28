@@ -118,7 +118,7 @@ void BrowserView::mouseDown (const juce::MouseEvent& e)
     if (e.mods.isPopupMenu() && ! rows[(size_t) i].folder)
     {
         PopupMenu m; const auto f = rows[(size_t) i].file; if (isMidiFile (f.getFullPathName())) { m.addItem ("Put it on the selected channel", [this] { load(); }); m.addItem ("Show in Explorer", [f] { f.revealToUser(); }); m.showMenuAsync (PopupMenu::Options()); return; } m.addItem ("Play", [this, f] { hear (f); }); m.addItem ("Load into the selected slot", [this] { load(); });
-        m.addItem ("Load into the first empty slot", [this, f] { if (auto s = loadAudioFile (f)) p.addInstrument (makeInstrument (s)); }); m.addItem ("Show in Explorer", [f] { f.revealToUser(); }); m.showMenuAsync (PopupMenu::Options());
+        m.addItem ("Replace the selected instrument with it", [this, f] { if (auto s = loadAudioFile (f)) p.replaceInstrument (p.ui.inst, makeInstrument (s)); }); m.addItem ("Load into the first empty slot", [this, f] { if (auto s = loadAudioFile (f)) p.addInstrument (makeInstrument (s)); }); m.addItem ("Show in Explorer", [f] { f.revealToUser(); }); m.showMenuAsync (PopupMenu::Options());
     }
 }
 void BrowserView::mouseDoubleClick (const juce::MouseEvent& e)
