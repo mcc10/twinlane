@@ -1,5 +1,6 @@
 #include "Editor.h"
 #include "Eyes.h"
+#include "InstFinder.h"
 #include "BayView.h"
 #include "Carry.h"
 #include "SampleEdit.h"
@@ -1096,7 +1097,15 @@ void SamplerView::replaceFile()
 // An instrument in an empty slot, or in place of the one that is selected.
 void SamplerView::newMenu (bool replace)
 {
-    const int slot = replace ? p.ui.inst : p.emptySlot (p.ui.inst); if (slot < 0) return tell ("No empty slot", "Remove an instrument first."); PopupMenu m; juce::Component& from = replace ? swapB : newB;
+    if (finder) { finder.reset(); return; } const int slot = replace ? p.ui.inst : p.emptySlot (p.ui.inst); if (slot < 0) return tell ("No empty slot", "Remove an instrument first."); juce::Component& from = replace ? swapB : newB;
+    auto menu = [this, slot, replace, at = juce::Component::SafePointer<juce::Component> (&from)] { everyInstrument (slot, replace).showMenuAsync (PopupMenu::Options().withTargetComponent (at)); };
+    auto f = std::make_unique<InstFinder> (*this, (replace ? "Instead of slot " : "New, in slot ") + String (slot).paddedLeft ('0', 2), everyInstrument (slot, replace), menu, [this] { finder.reset(); if (auto* e = findParentComponentOfClass<juce::AudioProcessorEditor>()) e->grabKeyboardFocus(); }, [this] { audition (60); });
+    const auto& have = p.song().instruments; for (int k = 0; k < (int) have.size(); ++k) if (have[(size_t) k]) f->add ({ String (k).paddedLeft ('0', 2) + "  " + have[(size_t) k]->name, "Go to one in this song", {}, [this, k] { p.selectInstrument (k); }, col::text, false, true });
+    f->soundsFrom (juce::File (settings().getValue ("browserFolder")), [this, slot, replace] (juce::File x) { if (auto s = loadAudioFile (x)) { if (replace) p.replaceInstrument (slot, makeInstrument (s)); else loadInto (slot, s); } else tell ("Could not load", x.getFileName()); }); auto* q = f.get(); finder = std::move (f); addAndMakeVisible (*finder); resized(); q->begin();
+}
+PopupMenu SamplerView::everyInstrument (int slot, bool replace)
+{
+    PopupMenu m;
     if (replace)
     {
         m.addSectionHeader (inst() ? "Instead of " + inst()->name : String ("In this slot")); m.addItem ("A sample...", [this] { replaceFile(); }); PopupMenu mine; const auto& all = p.song().instruments; for (int k = 0; k < (int) all.size(); ++k) if (k != slot && all[(size_t) k]) mine.addItem (String (k).paddedLeft ('0', 2) + "  " + all[(size_t) k]->name, [this, k, slot] { if (const auto& now = p.song().instruments; k < (int) now.size() && now[(size_t) k]) p.replaceInstrument (slot, std::make_shared<Instrument> (*now[(size_t) k])); });
@@ -1107,7 +1116,7 @@ void SamplerView::newMenu (bool replace)
     for (auto& l : patchLanguages()) m.addSubMenu (l.name + " instrument" + (l.key == "sc" ? ", as code" : ""), patchMenu (l, true, [this, slot] (juce::PluginDescription d) { p.addPlugin (d, slot); }));
     if (p.plugins.vst) m.addSubMenu ("VST instrument", p.plugins.menu (true, [this, slot] (juce::PluginDescription d) { p.addPlugin (d, slot); }));
     m.addSubMenu ("SuperCollider synth library", LibraryView::menu (p, [place] (int k) { place (makeLibrary (k)); }));
-    m.addItem ("Modular synth...", [this, slot, &from] { synth.presetMenu (from, slot); }); m.addItem ("Drum rack with the starter kit", [drums] { drums (true); }); m.addItem ("Drum rack, empty", [drums] { drums (false); }); m.addItem ("Piano", [place] { place (makePiano()); }); m.showMenuAsync (PopupMenu::Options().withTargetComponent (from));
+    m.addSubMenu ("Modular synth", synth.presetList (slot)); m.addItem ("Drum rack with the starter kit", [drums] { drums (true); }); m.addItem ("Drum rack, empty", [drums] { drums (false); }); m.addItem ("Piano", [place] { place (makePiano()); }); return m;
 }
 void SamplerView::loadBeside (SamplePtr s, bool replace)
 {
@@ -1162,6 +1171,7 @@ void SamplerView::refresh()
 }
 void SamplerView::resized()
 {
+    if (finder) { finder->setBounds (getLocalBounds()); finder->toFront (false); }
     auto r = getLocalBounds().reduced (8, 6); list = r.removeFromTop (juce::jlimit (pads.filesOpen && pads.isVisible() ? 60 : 104, 204, pads.filesOpen && pads.isVisible() ? 60 : r.getHeight() / 5) / 20 * 20); slotBar.setBounds (list.removeFromRight (12)); slotBar.setRangeLimits (0, kMaxInst); showSlots (top); r.removeFromTop (6);
     auto a = r.removeFromTop (25); loadB.setBounds (a.removeFromLeft (54)); a.removeFromLeft (3); newB.setBounds (a.removeFromLeft (44)); a.removeFromLeft (3); swapB.setBounds (a.removeFromLeft (62)); a.removeFromLeft (3); { const bool narrow = a.getWidth() < 224; auto q = a; if (narrow) { r.removeFromTop (4); q = r.removeFromTop (25); } else q.removeFromRight (83); hearB.setBounds (q.removeFromLeft (44)); q.removeFromLeft (3); boardsB.setBounds (q.removeFromLeft (std::min (110, q.getWidth()))); backB.setBounds (boardsB.getBounds()); } r.removeFromTop (4);
     recB.setBounds (a.removeFromRight (80)); if (keys.isVisible()) { const int h = keys.wants(); keys.setBounds (r.removeFromTop (h)); } r.removeFromTop (6); area = r; recorder.setBounds (r); synth.setBounds (r); { auto q = r; if (pads.filesOpen) files.setBounds (q.removeFromBottom (juce::jlimit (170, 420, q.getHeight() - 372))); pads.setBounds (q); } library.setBounds (r); plugin.setBounds (library.getBounds()); wave = r.removeFromTop (juce::jlimit (90, 220, r.getHeight() / 3)); waveB.setBounds (wave.withTrimmedTop (wave.getHeight() - 24).removeFromRight (46).withTrimmedRight (4).withTrimmedBottom (3)); lfoB.setBounds (waveB.getBounds().withX (waveB.getX() - 162).withWidth (158)); r.removeFromTop (6);

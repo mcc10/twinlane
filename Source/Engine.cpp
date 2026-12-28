@@ -26,7 +26,7 @@ void Engine::prepare (double newRate, int block)
     {
         const juce::ScopedLock sl (buildLock);
         rate = newRate; block = std::max (block, 16);
-        for (auto& l : lfoState) { l.now.assign ((size_t) block / 32 + 2, l.value); l.depth.assign (l.now.size(), 0.0f); } work.setSize (2, block); guitarIn.setSize (2, block); twinFade.setSize (2, block); post.setSize (2, block); tapWork.setSize (kTaps * 2, block); tapWork.clear(); for (auto& b : sends) { b.setSize (2, block); b.clear(); } for (auto& b : groupBus) { b.setSize (4, block); b.clear(); }
+        for (auto& l : lfoState) { l.now.assign ((size_t) block / 32 + 2, l.value); l.depth.assign (l.now.size(), 0.0f); } work.setSize (2, block); guitarIn.setSize (2, block); twinFade.setSize (2, block); post.setSize (2, block); tapWork.setSize (kTaps * 2, block); tapWork.clear(); unheard.setSize (2, block); for (auto& b : sends) { b.setSize (2, block); b.clear(); } for (auto& b : groupBus) { b.setSize (4, block); b.clear(); }
         for (auto& t : tracks)
         {
             t.filter.rate = newRate; t.filter.reset(); t.space.prepare (newRate);
@@ -381,7 +381,7 @@ void Engine::process (juce::AudioBuffer<float>& out, const juce::AudioBuffer<flo
     }
     const int n = out.getNumSamples();
     out.clear();
-    if (work.getNumSamples() < n) { work.setSize (2, n); guitarIn.setSize (2, n); twinFade.setSize (2, n); post.setSize (2, n); tapWork.setSize (kTaps * 2, n); tapWork.clear(); for (auto& b : sends) b.setSize (2, n); for (auto& b : groupBus) b.setSize (4, n); } // only if a host breaks its own block size promise
+    if (work.getNumSamples() < n) { work.setSize (2, n); guitarIn.setSize (2, n); twinFade.setSize (2, n); post.setSize (2, n); tapWork.setSize (kTaps * 2, n); tapWork.clear(); unheard.setSize (2, n); for (auto& b : sends) b.setSize (2, n); for (auto& b : groupBus) b.setSize (4, n); } // only if a host breaks its own block size promise
     post.clear (0, n); for (auto& b : sends) b.clear (0, n); for (auto& b : groupBus) b.clear (0, n);
 
     inc = (host.valid ? host.bpm : song->bpm) / 60.0 * song->lpb / rate;
@@ -1413,7 +1413,7 @@ void Engine::renderTrack (int t, juce::AudioBuffer<float>& out, const juce::Audi
     ts.from = ts.local;
     const bool silent = song->silent (t);
     const bool multi = out.getNumChannels() >= 6; auto* bus = tr.group >= 0 ? &groupBus[tr.group] : nullptr; float rearL[kChunk], rearR[kChunk];
-    const int tap = graph->tapOf (t), groupTap = tr.group >= 0 ? graph->tapOf (kEarGroup + tr.group) : -1; const float tapGain = tr.mute && ! (song->ghosts >> t & 1u) ? 0.0f : 1.0f; float peak = 0;
+    const bool pictured = silent && tr.videoMuted && trackTap.load() != nullptr; const int tap = graph->tapOf (t), groupTap = tr.group >= 0 ? graph->tapOf (kEarGroup + tr.group) : -1; const float tapGain = tr.mute && ! (song->ghosts >> t & 1u) ? 0.0f : 1.0f; float peak = 0;
     for (int i = 0; i < n; i += 32)
     {
         const int m = std::min (32, n - i);
@@ -1428,6 +1428,7 @@ void Engine::renderTrack (int t, juce::AudioBuffer<float>& out, const juce::Audi
         const bool rear = multi && (ts.space.awake || fromFx); if (rear) { if (! ts.space.awake) { std::fill_n (rearL, m, 0.0f); std::fill_n (rearR, m, 0.0f); } if (fromFx) for (int j = 0; j < m; ++j) { rearL[j] += backL[j]; rearR[j] += backR[j]; } }
         if (tap >= 0) { tapWork.copyFrom (tap * 2, pos + i, wl + i, m, tapGain); tapWork.copyFrom (tap * 2 + 1, pos + i, wr + i, m, tapGain); } // before the volume: a channel turned all the way down can still push others down
         if (groupTap >= 0) { const float q = tapGain * (p[pVolume] / 0.8f) * (p[pVolume] / 0.8f); tapWork.addFrom (groupTap * 2, pos + i, wl + i, m, q); tapWork.addFrom (groupTap * 2 + 1, pos + i, wr + i, m, q); }
+        if (pictured) { const float q = (p[pVolume] / 0.8f) * (p[pVolume] / 0.8f); unheard.copyFrom (0, i, wl + i, m, q); unheard.copyFrom (1, i, wr + i, m, q); }
         const float tl_ = g * std::min (1.0f, 2.0f * (1.0f - p[pPan])), tr_ = g * std::min (1.0f, 2.0f * p[pPan]);
         if (ts.gL < 0) { ts.gL = tl_; ts.gR = tr_; }
         const float dL = (tl_ - ts.gL) / (float) m, dR = (tr_ - ts.gR) / (float) m;
@@ -1441,7 +1442,7 @@ void Engine::renderTrack (int t, juce::AudioBuffer<float>& out, const juce::Audi
         ts.gL = tl_; ts.gR = tr_;
     }
     for (int k = 0; k < kParams; ++k) live[(size_t) t][(size_t) k] = p[k];
-    level[(size_t) t] = std::max (level[(size_t) t] * 0.92f, peak); shareLevel (t, level[(size_t) t]); if (auto* k = trackTap.load()) k->put (t, wl, wr, n);
+    level[(size_t) t] = std::max (level[(size_t) t] * 0.92f, peak); shareLevel (t, level[(size_t) t]); if (auto* k = trackTap.load()) { if (pictured) k->put (t, unheard.getReadPointer (0), unheard.getReadPointer (1), n); else k->put (t, wl, wr, n); }
 
     bool apart = false; if (const int k = song->posOf (t); k >= 0 && k < kDirect && direct[(size_t) k][0] != nullptr) { apart = tr.direct; juce::FloatVectorOperations::add (direct[(size_t) k][0] + pos, wl, n); juce::FloatVectorOperations::add (direct[(size_t) k][1] + pos, wr, n); }
     if (apart) {} // it left by its own output only

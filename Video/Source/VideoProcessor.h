@@ -12,7 +12,7 @@ enum HostKnob { kFade, kLayer1, kLayer2, kLayer3, kLayer4, kHostHue, kWarp, kSyn
 struct SongSound { juce::AudioBuffer<float> audio; double rate = 48000, bpm = 120, beats = 0; std::vector<SynthTake::Heard> heard; String note; }; // a whole song: its sound, and what its channels did. note: what is not in it
 struct Host // Twinlane, when the editor is a part of it. All of it on the message thread
 {
-    virtual ~Host() = default; virtual void play (bool) = 0; virtual void seek (double beat) = 0; virtual String channel (int) const = 0; /* its name, or nothing when there is none */ virtual std::vector<int> channels() const = 0; // in the order they are shown
+    virtual ~Host() = default; virtual void play (bool) = 0; virtual void seek (double beat) = 0; virtual String channel (int) const = 0; /* its name, or nothing when there is none */ virtual bool whileMuted (int) const = 0; virtual void setWhileMuted (int, bool) = 0; /* whether it moves the picture also when it is muted */ virtual std::vector<int> channels() const = 0; // in the order they are shown
     virtual void song (std::function<void (std::shared_ptr<SongSound>)> done) = 0; virtual double songBeats() const = 0; // song: plays all of it, faster than it is heard, and calls back
     TrackEars ears;
 };

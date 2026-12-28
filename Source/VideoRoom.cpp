@@ -31,6 +31,8 @@ struct VideoRoom::In : tv::Host, juce::AudioPlayHead
     }
     double startLine() const { return cue >= 0 && std::abs (p.engine.songLine - cueFrom) < 0.01 ? cueIn.load() : 0.0; }
     juce::String channel (int t) const override { const auto& s = p.song(); return s.has (t) ? s.tracks[(size_t) t].name : juce::String(); }
+    bool whileMuted (int t) const override { return p.song().has (t) && p.song().tracks[(size_t) t].videoMuted; }
+    void setWhileMuted (int t, bool b) override { p.edit ([=] (Song& s) { if (s.has (t)) s.tracks[(size_t) t].videoMuted = b; }); }
     std::vector<int> channels() const override { return p.song().layout; }
     double songBeats() const override { return songLines (p.song()) / p.song().lpb; }
     void song (std::function<void (std::shared_ptr<tv::SongSound>)> done) override

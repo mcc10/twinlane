@@ -330,6 +330,14 @@ The **Examples** folder of the repository has whole songs made with grid and cod
 
 WAV, AIFF, MP3, FLAC and OGG load everywhere a sample can go: slots, pads, lanes, kits and the browser. So do AIFC, CAF, AU and SND, W64, RF64, VOC, IFF and 8SVX. M4A and AAC load on Windows, except on its N editions. Opus does not load.
 
+## Finding an instrument
+
+**New** and **Replace** on the Sound tab open one list of everything that can be an instrument: synths, the SuperCollider library and your own synths, Pure Data, Csound and ChucK instruments, VSTs, drum racks, the piano, those already in the song, and the sounds in the folder of your Files tab. Type part of a name, or a kind such as `bass` or `VST`; several words narrow it further.
+
+- **Click** one to try it. It goes into the slot and plays a note, and the list stays open, so you can play it on your keyboard and click the next.
+- **Enter** takes the marked one and closes the list. **Done** or Esc keeps what was tried last. Undo brings back what was there.
+- **Menu** has the same things as menus.
+
 ## Changing an instrument
 
 **In the file browser**, on the Files tab, **Replace** beside the Load button switches what loading does. Off, the button says **Load**: the file goes into an empty slot, or onto an empty pad of a drum rack, and nothing is lost. On, it says **Replace 05**: the file takes the place of the selected instrument or pad, and your notes play it. Double-clicking a file follows the same switch.
@@ -436,7 +444,7 @@ A whole wall of modules, patched with cables, played by your guitar or by the no
 **Video**, at the top right, or Tab + V, opens a video editor in place of the grid: layers of videos, pictures, text, colours and phone cameras, and a video synth, on a timeline that counts in beats.
 
 - **The song and the picture play together.** Space plays both. Click in the video's timeline to play from there.
-- **Channels move the picture.** Press **+ LFO** on a clip and set **With** to a channel's loudness or pitch: a kick can push the size, a melody can choose the colour. LFOs can move each other too.
+- **Channels move the picture.** Press **+ LFO** on a clip and set **With** to a channel's loudness or pitch: a kick can push the size, a melody can choose the colour. A muted channel moves nothing, unless **Also while it is muted** is on in that same menu: then a sound you do not hear, your guitar with **Hear in** for one, still drives the picture. LFOs can move each other too.
 - **+ Hydra** makes pictures from code while it plays, with the real Hydra language. A channel can move its knobs.
 - **Saved with the song**, with Ctrl + S. Video files stay where they are on your disk, so keep them there.
 - **Export > The whole song** makes an MP4 with your mix as its sound. Live code only exists while it plays: capture the song as it plays first, in the same menu.

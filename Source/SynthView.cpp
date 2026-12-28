@@ -295,7 +295,8 @@ void SynthView::addMenu()
     bool keys = false; for (auto& x : q->modules) keys |= x.type == mKeys; if (! keys) item (mKeys);
     m.showMenuAsync (PopupMenu::Options().withTargetComponent (add));
 }
-void SynthView::presetMenu (juce::Component& at, int slot)
+void SynthView::presetMenu (juce::Component& at, int slot) { presetList (slot).showMenuAsync (PopupMenu::Options().withTargetComponent (at)); }
+PopupMenu SynthView::presetList (int slot)
 {
     PopupMenu m; const auto& n = synthPresetNames();
     for (int i = 0; i < n.size(); ++i)
@@ -306,5 +307,5 @@ void SynthView::presetMenu (juce::Component& at, int slot)
             p.edit ([&] (Song& s) { if (slot >= (int) s.instruments.size()) s.instruments.resize ((size_t) slot + 1); s.instruments[(size_t) slot] = makeSynth (i); }); p.selectInstrument (slot);
         });
     }
-    m.showMenuAsync (PopupMenu::Options().withTargetComponent (at));
+    return m;
 }

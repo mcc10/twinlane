@@ -259,7 +259,7 @@ public:
 private:
     std::vector<std::pair<SamplePtr, std::shared_ptr<const CabIR>>> irs; std::vector<std::shared_ptr<const SynthPlan>> plans;
     SamplePtr clip, nextClip; bool hasNextClip = false; double clipPos = 0;
-    static constexpr int kTaps = 24; juce::AudioBuffer<float> tapWork; void earOf (const FxSlot&, int offset, Context&) const; int inOrder (std::array<int, kTracks>&) const; juce::AudioBuffer<float> post, sends[kReturns]; juce::AudioBuffer<float> groupBus[kGroups]; std::array<float, kGroups> groupGain { -1, -1, -1, -1, -1, -1, -1, -1 };
+    static constexpr int kTaps = 24; juce::AudioBuffer<float> tapWork, unheard; /* unheard: a muted channel that still moves the picture */ void earOf (const FxSlot&, int offset, Context&) const; int inOrder (std::array<int, kTracks>&) const; juce::AudioBuffer<float> post, sends[kReturns]; juce::AudioBuffer<float> groupBus[kGroups]; std::array<float, kGroups> groupGain { -1, -1, -1, -1, -1, -1, -1, -1 };
     std::array<float, kReturns> returnGain { -1, -1, -1, -1 };
     juce::AbstractFifo capFifo { 1 << 19 }; juce::AudioBuffer<float> capBuf { 2, 1 << 19 }; bool wasCapturing = false;
     bool hasPending = false;

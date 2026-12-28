@@ -3,6 +3,7 @@
 #include "../Source/Guitar.h"
 #include "../Source/Editor.h"
 #include "../Source/Eyes.h"
+#include "../Source/InstFinder.h"
 #include "../Source/Patch.h"
 #include "../Source/Kits.h"
 #include "../Source/ProjectIO.h"
@@ -192,6 +193,11 @@ static void eyesTest (Processor& p)
     for (int w : { 0, 1 }) { eyes::setLocked (w, false); eyes::toggle (w, p, c); wait (300); CHECK (eyes::on (w)); if (! eyes::worksThrough (w)) std::cout << "  ok    not locked, it takes the mouse\n"; eyes::setLocked (w, true); wait (700); CHECK (eyes::on (w) && eyes::worksThrough (w)); }
     CHECK (! eyes::escape() && eyes::escape() && ! eyes::on (0) && ! eyes::on (1)); eyes::toggle (0, p, c); eyes::toggle (0, p, c); CHECK (! eyes::on (0)); for (int w : { 0, 1 }) eyes::setLocked (w, was[w]); eyes::closeAll();
 }
+static void finderTest()
+{
+    std::cout << "The search for instruments\n"; int took = 0; juce::PopupMenu bass, vst, move, top; bass.addItem ("Deep bass", [&] { took = 1; }); bass.addItem ("Off", false, false, [] {}); vst.addItem ("Surge XT   Surge Synth Team", [&] { took = 2; }); move.addItem ("x.scd", [] {}); top.addSectionHeader ("Head"); top.addSubMenu ("Library", bass); top.addSubMenu ("VST instrument", vst); top.addSubMenu ("Move a file to a folder", move); top.addItem ("Piano", [&] { took = 3; }); top.addItem ("Open a file...", [] {});
+    juce::Component owner; InstFinder f (owner, "New", top, [] {}, [] {}, [] {}); CHECK (f.count() == 4); auto one = [&] (const char* w) { const auto v = f.look (w); if (! v.empty()) v[0].act(); return (int) v.size(); }; CHECK (one ("bass") == 1 && took == 1); CHECK (one ("surge team") == 1 && took == 2); CHECK (one ("VST") == 1 && one ("pia") == 1 && took == 3 && one ("zzz") == 0); CHECK (f.look ("open")[0].asks);
+}
 static void updates()
 {
     std::cout << "Updates\n"; using namespace tl; CHECK (compareVersions ("0.9.2", "0.10.0") < 0 && compareVersions ("1.2", "1.2.0") == 0 && compareVersions ("0.56-5", "0.57-1") < 0 && compareVersions ("1.5.6.0-dev", "1.5.6.0") < 0 && compareVersions ("1.5.6.0-dev", "1.5.5.9") > 0);
@@ -218,7 +224,7 @@ int main (int argc, char** argv)
 {
     void reportCrashes(); reportCrashes(); std::cout << std::unitbuf; juce::ScopedJuceInitialiser_GUI gui; if (argc > 1 && juce::String (argv[1]) == "--live-update") { liveUpdate(); return failures; } if (argc < 2 || juce::String (argv[1]) == "--updates") updates(); if (argc > 1 && juce::String (argv[1]) == "--updates") { std::cout << (failures ? "FAILURES" : "All passed") << "\n"; return failures; }
     {
-        juce::AudioProcessor::setTypeOfNextNewPlugin (juce::AudioProcessor::wrapperType_Standalone); auto p = std::make_unique<Processor>(); juce::AudioProcessor::setTypeOfNextNewPlugin (juce::AudioProcessor::wrapperType_Undefined); p->setPlayConfigDetails (0, 2, 48000, 256); p->prepareToPlay (48000, 256); AppTest t { *p }; if (argc < 2 || juce::String (argv[1]) == "--eyes") eyesTest (*p); if (argc > 1 && juce::String (argv[1]) == "--eyes") {} else if (argc > 1 && juce::String (argv[1]) == "--restart") t.restart(); else if (argc > 1 && juce::String (argv[1]) == "--guitar") t.guitar(); else if (argc > 1 && juce::String (argv[1]) == "--patchbay") t.patchbay (argc > 2 ? juce::File::getCurrentWorkingDirectory().getChildFile (argv[2]) : juce::File()); else if (argc > 1 && juce::String (argv[1]) == "--video") { int runVideoInside (Processor&, juce::File); failures += runVideoInside (*p, juce::File::getCurrentWorkingDirectory().getChildFile (argc > 2 ? argv[2] : "video-inside")); } else if (argc > 3 && juce::String (argv[1]) == "--song") t.song (juce::File (argv[2]), juce::File (argv[3])); else { t.run(); t.patchbay ({}); }
+        juce::AudioProcessor::setTypeOfNextNewPlugin (juce::AudioProcessor::wrapperType_Standalone); auto p = std::make_unique<Processor>(); juce::AudioProcessor::setTypeOfNextNewPlugin (juce::AudioProcessor::wrapperType_Undefined); p->setPlayConfigDetails (0, 2, 48000, 256); p->prepareToPlay (48000, 256); AppTest t { *p }; if (argc < 2 || juce::String (argv[1]) == "--eyes") { eyesTest (*p); finderTest(); } if (argc > 1 && juce::String (argv[1]) == "--eyes") {} else if (argc > 1 && juce::String (argv[1]) == "--restart") t.restart(); else if (argc > 1 && juce::String (argv[1]) == "--guitar") t.guitar(); else if (argc > 1 && juce::String (argv[1]) == "--patchbay") t.patchbay (argc > 2 ? juce::File::getCurrentWorkingDirectory().getChildFile (argv[2]) : juce::File()); else if (argc > 1 && juce::String (argv[1]) == "--video") { int runVideoInside (Processor&, juce::File); failures += runVideoInside (*p, juce::File::getCurrentWorkingDirectory().getChildFile (argc > 2 ? argv[2] : "video-inside")); } else if (argc > 3 && juce::String (argv[1]) == "--song") t.song (juce::File (argv[2]), juce::File (argv[3])); else { t.run(); t.patchbay ({}); }
     }
     std::cout << (failures ? "FAILURES: " : "All passed") << (failures ? juce::String (failures) : juce::String()) << "\n"; return failures;
 }

@@ -469,7 +469,7 @@ struct Track
     bool ownBpm = false, sync = true;
     double bpm = 120;
     std::array<float, kParams> params;
-    bool mute = false, solo = false, triggers = true, audio = true, codeOn = true, direct = false; // direct: inside a DAW it is only on its own output, not in the mix
+    bool mute = false, solo = false, triggers = true, audio = true, codeOn = true, videoMuted = false /* it moves the picture also while it is muted */, direct = false; // direct: inside a DAW it is only on its own output, not in the mix
     int overflow = ovStay, sendTo = 0;  // sendTo: 0 = whatever plays next in the song, n = pattern n
     bool sendToEnd = false;             // pattern n: line up with its start, or finish at its end
     int group = -1;

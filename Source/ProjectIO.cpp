@@ -103,7 +103,7 @@ void saveSong (const Song& s, juce::OutputStream& out)
         ValueTree v ("TRACK");
         v.setProperty ("name", t.name, nullptr).setProperty ("num", t.num, nullptr).setProperty ("den", t.den, nullptr).setProperty ("cols", t.cols, nullptr).setProperty ("wide", t.wide, nullptr).setProperty ("twoFx", t.twoFx, nullptr).setProperty ("codeColumn", t.codeColumn, nullptr)
          .setProperty ("mute", t.mute, nullptr).setProperty ("solo", t.solo, nullptr).setProperty ("trig", t.triggers, nullptr).setProperty ("codeOn", t.codeOn, nullptr)
-         .setProperty ("audio", t.audio, nullptr).setProperty ("own", t.recordOwnOutput, nullptr).setProperty ("ownCode", t.recordCode, nullptr).setProperty ("ownNotes", t.recordNotes, nullptr).setProperty ("direct", t.direct, nullptr)
+         .setProperty ("audio", t.audio, nullptr).setProperty ("own", t.recordOwnOutput, nullptr).setProperty ("picMuted", t.videoMuted, nullptr).setProperty ("ownCode", t.recordCode, nullptr).setProperty ("ownNotes", t.recordNotes, nullptr).setProperty ("direct", t.direct, nullptr)
          .setProperty ("ownBpm", t.ownBpm, nullptr).setProperty ("bpm", t.bpm, nullptr).setProperty ("sync", t.sync, nullptr)
          .setProperty ("over", t.overflow, nullptr).setProperty ("overTo", t.sendTo, nullptr).setProperty ("overEnd", t.sendToEnd, nullptr).setProperty ("group", t.group, nullptr);
         if (t.twinOwn) v.setProperty ("twinPart", String (t.twinNum) + ":" + String (t.twinDen), nullptr); if (t.twinStay) v.setProperty ("twinStay", true, nullptr); if (t.stretch != stTape) v.setProperty ("stretch", t.stretch, nullptr);
@@ -228,7 +228,7 @@ std::shared_ptr<Song> loadSong (juce::InputStream& in)
         {
             auto& t = s->tracks[(size_t) ti++];
             t.name = v["name"].toString(); t.num = juce::jlimit (1, 64, (int) v["num"]); t.den = juce::jlimit (1, 64, (int) v["den"]); t.cols = juce::jlimit (1, kCols, (int) v["cols"]); t.wide = v["wide"]; t.twoFx = v["twoFx"]; t.codeColumn = v["codeColumn"];
-            t.mute = v["mute"]; t.solo = v["solo"]; t.triggers = v["trig"]; t.audio = v["audio"]; t.codeOn = v.getProperty ("codeOn", true); t.recordOwnOutput = v["own"]; t.recordCode = v["ownCode"]; t.recordNotes = v["ownNotes"]; t.direct = v["direct"];
+            t.mute = v["mute"]; t.solo = v["solo"]; t.triggers = v["trig"]; t.audio = v["audio"]; t.videoMuted = v["picMuted"]; t.codeOn = v.getProperty ("codeOn", true); t.recordOwnOutput = v["own"]; t.recordCode = v["ownCode"]; t.recordNotes = v["ownNotes"]; t.direct = v["direct"];
             t.ownBpm = v["ownBpm"]; t.bpm = juce::jlimit (5.0, 999.0, (double) v["bpm"]); t.sync = v["sync"];
             if (const auto part = v["twinPart"].toString(); part.isNotEmpty()) { t.twinOwn = true; t.twinNum = juce::jlimit (1, 64, part.upToFirstOccurrenceOf (":", false, false).getIntValue()); t.twinDen = juce::jlimit (1, 64, part.fromFirstOccurrenceOf (":", false, false).getIntValue()); }
             t.twinStay = v["twinStay"]; t.stretch = juce::jlimit (0, kStretches - 1, (int) v["stretch"]); // songs from before this play as they did, like tape

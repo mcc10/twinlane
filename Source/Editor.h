@@ -139,7 +139,7 @@ class SynthView : public juce::Component
 public:
     SynthView (Processor&, std::function<void (int key)> automate);
     void paint (juce::Graphics&) override; void resized() override; void refresh();
-    void presetMenu (juce::Component& at, int slot);            // slot: where the chosen synth goes
+    juce::PopupMenu presetList (int slot); void presetMenu (juce::Component& at, int slot);            // slot: where the chosen synth goes
 private:
     struct Card : juce::Component
     {
@@ -293,7 +293,7 @@ private:
     int dropAt = -1, carried = -1; bool dropOnto = false; juce::uint32 scrolled = 0; std::unique_ptr<juce::TextEditor> typing; void itemDragExit (const SourceDetails&) override { dropAt = -1; repaint(); } int rowAt (int y) const { return juce::jlimit (0, tl::kMaxInst - 1, top + (y - list.getY()) / 20); } bool ontoRack (const SourceDetails&) const;
     const tl::Instrument* inst() const; void load(); void sliceMenu(); void waveMenu (double at); void audition (int note);
     Processor& p; juce::Rectangle<int> list, wave; int top = 0, drag = -1, sounding = -1, held = -1, before = -1; /* held: the instrument the mouse has by its name; before: the one that was open */ Knob sense; Btn toGridB { "Into the grid", col::play }; void slicesMenu(); void setSense (float); const std::vector<tl::Hit>& hitsOf (const tl::SamplePtr&); std::vector<tl::Hit> hits; tl::SamplePtr hitsFor; std::array<float, 128> glow {}; std::array<juce::uint8, 128> litWas {}; int litFor = -1;
-    void newMenu (bool replace = false); void replaceFile(); Btn swapB { "Replace" }, hearB { "Hear" }; static bool hears() { return settings().getBoolValue ("hearClick", true); } SynthView synth; LibraryView library; PluginView plugin; PadsView pads; KeysView keys; bool sizing = false; RecorderView recorder; bool recOpen = false; juce::ScrollBar slotBar { true }; int shownSlot = -1; void showSlots (int from); void scrollBarMoved (juce::ScrollBar*, double at) override { showSlots (juce::roundToInt (at)); } BrowserView files; Btn boardsB { "Controllers" }, backB { "< Drum rack" }, recB { "Record", col::rec }, newB { "New" }, fromB { "" }, toB { "" }, waitB { "Wait for sound" }, inB { "" }; juce::Rectangle<int> area;
+    void newMenu (bool replace = false); juce::PopupMenu everyInstrument (int slot, bool replace); std::unique_ptr<juce::Component> finder; void replaceFile(); Btn swapB { "Replace" }, hearB { "Hear" }; static bool hears() { return settings().getBoolValue ("hearClick", true); } SynthView synth; LibraryView library; PluginView plugin; PadsView pads; KeysView keys; bool sizing = false; RecorderView recorder; bool recOpen = false; juce::ScrollBar slotBar { true }; int shownSlot = -1; void showSlots (int from); void scrollBarMoved (juce::ScrollBar*, double at) override { showSlots (juce::roundToInt (at)); } BrowserView files; Btn boardsB { "Controllers" }, backB { "< Drum rack" }, recB { "Record", col::rec }, newB { "New" }, fromB { "" }, toB { "" }, waitB { "Wait for sound" }, inB { "" }; juce::Rectangle<int> area;
     std::array<double, 4> at4 { -1, -1, -1, -1 }; std::function<void (int)> onAutomate; Btn lfoB { "LFO: start, end, loop", col::fx }; Btn waveB { "Edit" }, loadB { "Load" }, sliceB { "Slice" }, loopB { "Loop off" }, revB { "Reverse" }, oneB { "One-shot" };
     NumberBox root { "Root", 0, 127, 1, 0 };
     std::array<Knob, 6> knobs; std::unique_ptr<juce::FileChooser> chooser;
