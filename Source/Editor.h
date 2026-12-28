@@ -106,13 +106,13 @@ private:
     int clipAt (int t, double line) const;
     // Clips on the twinlanes (ClipView.cpp)
     enum Grip { gMove, gStart, gEnd, gStretch, gFadeIn, gFadeOut, gBand }; struct Placed { int track; tl::Clip clip; };
-    std::set<int> everyOn; int everyTrack = -1; void keepEverywhere (int track) { everyOn = clipsOn; everyTrack = track; }
+    std::set<int> everyOn, everyIn; int everyTrack = -1; /* everyIn: only these patterns, or all */ void keepEverywhere (int track) { everyOn = clipsOn; everyTrack = track; }
     std::set<int> clipsOn; bool twinFocus = false, dragCopy = false, dragMoved = false, dropOnUp = false; int grip = gMove, aloneOnUp = 0; std::vector<Placed> held, shown, board; double boardLines = 0, boardSpeed = 1; int boardFrom = 0; juce::Point<int> bandTo; // held: as they were when the mouse went down; shown: as they are now; board: the clipboard
     void drawClips (juce::Graphics&, int t, Lay); bool clipDown (const juce::MouseEvent&, int t, double at); void clipDrag (const juce::MouseEvent&); void clipUp(); int gripAt (juce::Point<int>, int t, int& index) const;
     std::vector<Placed> chosen() const; void put (const std::vector<Placed>&, const std::set<int>& away); bool clipKey (int code, juce::ModifierKeys); void addTimeItems (juce::PopupMenu&, int t); void copyClips(), pasteClips (double at), nudgeClips (double lines, int tracks), splitClips (double at);
 public:
     // Everything on one twinlane in all patterns is chosen: what is done to it is done in all of them. Any other choice ends that.
-    bool everywhere() const { return everyTrack >= 0 && ! clipsOn.empty() && clipsOn == everyOn; } int everywhereOn() const { return everywhere() ? everyTrack : -1; } void chooseEverywhere (int track);
+    bool everywhere() const { return everyTrack >= 0 && ! clipsOn.empty() && clipsOn == everyOn; } int everywhereOn() const { return everywhere() ? everyTrack : -1; } void chooseEverywhere (int track); juce::String everyPatternsText() const; bool locked() const { return settings().getBoolValue ("twinLock", false); } int everyPatterns() const { return (int) everyIn.size(); } // locked: whatever clip you take, the rest of its twinlane comes along
     std::vector<Placed> chosenClips() const { return chosen(); } void changeChosen (const std::function<void (tl::Clip&, int track)>&, bool undoable = true); void doubleClips(), dropClips(), clipMenu (int t, double line), timeMenu (int t); void mouseMove (const juce::MouseEvent&) override;
 private:
     void scrollBarMoved (juce::ScrollBar*, double v) override { scrollX = (int) v; repaint(); }
@@ -363,7 +363,7 @@ public:
     LaneBar (Processor&, PatternView&); void paint (juce::Graphics&) override; void resized() override; void refresh();
 private:
     void sendMenu (bool audio), send (bool audio, int pattern, int track), clear (bool audio), say (const juce::String&);
-    Processor& p; Btn notes { "Send notes to..." }, noNotes { "Clear grid" }, audio { "Send audio to..." }, noAudio { "Clear twinlane" }, every { "Select audio in all", col::audio }, noEvery { "Clear audio in all" }; PatternView& view; juce::Rectangle<int> name;
+    Processor& p; Btn notes { "Send notes to..." }, noNotes { "Clear grid" }, audio { "Send audio to..." }, noAudio { "Clear twinlane" }, every { "Lock audio", col::audio }, noEvery { "Clear audio in all" }; PatternView& view; juce::Rectangle<int> name;
 };
 class ClipView : public juce::Component
 {
@@ -403,7 +403,7 @@ private:
     Btn run { "Run  (Ctrl+Enter)", col::code }, stop { "Stop" }, when { "" }, after { "" }, power { "" }, examples { "Examples" }, insts { "Guide" }, loadB { "Load" }, saveB { "Save" }, close { "Back to the grid" }; std::unique_ptr<juce::FileChooser> chooser; void loadMenu(), saveBlock(), loadFile (const juce::File&);
 };
 
-constexpr int helpWindow = 5, scoreWindow = 6, sampleWindow = 7, keysWindow = 8, commandWindow = 9, guitarWindow = 10; juce::Component* makeGuitarView (Processor&); void switchGuitar (Processor&, int track, bool on); juce::Component* makeCommandsView (Processor&); juce::Component* makeKeysView(); juce::Component* makeSampleView (Processor&); juce::Component* makeTerminal (Processor&); void editSample (Processor&, int layer = 0); juce::Component* makeScoreView (Processor&); juce::Component* makeHelpView (Processor&); void showHelp (Processor&, const juce::String& word, int language = 0); std::function<void (const juce::String& word, int language)>& helpFromPatch(); /* the windows of patches do not know the program they are in */ juce::StringArray codeNames (Processor&);
+constexpr int helpWindow = 5, scoreWindow = 6, sampleWindow = 7, keysWindow = 8, commandWindow = 9, guitarWindow = 10; juce::Component* makeGuitarView (Processor&); void switchGuitar (Processor&, int track, bool on); bool isMidiFile (const juce::String& path); juce::String midiSays (const juce::File&); void dropMidi (Processor&, const juce::StringArray& files, int track); juce::Component* makeCommandsView (Processor&); juce::Component* makeKeysView(); juce::Component* makeSampleView (Processor&); juce::Component* makeTerminal (Processor&); void editSample (Processor&, int layer = 0); juce::Component* makeScoreView (Processor&); juce::Component* makeHelpView (Processor&); void showHelp (Processor&, const juce::String& word, int language = 0); std::function<void (const juce::String& word, int language)>& helpFromPatch(); /* the windows of patches do not know the program they are in */ juce::StringArray codeNames (Processor&);
 void showExport (Processor&); std::unique_ptr<juce::DocumentWindow>& exportWindow(); // which tracks and patterns to write as files
 juce::DocumentWindow* openWindow (Processor&, int which); // see windowNames()
 const juce::StringArray& windowNames(); void closeWindows (Processor&); bool windowIsOpen (Processor&, int which);

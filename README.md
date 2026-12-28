@@ -143,7 +143,7 @@ The bar right under the grid works on everything the track has in this pattern:
 - **Clear grid** takes its notes and step commands out. Code clips, automation and audio stay.
 - **Send audio to...** and **Clear twinlane** do the same with the audio. The audio keeps its speed when the other track runs on another clock.
 
-- **Select audio in all** chooses all the audio of this twinlane, in every pattern. Drag one of its clips and all of them move the same way, up, down or to another track; Ctrl+drag copies them all. The arrow keys, Delete, Mute and the settings along the bottom reach all of them too. In a pattern where it cannot go so far, it goes as far as there is room. Press the button again, Esc, or click elsewhere to let go.
+- **Lock audio** holds each twinlane together over the patterns, and stays on until you press it again. Take any clip and all the audio of that channel comes along, in every pattern. With several patterns chosen in the song row (drag across them), it is only those. Drag it to another channel and everything keeps its time; up and down on its own channel moves it in time. Ctrl+drag copies it all. The arrow keys, Delete, Mute and the settings along the bottom reach all of it too. In a pattern where it cannot go so far, it goes as far as there is room.
 - **Clear audio in all** takes the audio off this twinlane in every pattern.
 
 Undo brings anything back.
@@ -627,6 +627,18 @@ Each note has four fields: note, instrument, volume (00-7F), delay (00-FF of a l
 | B00 | Play backwards |
 
 Right-click a trigger lane for "Type pattern as text" (`x..xX.or`), bounce to audio, slices and note columns. For audio clips see Editing audio in the twinlane. Drop audio files on a twinlane or on the sampler.
+
+## MIDI files
+
+Drop a `.mid` file on a channel, from the Files tab or from Windows, or use **File > Import MIDI onto this channel**.
+
+- **Tempo:** the song takes the file's BPM. If the file changes tempo, it is the first one; the notes stay on their beats either way. Inside a DAW the tempo is the DAW's, and the line at the bottom says what to set.
+- **Notes** start at the first step of the pattern you are on, in place of that channel's notes, with their exact timing, length and velocity. Chords and drums get columns side by side.
+- **Long files** go on through the patterns that follow. Where there are none, or one repeats, new ones are made, and Song is switched on. Drop the bass on the next channel afterwards and it uses the same patterns.
+- **Drums** go to the DrumGizmo plug-in or another drum plug-in in the song, with the numbers in the file, so DrumGizmo's own midimap decides which drum plays. A drum rack plays them on the pads with those names: kick on Kick, closed hat on Closed hat. With neither, you get the built-in drum rack.
+- **Several parts:** choose a channel for each, all on one channel, or only one of them. Several files at once work the same way.
+
+The channel goes onto the song's own clock, so that it stays with the rest. One Undo takes everything back, tempo included.
 
 ## Sheet music
 **File > Sheet music** shows what your note lanes play as sheet music, and makes files of it for other musicians.

@@ -868,6 +868,7 @@ void PatternView::typePattern (int t)
 void PatternView::filesDropped (const juce::StringArray& fs, int x, int y)
 {
     int t = p.ui.track; const auto z = zoneAt ({ x, y }, t); double at = juce::jlimit (0.0, p.pattern().lines - 1.0, std::floor (lineAt (y)));
+    { juce::StringArray m; for (auto& f : fs) if (isMidiFile (f)) m.add (f); if (! m.isEmpty()) return dropMidi (p, m, t); }
     for (auto& f : fs)
         if (auto s = loadAudioFile (juce::File (f)))
         {
@@ -1243,6 +1244,7 @@ void SamplerView::showSlots (int from) { const int room = std::max (1, list.getH
 void SamplerView::mouseWheelMove (const juce::MouseEvent& e, const juce::MouseWheelDetails& w) { if (list.contains (e.getPosition())) showSlots (top + (w.deltaY > 0 ? -2 : 2)); }
 void SamplerView::filesDropped (const juce::StringArray& fs, int x, int y)
 {
+    { juce::StringArray m; for (auto& f : fs) if (isMidiFile (f)) m.add (f); if (! m.isEmpty()) return dropMidi (p, m, p.ui.track); }
     if (fs.size() == 1) // onto a slot, or onto the waveform to replace what is there
         if (const int slot = list.contains (x, y) ? top + (y - list.getY()) / 20 : wave.contains (x, y) && ! (inst() && (inst()->synth || inst()->lib || inst()->plugin || inst()->rack)) ? p.ui.inst : -1; slot >= 0 && slot < kMaxInst)
         {
@@ -1610,7 +1612,7 @@ void Editor::fileMenu()
     PopupMenu m; m.addItem ("New", [this] { p.ui.curve.fill (-1); p.replaceSong (starterSong (false)); current = juce::File(); }); PopupMenu demos; for (int k = 0; k < demoNames().size(); ++k) demos.addItem (demoNames()[k], [this, k] { auto d = demoSong (k); for (int t : d->layout) for (auto& x : d->tracks[(size_t) t].code.text) if (x.isNotEmpty()) p.allow (x); // code that comes with Twinlane
         p.replaceSong (d); p.engine.songMode = d->order.size() > 1; p.ui.curve.fill (-1); if (k == 0) { p.ui.curve[3] = pCutoff; for (auto& x : p.song().tracks[1].fx[0]) if (x.type == fxSend && x.target >= kPaths) p.ui.curve[1] = fxKey (x.id, kMix); } view.resized(); current = juce::File(); refresh(); }); m.addSubMenu ("Load a demo", demos);
     m.addSeparator(); m.addItem ("Open...", [this] { openFile(); }); if (const auto f = p.recovery().getSiblingFile ("recovered.twinlane"); f.existsAsFile()) m.addItem ("Open recovered song  (" + f.getLastModificationTime().toString (true, true, false) + ")", [this, f] { juce::FileInputStream in (f); if (auto s = in.openedOk() ? loadSong (in) : nullptr) { p.replaceSong (s); current = juce::File(); } else tell ("Could not open", "The recovered song is damaged."); }); m.addItem ("Save as...", [this] { current = juce::File(); saveFile(); }); m.addSeparator();
-    m.addItem ("Sheet music...", [this] { openWindow (p, scoreWindow); }); { PopupMenu q; q.addItem ("One file for each track", [this] { exportTo (true); }); q.addItem ("Everything in one file", [this] { exportTo (true, midiTogether); }); q.addItem ("Only the selected tracks, a file each", [this] { exportTo (true, midiPerTrack, true); }); m.addSubMenu ("Export MIDI", q); } m.addItem ("Export WAV mix and tracks...", [this] { showExport (p); }); m.addSeparator();
+    m.addItem ("Import MIDI onto this channel...", [this] { chooser = std::make_unique<juce::FileChooser> ("Import MIDI", juce::File(), "*.mid;*.midi"); chooser->launchAsync (juce::FileBrowserComponent::openMode | juce::FileBrowserComponent::canSelectFiles | juce::FileBrowserComponent::canSelectMultipleItems, [this] (const juce::FileChooser& c) { juce::StringArray f; for (auto& x : c.getResults()) f.add (x.getFullPathName()); if (! f.isEmpty()) dropMidi (p, f, p.ui.track); }); }); m.addItem ("Sheet music...", [this] { openWindow (p, scoreWindow); }); { PopupMenu q; q.addItem ("One file for each track", [this] { exportTo (true); }); q.addItem ("Everything in one file", [this] { exportTo (true, midiTogether); }); q.addItem ("Only the selected tracks, a file each", [this] { exportTo (true, midiPerTrack, true); }); m.addSubMenu ("Export MIDI", q); } m.addItem ("Export WAV mix and tracks...", [this] { showExport (p); }); m.addSeparator();
     m.addItem ("Redo", [this] { p.redo(); }); m.addItem ("Stop all sound", [this] { p.engine.panic(); p.code.eval ("CmdPeriod.run"); }); m.showMenuAsync (PopupMenu::Options().withTargetComponent (file));
 }
 void Editor::openFile()

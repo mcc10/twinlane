@@ -28,8 +28,8 @@ int sendClips (Song&, Place from, Place to, bool add, bool keep);
 void clearNotes (Song&, Place), clearClips (Song&, Place);
 
 // The same for a track's audio in every pattern at once. Only the clips in 'ids' on that track are touched.
-std::set<int> clipsEverywhere (const Song&, int track, int* patterns = nullptr);
-void moveEverywhere (Song&, std::set<int>& ids, int track, int to, double lines, bool copy); // as far as each pattern has room; ids: what they are called afterwards
-void changeEverywhere (Song&, const std::set<int>& ids, int track, const std::function<void (Clip&, int track)>&);
-void takeEverywhere (Song&, const std::set<int>& ids, int track);
+std::set<int> clipsEverywhere (const Song&, int track, int* patterns = nullptr, const std::set<int>& in = {}); // in: only these patterns; none given: all of them
+void moveEverywhere (Song&, std::set<int>& ids, int track, int to, double lines, bool copy, const std::set<int>& in = {}); // as far as each pattern has room; ids: what they are called afterwards
+void changeEverywhere (Song&, const std::set<int>& ids, int track, const std::function<void (Clip&, int track)>&, const std::set<int>& in = {});
+void takeEverywhere (Song&, const std::set<int>& ids, int track, const std::set<int>& in = {});
 }

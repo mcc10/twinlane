@@ -11,7 +11,7 @@ struct Tuning { juce::String name; std::vector<int> notes; };                   
 const std::vector<Tuning>& tunings (bool bass); std::vector<int> readTuning (const juce::String&); // "D2 A2 D3 G3 B3 E4"; empty if it makes no sense
 inline bool hasStrings (int kind) { return kind == partGuitar || kind == partGuitarTab || kind == partGuitarNotes || kind == partBassGuitar; }
 struct DrumKind { const char* name; const char* lily; char step; int octave; const char* head; bool foot; int gm; };
-const std::vector<DrumKind>& drumKinds(); int drumFor (const Song&, const Played&, const juce::String& trackName);
+const std::vector<DrumKind>& drumKinds(); int drumNamed (const juce::String&), drumOfNote (int generalMidi); /* places in drumKinds(), or -1 */ int drumFor (const Song&, const Played&, const juce::String& trackName);
 int partFor (const Song&, int track);                                              // what partAuto comes to
 
 struct Score

@@ -85,21 +85,21 @@ int sendClips (Song& s, Place from, Place to, bool add, bool keep)
     if (! keep && n == clipsOn (s, from)) clearClips (s, from); return n;
 }
 
-std::set<int> clipsEverywhere (const Song& s, int t, int* patterns)
+std::set<int> clipsEverywhere (const Song& s, int t, int* patterns, const std::set<int>& in)
 {
-    std::set<int> v; if (patterns) *patterns = 0; for (auto& p : s.patterns) { const auto& c = p->tracks[(size_t) t].clips; for (auto& x : c) v.insert (x.id); if (patterns) *patterns += ! c.empty(); } return v;
+    std::set<int> v; if (patterns) *patterns = 0; int k = -1; for (auto& p : s.patterns) { ++k; if (! in.empty() && ! in.count (k)) continue; const auto& c = p->tracks[(size_t) t].clips; for (auto& x : c) v.insert (x.id); if (patterns) *patterns += ! c.empty(); } return v;
 }
 static bool hasAny (const Pattern& p, const std::set<int>& ids, int t) { for (auto& c : p.tracks[(size_t) t].clips) if (ids.count (c.id)) return true; return false; }
-void moveEverywhere (Song& s, std::set<int>& ids, int from, int to, double lines, bool copy)
+void moveEverywhere (Song& s, std::set<int>& ids, int from, int to, double lines, bool copy, const std::set<int>& in)
 {
-    std::set<int> now; for (auto& p : s.patterns)
+    std::set<int> now; int k = -1; for (auto& p : s.patterns)
     {
-        if (! hasAny (*p, ids, from)) continue; auto q = std::make_shared<Pattern> (*p); std::vector<Clip> v; double first = 1.0e9, last = 0; for (auto& c : q->tracks[(size_t) from].clips) if (ids.count (c.id)) { v.push_back (c); first = std::min (first, c.startLine); last = std::max (last, c.startLine); }
+        ++k; if (! in.empty() && ! in.count (k)) continue; if (! hasAny (*p, ids, from)) continue; auto q = std::make_shared<Pattern> (*p); std::vector<Clip> v; double first = 1.0e9, last = 0; for (auto& c : q->tracks[(size_t) from].clips) if (ids.count (c.id)) { v.push_back (c); first = std::min (first, c.startLine); last = std::max (last, c.startLine); }
         if (! copy) std::erase_if (q->tracks[(size_t) from].clips, [&] (auto& c) { return ids.count (c.id) > 0; }); const double by = juce::jlimit (-first, std::max (-first, q->lines - 0.25 - last), lines);
         for (auto& c : v) { clipToTrack (c, s, from, to); moveClip (c, c.startLine + by); if (copy) c.id = newClipId(); now.insert (c.id); q->tracks[(size_t) to].overlay (c); } p = q;
     }
     ids = now;
 }
-void changeEverywhere (Song& s, const std::set<int>& ids, int t, const std::function<void (Clip&, int)>& f) { for (auto& p : s.patterns) if (hasAny (*p, ids, t)) { auto q = std::make_shared<Pattern> (*p); for (auto& c : q->tracks[(size_t) t].clips) if (ids.count (c.id)) { f (c, t); trimFades (c); } p = q; } }
-void takeEverywhere (Song& s, const std::set<int>& ids, int t) { for (auto& p : s.patterns) if (hasAny (*p, ids, t)) { auto q = std::make_shared<Pattern> (*p); std::erase_if (q->tracks[(size_t) t].clips, [&] (auto& c) { return ids.count (c.id) > 0; }); p = q; } }
+void changeEverywhere (Song& s, const std::set<int>& ids, int t, const std::function<void (Clip&, int)>& f, const std::set<int>& in) { int k = -1; for (auto& p : s.patterns) if (++k, (in.empty() || in.count (k)) && hasAny (*p, ids, t)) { auto q = std::make_shared<Pattern> (*p); for (auto& c : q->tracks[(size_t) t].clips) if (ids.count (c.id)) { f (c, t); trimFades (c); } p = q; } }
+void takeEverywhere (Song& s, const std::set<int>& ids, int t, const std::set<int>& in) { int k = -1; for (auto& p : s.patterns) if (++k, (in.empty() || in.count (k)) && hasAny (*p, ids, t)) { auto q = std::make_shared<Pattern> (*p); std::erase_if (q->tracks[(size_t) t].clips, [&] (auto& c) { return ids.count (c.id) > 0; }); p = q; } }
 }
