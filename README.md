@@ -530,6 +530,31 @@ The number after the name is what you get before anybody has set it. Try **Condu
 
 Twinlane fires some itself: `beat` (1 to 4), `bar`, `play`, `stop`, `tempo` (BPM), `ch3` for every note or pad on the third channel (its value is how hard, up to 1), `note3` for the same with the note's number, and `cc74` for that knob of your MIDI controller. So a trigger lane can fire code in all four languages at once. When the one that answers runs before the one that fires, or fires in SuperCollider, the answer is 64 samples late (1.3 ms), and always by the same amount.
 
+## Blender, Godot and ossia score
+
+Off until you switch them on, both under **Windows**. They are links to programs you install yourself; Twinlane works the same without them.
+
+**Blender** (tested with 5.3, made for 4.2 and later):
+
+1. In Twinlane: Windows > Blender > **Let Blender connect**, then **Save the add-on for Blender**.
+2. In Blender: Edit > Preferences > Add-ons, the arrow at the top right, **Install from Disk**, and choose that file.
+3. Press N in the 3D view, open the **Twinlane** tab and press **Connect**.
+
+Blender's timeline then follows Twinlane, or Twinlane follows Blender's Play. Select an object, tick **Twinlane moves it**, and pick a channel: its notes or its loudness make the object grow, jump, move or turn. **Write keyframes** puts the notes of the whole song on the selected objects, so that the finished render is in time without Twinlane. For the sound of the render, export the song as WAV and add it in Blender. Only programs on your own computer can connect.
+
+**Godot, ossia score and anything else that takes OSC:** Windows > Godot, ossia score and OSC > **Send and take OSC**. For Godot there is a ready script in the same menu, tested with 4.4; its first lines show how to use it.
+
+| Twinlane sends, to port 49318 | |
+|---|---|
+| `/twinlane/playing`, `/bpm`, `/seconds`, `/beat`, `/bar`, `/level` | the song |
+| `/twinlane/channel/1/note` | note number, and how hard (0 to 1) |
+| `/twinlane/channel/1/level`, `/name` | how loud the channel is, and its name |
+
+| Twinlane takes, on port 49319 | |
+|---|---|
+| `/twinlane/play`, `/stop`, `/seek` (seconds) | |
+| `/twinlane/fire/hit` (value) | the event `hit`, for code in any language |
+
 ## Patterns: code that plays the instruments
 
 **Patterns**, under the grid (also under Windows, or Tab+P), is a code window whose patterns play the instruments of your song: samples, synths, drum racks, the piano and VSTs. Each tab is a pattern in **SuperCollider**, **Pure Data**, **Csound** or **ChucK**. The first button switches the language, and its menu has ready-made patterns in all four. Up to twelve play at once.

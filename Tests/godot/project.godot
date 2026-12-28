@@ -1,0 +1,6 @@
+config_version=5
+[application]
+config/name="Twinlane test"
+run/main_scene="res://main.tscn"
+[autoload]
+Twinlane="*res://twinlane.gd"

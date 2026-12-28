@@ -1,3 +1,4 @@
+void writeCrashesTo (const wchar_t* file, const char* version); // see Crash.cpp
 #include "Processor.h"
 #include "Patterns.h"
 #include "Blocks.h"
@@ -26,7 +27,7 @@ Processor::Processor()
     keys.reset (44100);
     userSynthFolder() = settings().getValue ("synthFolder"); code.onDef = [this] (int id, bool ok, juce::String t) { if (! ScForge::get().heard (id, ok, t)) mySynths.heard (id, ok, t); }; loadPadMap(); model = *starterSong (false);
     plugins.enabled = true; engine.setShelf (&plugins); offlineShelf() = [this] (const Song& s, double r) { return plugins.copies (s, r); };
-    if (wrapperType == wrapperType_Standalone) { plugins.vst = true; plugins.scan (false); crashed = runningMark().existsAsFile() && recoveryFile().existsAsFile(); if (crashed) recoveryFile().moveFileTo (recoveryFile().getSiblingFile ("recovered.twinlane")); runningMark().replaceWithText ("1"); }
+    if (wrapperType == wrapperType_Standalone) { writeCrashesTo (settings().getFile().getSiblingFile ("crash.txt").getFullPathName().toWideCharPointer(), JucePlugin_VersionString); plugins.vst = true; plugins.scan (false); crashed = runningMark().existsAsFile() && recoveryFile().existsAsFile(); if (crashed) recoveryFile().moveFileTo (recoveryFile().getSiblingFile ("recovered.twinlane")); runningMark().replaceWithText ("1"); }
     publish();
     startTimerHz (60); if (inHost() && settings().getBoolValue ("directMidi")) juce::MessageManager::callAsync ([this, ok = std::weak_ptr<int> (living)] { if (! ok.expired()) useControllers (true); });
 }
