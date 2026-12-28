@@ -53,7 +53,6 @@ struct NumberBox : juce::Component, juce::SettableTooltipClient
 };
 
 // One setting: name, slider and its real value. Tall ones also show the range. Click the value to type one.
-struct EyeButton : Btn { EyeButton() : Btn ("") {} void paintButton (juce::Graphics&, bool, bool) override; }; void shutEyes (juce::Component& back); void openEyes(); bool eyesShut(); // the screen goes black until a key or the mouse
 struct Knob : juce::Component, juce::SettableTooltipClient
 {
     juce::String name; std::function<juce::String (float)> text;
@@ -409,7 +408,7 @@ private:
 
 constexpr int helpWindow = 5, scoreWindow = 6, sampleWindow = 7, keysWindow = 8, commandWindow = 9, guitarWindow = 10, textWindow = 11, generateWindow = 12, inputWindow = 13, updateWindow = 14, patternWindow = 15; juce::Component* makePatterns (Processor&); juce::Component* makeUpdateView(); juce::Component* makeInputView (Processor&); int loudestInput (const std::vector<float>& levels); juce::PopupMenu guitarRulesMenu (Processor&); juce::Component* makeGeneratorView (Processor&); int voiceFor (tl::Song&, const tl::MidiPart&, int track, int selected, bool own); /* what plays a part: what is there, or something new */ juce::Component* makePatternTextView (Processor&); juce::Component* makeGuitarView (Processor&); void switchGuitar (Processor&, int track, bool on); bool isMidiFile (const juce::String& path); juce::String midiSays (const juce::File&); void dropMidi (Processor&, const juce::StringArray& files, int track); juce::Component* makeCommandsView (Processor&); juce::Component* makeKeysView(); juce::Component* makeSampleView (Processor&); juce::Component* makeTerminal (Processor&); void editSample (Processor&, int layer = 0); juce::Component* makeScoreView (Processor&); juce::Component* makeHelpView (Processor&); void showHelp (Processor&, const juce::String& word, int language = 0); std::function<void (const juce::String& word, int language)>& helpFromPatch(); /* the windows of patches do not know the program they are in */ juce::StringArray codeNames (Processor&);
 void showExport (Processor&); std::unique_ptr<juce::DocumentWindow>& exportWindow(); // which tracks and patterns to write as files
-juce::DocumentWindow* openWindow (Processor&, int which); // see windowNames()
+std::unique_ptr<juce::Component> makeLogoScope (Processor&); juce::DocumentWindow* openWindow (Processor&, int which); // see windowNames()
 const juce::StringArray& windowNames(); void closeWindows (Processor&); bool windowIsOpen (Processor&, int which);
 
 // The song as blocks: pick one or many, then duplicate, delete or move them.
@@ -442,7 +441,7 @@ public:
 private:
     void timerCallback() override; void changeListenerCallback (juce::ChangeBroadcaster*) override { refresh(); }
     void refresh(); void releaseKeys (bool all); void fileMenu(); void windowMenu(); int noteForKey (int code) const; void showTab (int); void showCode (bool);
-    void openFile(); void saveFile (bool as = false); static bool showsName(); void nameWindow(); Btn nameB { "Name", col::play }; EyeButton eyeB; void titleButtons(); void setCurrent (const juce::File&); void exportTo (bool midi, int how = 0, bool picked = false); juce::String chainText() const; bool setChain (const juce::String&);
+    void openFile(); void saveFile (bool as = false); enum Shows { showName, showScope, showBoth, showLogo }; static int shows(); /* the song's name in the title bar, a scope where the logo is, both, or neither */ void setShows (int); static bool showsName() { return shows() == showName || shows() == showBoth; } std::unique_ptr<juce::Component> logoScope; void nameWindow(); void placeScope() { if (logoScope) { auto r = logo.reduced (8, 0); r = r.withSizeKeepingCentre (std::min (r.getWidth(), 420), r.getHeight()); logoScope->setBounds (r); logoScope->setVisible (r.getWidth() > 40); } } Btn nameB { "Name", col::play }; std::unique_ptr<juce::Component> eyesB; void titleButtons(); void setCurrent (const juce::File&); void exportTo (bool midi, int how = 0, bool picked = false); juce::String chainText() const; bool setChain (const juce::String&);
     Processor& p; Look look; juce::TooltipWindow tips { this, 600 };
     Btn file { "File" }, windows { "Windows" }, playB { "Play", col::audio }, startB { "To start" }, recB { "Rec / edit", col::rec }, mode { "Pattern" }, follow { "Follow" }, quant { "Quantise" }, chordB { "Chord" }, click { "Click" }, undoB { "Undo" }, commandsB { "Commands" }, addPat { "+ Pattern" }, dupPat { "Duplicate" }, delPat { "Delete" }, allPat { "All" }, offB { "Note off (A)" }, codeB { "Code", col::code }, videoB { "Video", col::code };
     NumberBox bpm { "BPM", 20, 999, 1, 1 }, lpb { "Steps/beat", 1, 32, 1, 0 }, pat { "Pattern", 1, 999, 1, 0 }, lines { "Steps", 1, 512, 1, 0 }, oct { "Octave", 0, 8, 1, 0 }, step { "Advance", 0, 16, 1, 0 };

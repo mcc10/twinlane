@@ -38,6 +38,21 @@ struct Scope : Live
         g.setFont (sans (13, true)); g.setColour (col::text); g.drawText (String (ms, ms < 10 ? 1 : 0) + " ms across", getLocalBounds().reduced (8, 4), juce::Justification::bottomLeft); note (g, "Scroll to zoom. Click to freeze");
     }
 };
+// A small one that takes the place of the logo. Quiet sounds are drawn larger, so that there is something to see.
+struct LogoScope : juce::Component, juce::TooltipClient, juce::Timer
+{
+    explicit LogoScope (Processor& q) : p (q) { setMouseCursor (juce::MouseCursor::PointingHandCursor); startTimerHz (30); } String getTooltip() override { return "What is playing. Click for the large scope"; }
+    void timerCallback() override { if (! isShowing()) return; latest (p.engine, std::min (Engine::kTap - 4096, (int) (p.rate() * 0.04) + 64), l, r); float top = 0; for (size_t i = 0; i < l.size(); ++i) top = std::max (top, 0.5f * std::abs (l[i] + r[i])); zoom += (std::min (6.0f, 0.9f / std::max (0.15f, top)) - zoom) * (top * zoom > 1 ? 1.0f : 0.05f); repaint(); }
+    void mouseUp (const juce::MouseEvent& e) override { if (contains (e.getPosition())) openWindow (p, 0); }
+    void paint (juce::Graphics& g) override
+    {
+        const auto b = getLocalBounds().toFloat(); g.setColour (col::bg); g.fillRoundedRectangle (b, 2); const int n = (int) (p.rate() * 0.02), w = getWidth(); if ((int) l.size() < n + 2 || w < 4) return; int at = (int) l.size() - n - 1; for (int i = at, k = 0; i > 1 && k < n; --i, ++k) if (l[(size_t) i - 1] + r[(size_t) i - 1] < 0 && l[(size_t) i] + r[(size_t) i] >= 0) { at = i; break; } // it starts where the wave rises, so it stands still
+        const float mid = b.getCentreY(), half = b.getHeight() / 2 - 2; g.setColour (col::line); g.fillRect (0.0f, mid, b.getWidth(), 1.0f); juce::Path path; for (int x = 0; x < w; ++x) { const int i0 = at + (int) ((juce::int64) x * n / w), i1 = std::min ((int) l.size(), std::max (i0 + 1, at + (int) ((juce::int64) (x + 1) * n / w))); float lo = 1.0e9f, hi = -1.0e9f; for (int i = i0; i < i1; ++i) { const float v = 0.5f * (l[(size_t) i] + r[(size_t) i]); lo = std::min (lo, v); hi = std::max (hi, v); } auto y = [&] (float v) { return mid - juce::jlimit (-1.0f, 1.0f, v * zoom) * half; }; if (x == 0) path.startNewSubPath (0, y (hi)); path.lineTo ((float) x, y (hi)); if (i1 - i0 > 1) path.lineTo ((float) x, y (lo)); }
+        g.setColour (col::audio); g.strokePath (path, juce::PathStrokeType (1.3f));
+    }
+    Processor& p; std::vector<float> l, r; float zoom = 1;
+};
+std::unique_ptr<juce::Component> makeLogoScope (Processor& p) { return std::make_unique<LogoScope> (p); }
 struct Analyser : Live
 {
     static constexpr int order = 13, size = 1 << order; explicit Analyser (Processor& q) : Live (q), fft (order), window ((size_t) size, juce::dsp::WindowingFunction<float>::hann, false) {} juce::dsp::FFT fft; juce::dsp::WindowingFunction<float> window; std::vector<float> work, now, top;
