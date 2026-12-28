@@ -3,7 +3,7 @@
 namespace tl
 {
 using juce::String;
-static const char* const typeSlug[kModTypes] = { "keys", "out", "osc", "noise", "audio", "string", "mix", "filter", "shape", "ring", "env", "lfo", "vca" };
+static const char* const typeSlug[kModTypes] = { "keys", "out", "osc", "noise", "audio", "string", "mix", "filter", "shape", "ring", "env", "lfo", "vca", "pll" };
 
 String portSlug (const String& s) { return s.toLowerCase().retainCharacters ("abcdefghijklmnopqrstuvwxyz0123456789"); }
 static String plain (const String& s) { return s.toLowerCase().removeCharacters (" \t+"); }

@@ -1,6 +1,7 @@
 #pragma once
 #include "Synth.h"
 #include "NoteFx.h"
+#include "PitchEar.h"
 #include <atomic>
 #include <bitset>
 
@@ -151,7 +152,7 @@ public:
     // The last second or so of the master channel, for the scopes. One writer, any number of readers.
     static constexpr int kTap = 1 << 16; std::array<std::array<std::atomic<float>, kTap>, 2> tap {}; std::atomic<juce::int64> tapped { 0 };
     void dropCode();                                   // message thread: frees a server the audio thread has let go
-    std::array<std::array<std::atomic<float>, kParams>, kTracks> live {};
+    std::array<std::array<std::atomic<float>, kParams>, kTracks> live {}; std::array<std::atomic<float>, kTracks> heard {}; // heard: the note that the guitar synth hears, as a MIDI number, 0 for none
 
     bool popNote (NoteEvent&);
     bool popCc (CcEvent&);
@@ -198,7 +199,7 @@ private:
         double twin = 0, twinc = 0;           // the twinlane's, which is the same unless it has its own
         juce::uint32 pass = 0;
         std::array<Event, 512> events; int numEvents = 0;
-        std::array<Voice, 20> voices; std::vector<SynthVoice> synths { 8 }; std::array<Shape, 8> shapes; std::array<LibVoice, 24> libs; bool libHere = false; float lastPitch = 0; bool everPlayed = false;
+        std::array<Voice, 20> voices; std::vector<SynthVoice> synths { 8 }; SynthVoice guitar; PitchEar ear; float wet = 0, dry = 1; /* the guitar synth, what plays it, and how loud it and the clean guitar are now */ std::array<Shape, 8> shapes; std::array<LibVoice, 24> libs; bool libHere = false; float lastPitch = 0; bool everPlayed = false;
         std::array<Cell, kCols> last;
         StripFilter filter; Space space; bool used = false;
         double from = 0; float sendGain = 0; // position and fader at the start of this segment
@@ -280,7 +281,9 @@ private:
     std::shared_ptr<CodeSource> code, nextCode; bool hasNextCode = false, blocksOn = false; std::shared_ptr<CodeSource> codeSet; CodeClock codeClock; int codePos = 0, lead = 0; double masterLines = 0; float masterGain = -1, masterCode = -1;
     std::array<std::array<float, 2>, kCodeChannels> parts {}; void shareLevel (int channel, float total); void renderMaster (juce::AudioBuffer<float>& out, int pos, int n); void mixCode (int channel, float& gain, float to, float* l, float* r, int n, float* tapeL = nullptr, float* tapeR = nullptr);
     juce::AudioBuffer<float> codeIn { kCodeChannels * 2, CodeSource::kBlock }, codeWas { kCodeChannels * 2, CodeSource::kBlock }, codeOut { kCodeChannels * 2, CodeSource::kBlock }, codeLive { 2, CodeSource::kBlock }, codeLiveWas { 2, CodeSource::kBlock };
-    juce::AudioBuffer<float> work;
+    juce::AudioBuffer<float> work, guitarIn; bool guitarOn = false; int guitarInst = -1, guitarAt = 0; const float* guitarLive[2] {}; float mixTo[2] {}; // of the track that is being rendered: the clean guitar, and the instrument that listens to it
+    void renderGuitar (int t, const PatternTrack&, float* l, float* r, int at, int n, double line, double linc, float lean); void synthKnobs (int t, const PatternTrack&, const SynthPlan&, int inst, double line, SynthKnobs&);
+  
 
     juce::AbstractFifo noteFifo { 512 }, ccFifo { 512 };
     std::array<NoteEvent, 512> noteBuf; std::array<CcEvent, 512> ccBuf;

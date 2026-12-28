@@ -37,6 +37,7 @@ Three colours, each with one job. **Blue** is what is chosen or switched on. **G
 
 The numbered blocks at the top are the song. Drag across them or Shift+click to select several, Ctrl+click to add one.
 
+- **The number above a block** is how many times it plays before the song goes on: 1 is once, 4 is four times. Click it for a list, scroll over it, or drag it up and down. With several blocks chosen, all of them change. While the song plays it counts, such as 2/4. It is the same as writing `2x4` in the song box, and it needs **Song**, not **Pattern**, on.
 - **Duplicate** copies the selection right after itself, as new patterns. **Delete** takes it out, along with patterns that nothing else uses. Undo brings them back.
 - With more blocks than fit, use the arrows at the ends or the mouse wheel. **All** opens the whole song at once.
 - Right-click for **Repeat** (the same patterns again, so a change to one changes both), moving and changing.
@@ -142,6 +143,9 @@ The bar right under the grid works on everything the track has in this pattern:
 - **Clear grid** takes its notes and step commands out. Code clips, automation and audio stay.
 - **Send audio to...** and **Clear twinlane** do the same with the audio. The audio keeps its speed when the other track runs on another clock.
 
+- **Select audio in all** chooses all the audio of this twinlane, in every pattern. Drag one of its clips and all of them move the same way, up, down or to another track; Ctrl+drag copies them all. The arrow keys, Delete, Mute and the settings along the bottom reach all of them too. In a pattern where it cannot go so far, it goes as far as there is room. Press the button again, Esc, or click elsewhere to let go.
+- **Clear audio in all** takes the audio off this twinlane in every pattern.
+
 Undo brings anything back.
 
 Click a clip to choose it. Its settings appear along the bottom: volume, pitch, speed, fades and where it starts. Shift+click adds clips, and dragging over an empty part of the twinlane chooses everything it touches, across tracks too.
@@ -208,7 +212,7 @@ out: level 60%
 out.in = filter
 ```
 
-A module you do not mention is removed, and a new name makes one. Names are keys, out, osc, noise, audio, string, mix, filter, shape, ring, env, lfo and vca, numbered when there are several. Keys has .pitch, .gate, .vel and .rand; the audio input also has .level, and an lfo has .0to1. Amounts run from -100% to 100%.
+A module you do not mention is removed, and a new name makes one. Names are keys, out, osc, noise, audio, string, mix, filter, shape, ring, env, lfo, vca and pll, numbered when there are several. Keys has .pitch, .gate, .vel and .rand; the audio input also has .level, and an lfo has .0to1. Amounts run from -100% to 100%.
 
 - Sound sources: Osc (sine, triangle, saw, square, super), Noise, String, and **Audio in** for your guitar or any other input. Then Filter, VCA, Mixer, Shaper and Ring to shape it, Env and LFO to move it.
 - An Osc follows the keys by itself; turn its **Keys** knob off for a fixed pitch, as the drum presets do.
@@ -542,6 +546,36 @@ With **> in+notes** on a track's header (or **Rec: in+notes** on the Channel tab
 - **Notes from a recording you already have:** right-click it in the twinlane > **Write its notes in the grid (guitar)**.
 - To hear only the guitar or only the notes, use **Play: twinlane** and **Play: notes** on the Channel tab.
 
+### Guitar synth
+
+Your guitar plays a synth, live. Select the track, open the **Channel** tab and press **Guitar synth**. It gets a patch of its own and your input is heard on the track. With a microphone, use headphones.
+
+- **Bypass** leaves only your clean guitar, straight away. Every setting is kept.
+- **Clean / synth** goes from the clean guitar to the synth, with both at full in the middle. Alt+click to automate it.
+- **Patch** has new ones and the synths of your song:
+  - *Guitar lead, sub, harmony*: PLLs, oscillators that lock on to the sound of the string, at the same pitch, octaves below, or with a fifth and an octave.
+  - *Guitar growl*: a slow, loose PLL that slips, chases and growls.
+  - *Guitar slide, pad*, and any other synth: take the note, its bends and how hard you pick.
+- **Sensitivity**: how softly you can pick and still start a note.
+- The button shows the note that it hears. It follows one note at a time. Damp the other strings; chords confuse it, except in patches made from **Audio in** alone, such as Guitar filter.
+
+**To record it**, press **Rec: in+notes**, then Rec / edit and Play. The clean guitar goes into the twinlane, and Mercy Suite writes your notes in the grid for that patch. Then choose what plays it back:
+
+- **Replay: guitar**: the recorded guitar plays the synth again, bends and all, so you can change the patch or bypass it afterwards. The notes in the grid are not heard a second time.
+- **Replay: notes**: the notes in the grid play the patch. Move them, change them, or send them to another track. PLL patches still listen to the recording for their sound.
+
+**The PLL module** (`pll` in Text) can be used in any patch:
+
+| | |
+|---|---|
+| In | what it chases, usually `audio` |
+| Pitch | where it starts looking. `keys` keeps it close to your note; empty lets it wander |
+| Ratio | its pitch against yours, from a quarter to eight times, with thirds, fourths and fifths |
+| Speed, Damping | how fast it catches up, and how much it swings past. Slow and little damping: swoops and wobbles |
+| Range | how far from its start it may go |
+| Detector | Edge locks firmly. XOR is rougher and locks on to overtones too |
+| Gives | `.out`, `.lock` (how well it holds), `.pitch`, `.error` (its struggle, good for a filter) |
+
 ## Keys
 
 | Key | Does |
@@ -675,7 +709,7 @@ The Twinlane program can use VST3 plug-ins from other makers, and the older VST2
 
 ## Roadmap
 
-1. Time-stretch for twinlanes, and pitch tracking so a guitar can play the synth as you play.
+1. The guitar synth: several strings at once, and rough notes in the grid while you still play.
 
 ## Code
 

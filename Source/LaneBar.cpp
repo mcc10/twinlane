@@ -3,23 +3,27 @@
 using namespace tl; using juce::String; using juce::PopupMenu;
 
 // ---------------------------------------------------------------- all of a track's notes or audio in this pattern, sent to another track or cleared
-LaneBar::LaneBar (Processor& pr) : p (pr)
+LaneBar::LaneBar (Processor& pr, PatternView& v) : p (pr), view (v)
 {
-    for (auto* b : { &notes, &noNotes, &audio, &noAudio }) addAndMakeVisible (b);
+    for (auto* b : { &notes, &noNotes, &audio, &noAudio, &every, &noEvery }) addAndMakeVisible (b);
     notes.onClick = [this] { sendMenu (false); }; audio.onClick = [this] { sendMenu (true); }; noNotes.onClick = [this] { clear (false); }; noAudio.onClick = [this] { clear (true); };
     notes.setTooltip ("Puts all the notes of this track in this pattern on another track, with their settings and step commands"); audio.setTooltip ("Puts all the audio on this track's twinlane in this pattern on another track's twinlane");
+    every.setTooltip ("Chooses all the audio on this track's twinlane, in every pattern. Then drag one of its clips: all of them move along, in every pattern. Delete, Mute, volume and the other settings reach all of them too");
+    every.onClick = [this] { if (view.everywhereOn() == p.ui.track) { view.key (juce::KeyPress (juce::KeyPress::escapeKey)); return refresh(); } int k = 0; const auto n = clipsEverywhere (p.song(), p.ui.track, &k).size(); view.chooseEverywhere (p.ui.track); say ("Chosen in " + String (k) + (k == 1 ? " pattern" : " patterns") + (clipsOn (p.song(), { p.patternIndex(), p.ui.track }) > 0 ? ". Drag a clip, and all of them move" : ". Go to a pattern that has some, and drag it there")); juce::ignoreUnused (n); p.sendChangeMessage(); };
+    noEvery.setTooltip ("Takes all the audio off this track's twinlane in every pattern of the song. Undo brings it back");
+    noEvery.onClick = [this] { if (p.ui.master) return; const int t = p.ui.track; int k = 0; const auto ids = clipsEverywhere (p.song(), t, &k); p.edit ([&] (Song& s) { takeEverywhere (s, ids, t); }); say (p.song().tracks[(size_t) t].name + ": twinlane cleared in " + String (k) + (k == 1 ? " pattern" : " patterns") + ". Undo brings it back"); };
     noNotes.setTooltip ("Takes all the notes and step commands of this track out of this pattern. Its code clips, automation and audio stay. Undo brings them back"); noAudio.setTooltip ("Takes all the audio off this track's twinlane in this pattern. Undo brings it back");
 }
 void LaneBar::say (const String& s) { p.earSays = s; p.earSaid = juce::Time::getMillisecondCounter(); }
 void LaneBar::refresh()
 {
     const Place at { p.patternIndex(), p.ui.track }; const bool any = ! p.ui.master; bool commands = false; if (any) for (auto& f : p.pattern().tracks[(size_t) p.ui.track].fx) commands |= f.any(); bool cells = false; if (any) for (auto& c : p.pattern().tracks[(size_t) p.ui.track].cells) if (! c.empty()) { cells = true; break; }
-    notes.setEnabled (cells || commands); noNotes.setEnabled (cells || commands); const bool clips = any && clipsOn (p.song(), at) > 0; audio.setEnabled (clips); noAudio.setEnabled (clips); repaint();
+    notes.setEnabled (cells || commands); noNotes.setEnabled (cells || commands); const bool clips = any && clipsOn (p.song(), at) > 0; audio.setEnabled (clips); noAudio.setEnabled (clips); { const bool some = any && ! clipsEverywhere (p.song(), p.ui.track).empty(); every.setEnabled (some); noEvery.setEnabled (some); } every.setToggleState (any && view.everywhereOn() == p.ui.track, juce::dontSendNotification); repaint();
 }
 void LaneBar::resized()
 {
-    auto r = getLocalBounds().reduced (8, 3); name = r.removeFromLeft (juce::jlimit (0, 150, r.getWidth() - 420)); const int w = std::min (130, (r.getWidth() - 24) / 4);
-    for (auto* b : { &notes, &noNotes, &audio, &noAudio }) { b->setBounds (r.removeFromLeft (w)); r.removeFromLeft (b == &noNotes ? 16 : 4); }
+    auto r = getLocalBounds().reduced (8, 3); name = r.removeFromLeft (juce::jlimit (0, 150, r.getWidth() - 660)); const int w = std::min (140, (r.getWidth() - 48) / 6);
+    for (auto* b : { &notes, &noNotes, &audio, &noAudio, &every, &noEvery }) { b->setBounds (r.removeFromLeft (w)); r.removeFromLeft (b == &noNotes || b == &noAudio ? 14 : 4); }
 }
 void LaneBar::paint (juce::Graphics& g)
 {

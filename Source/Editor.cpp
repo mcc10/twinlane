@@ -1307,16 +1307,21 @@ ChannelView::ChannelView (Processor& pr, PatternView& v) : p (pr), view (v)
 {
     addAndMakeVisible (port); port.setViewedComponent (&inner, false); port.setScrollBarThickness (9); auto add = [this] (juce::Component& c) { inner.addAndMakeVisible (c); };
     static const char* help[] = { "Track volume", "Left and right", "Track filter: low-pass cutoff", "Track filter: resonance", "Shifts every note on the track, in semitones", "Where in the sample each note starts: 0% is the beginning, 50% is half way in. Samples only, not synths. Automate it to chop through a break",
-        "Speed of this track's own clock", "Stereo width: 0% is mono, 100% leaves it alone, 200% is extra wide", "Front to back: 0% in front of you, 100% behind. True 5.1 in hosts that offer six channels and in WAV export; on two speakers it is simulated", "How loud this channel's SuperCollider code is. At zero, an FX cell has no effect" };
+        "Speed of this track's own clock", "Stereo width: 0% is mono, 100% leaves it alone, 200% is extra wide", "Front to back: 0% in front of you, 100% behind. True 5.1 in hosts that offer six channels and in WAV export; on two speakers it is simulated", "How loud this channel's SuperCollider code is. At zero, an FX cell has no effect", "Clean guitar on the left, synth on the right, both at full in the middle. Alt+click to automate it" };
     for (int i = 0; i < kParams; ++i)
     {
-        auto& k = knobs[(size_t) i]; add (k); k.name = i == pCode ? "Code level" : paramName (i); k.reset = paramDefault (i); k.centred = i == pPan || i == pPitch || i == pTempo || i == pWidth; k.text = [i] (float x) { return paramText (i, x); }; k.setTooltip (help[i]);
+        auto& k = knobs[(size_t) i]; add (k); k.name = i == pCode ? "Code level" : i == pGuitar ? "Clean / synth" : paramName (i); k.reset = paramDefault (i); k.centred = i == pPan || i == pPitch || i == pTempo || i == pWidth; k.text = [i] (float x) { return paramText (i, x); }; k.setTooltip (help[i]);
         k.onTouch = [this, i] (bool d) { p.touch (p.ui.track, i, d); if (! d) view.resized(); }; k.onChange = [this, i] (float x) { p.setParam (p.ui.track, i, x); }; k.onMenu = [this, i] { view.automationMenu (p.ui.track, i); };
     }
     for (auto* k : { &level, &codeLevel }) { add (*k); k->reset = 0.8f; k->text = [] (float x) { return paramText (pVolume, x); }; k->onTouch = [this] (bool d) { if (d) p.pushUndo(); }; }
     level.name = "Master volume"; level.onMenu = [this] { view.automationMenu (p.ui.track, kMasterVolKey); }; level.onTouch = [this] (bool d) { p.touch (p.ui.track, kMasterVolKey, d); }; level.onChange = [this] (float x) { p.setParam (p.ui.track, kMasterVolKey, x); }; codeLevel.name = "Code level"; codeLevel.onChange = [this] (float x) { p.edit ([=] (Song& s) { s.master.codeLevel = x; }, false); };
     add (name); name.setFont (sans (15)); name.setJustification (juce::Justification::centredLeft); name.setSelectAllWhenFocused (true); auto rename = [this] { if (! p.ui.master && name.getText().trim() != p.song().tracks[(size_t) p.ui.track].name) p.edit ([this, n = name.getText().trim()] (Song& s) { s.tracks[(size_t) p.ui.track].name = n; }); }; name.onFocusLost = rename; name.onReturnKey = [this, rename] { rename(); if (auto* e = findParentComponentOfClass<juce::AudioProcessorEditor>()) e->grabKeyboardFocus(); };
-    for (auto* b : { &toNotes, &keyb, &twinTime, &twinShift, &clock, &sync, &mute, &solo, &arm, &src, &both, &mon, &trig, &twin, &stay, &wrap, &send, &to }) add (*b);
+    for (auto* b : { &toNotes, &keyb, &twinTime, &twinShift, &clock, &sync, &mute, &solo, &arm, &src, &both, &mon, &trig, &twin, &stay, &wrap, &send, &to, &gs, &gsBypass, &gsNotes, &gsPatch }) add (*b);
+    add (sense); sense.name = "Sensitivity"; sense.reset = 0.5f; sense.text = [] (float v) { return String (juce::roundToInt (v * 100)) + "%"; }; sense.setTooltip ("How softly you can pick and still start a note. Lower it when hum or a loose string sets off notes"); sense.onTouch = [this] (bool d) { if (d) p.pushUndo(); }; sense.onChange = [this] (float v) { p.edit ([this, v] (Song& s) { s.tracks[(size_t) p.ui.track].synth.sense = v; }, false); };
+    gs.setTooltip ("Your guitar plays a synth: the input that you hear on this track, and the guitar in its twinlane"); gs.onClick = [this] { synthOn (! p.song().tracks[(size_t) p.ui.track].synth.on); };
+    gsBypass.setTooltip ("On: only your clean guitar, right away, with every setting kept"); gsBypass.onClick = [this] { p.edit ([this] (Song& s) { auto& b = s.tracks[(size_t) p.ui.track].synth.bypass; b = ! b; }); };
+    gsNotes.setTooltip ("Guitar: the recorded guitar plays the synth, and its notes in the grid are only written down. Notes: the notes in the grid play it, so you can change them"); gsNotes.onClick = [this] { p.edit ([this] (Song& s) { auto& b = s.tracks[(size_t) p.ui.track].synth.byNotes; b = ! b; }); };
+    gsPatch.setTooltip ("Which synth the guitar plays, and new ones"); gsPatch.onClick = [this] { synthMenu(); };
     auto flip = [this] (bool Track::* m) { return [this, m] { p.edit ([=, t = (size_t) p.ui.track] (Song& s) { s.tracks[t].*m = ! (s.tracks[t].*m); }); }; };
     clock.onClick = [this] { view.clockMenu (p.ui.track); }; twinTime.onClick = [this] { view.timeMenu (p.ui.track); }; twinShift.onClick = [this] { p.edit ([this] (Song& s) { auto& x = s.tracks[(size_t) p.ui.track]; x.shiftTwin (! x.twinShifts()); }); }; twinShift.setTooltip ("On: the audio in the twinlane shifts with the track's tempo. Off: it plays at the speed it was recorded at, whatever the track does"); twinTime.setTooltip ("Whether the audio in the twinlane follows the tempo or stays the same, and at what fraction of the tempo it runs"); sync.onClick = flip (&Track::sync); solo.onClick = flip (&Track::solo); trig.onClick = flip (&Track::triggers); twin.onClick = flip (&Track::audio); toNotes.onClick = [this] { if (p.codeRecording (p.ui.track)) p.recordCode (p.ui.track, -1); p.setArmed (p.ui.track, false); }; auto rec = [this] (bool own) { return [this, own] { const int t = p.ui.track; if (p.codeRecording (t)) p.recordCode (t, -1); if (p.song().tracks[(size_t) t].recordOwnOutput != own) p.edit ([=] (Song& s) { s.tracks[(size_t) t].recordOwnOutput = own; }); p.setArmed (t, true); }; }; arm.onClick = rec (true); src.onClick = [this, input = rec (false)] { const int t = p.ui.track; if (p.song().tracks[(size_t) t].recordNotes) p.edit ([t] (Song& s) { s.tracks[(size_t) t].recordNotes = false; }); input(); }; both.onClick = [this] { const int t = p.ui.track; if (p.codeRecording (t)) p.recordCode (t, -1); p.recordGuitar (t, true); };
     both.setTooltip ("While recording, your guitar goes into the twinlane, and the notes you play are written in the note lane when the take ends. Needs the plug-in Mercy Suite");
@@ -1329,7 +1334,7 @@ ChannelView::ChannelView (Processor& pr, PatternView& v) : p (pr), view (v)
 void ChannelView::refresh()
 {
     const bool m = p.ui.master; const auto& t = p.song().tracks[(size_t) p.ui.track]; auto on = [] (Btn& b, bool v) { b.setToggleState (v, juce::dontSendNotification); };
-    for (auto& k : knobs) k.setVisible (! m); for (auto* b : { &toNotes, &keyb, &twinTime, &twinShift, &clock, &sync, &solo, &arm, &src, &both, &mon, &trig, &twin, &stay, &wrap, &send, &to }) b->setVisible (! m); level.setVisible (m); codeLevel.setVisible (m);
+    for (auto& k : knobs) k.setVisible (! m); for (auto* b : { &toNotes, &keyb, &twinTime, &twinShift, &clock, &sync, &solo, &arm, &src, &both, &mon, &trig, &twin, &stay, &wrap, &send, &to, &gs }) b->setVisible (! m); { const auto& y = t.synth; const bool open = ! m && y.on; for (auto* c : std::initializer_list<juce::Component*> { &gsBypass, &gsNotes, &gsPatch, &sense, &knobs[pGuitar] }) c->setVisible (open); on (gs, y.on); on (gsBypass, y.bypass); on (gsNotes, y.byNotes); gsNotes.setButtonText (y.byNotes ? "Replay: notes" : "Replay: guitar"); const auto& is = p.song().instruments; const bool there = y.inst >= 0 && y.inst < (int) is.size() && is[(size_t) y.inst] && is[(size_t) y.inst]->synth; gsPatch.setButtonText (there ? "Patch: " + String (y.inst).paddedLeft ('0', 2) + " " + is[(size_t) y.inst]->name : String ("Choose a patch...")); if (! sense.held) sense.set (y.sense); } level.setVisible (m); codeLevel.setVisible (m);
     name.setEnabled (! m); if (! name.hasKeyboardFocus (true)) name.setText (m ? String ("Master") : t.name, false); on (mute, m ? p.song().master.mute : t.mute);
     clock.setButtonText (t.ownBpm ? "Own tempo: " + String (t.bpm, 2) + " bpm" : "Tempo: master x " + String (t.num) + (t.den > 1 ? "/" + String (t.den) : String()) + " = " + String (p.song().bpm * t.ratio (p.song().bpm), 1) + " bpm");
     twinTime.setButtonText (String ("Twinlane: ") + (t.twinStay ? "stays the same" : "follows the tempo") + (t.twinOwn ? ", " + String (t.twinNum) + ":" + String (t.twinDen) : ", with the notes") + (t.twinStay && ! t.twinOwn ? "" : t.stretch == stTape ? ", like tape" : t.stretch == stDrums ? ", drums" : ""));
@@ -1340,7 +1345,7 @@ void ChannelView::refresh()
 void ChannelView::tick()
 {
     if (p.ui.master) { const auto& m = p.song().master; if (! level.held) { float x = m.level; const bool moved = p.shown (kMasterVolKey, x); level.set (x, moved); } if (! codeLevel.held) codeLevel.set (m.codeLevel); return; }
-    const auto t = (size_t) p.ui.track; const auto& cs = p.pattern().tracks[t].curves; const bool pl = p.engine.playing;
+    const auto t = (size_t) p.ui.track; const auto& cs = p.pattern().tracks[t].curves; const bool pl = p.engine.playing; if (p.song().tracks[t].synth.on) { const float h = p.engine.heard[t]; const int note = juce::roundToInt (h), ct = juce::roundToInt ((h - (float) note) * 100); const String s = h <= 0 ? String ("Guitar synth") : "Guitar synth:  " + noteName (note) + (ct == 0 ? String() : (ct > 0 ? "  +" : "  ") + String (ct)); if (s != gs.getButtonText()) gs.setButtonText (s); } else if (gs.getButtonText() != "Guitar synth") gs.setButtonText ("Guitar synth");
     for (size_t i = 0; i < kParams; ++i) if (! knobs[i].held) { float x = pl && ! cs[i].empty() ? p.engine.live[t][i].load() : p.song().tracks[t].params[i]; const bool moved = p.lfoAt ((int) t, (int) i, x); knobs[i].set (x, moved || ! cs[i].empty()); }
 }
 void ChannelView::resized()
@@ -1351,10 +1356,25 @@ void ChannelView::resized()
     else
     {
         solo.setBounds (top.removeFromRight (50)); top.removeFromRight (3); mute.setBounds (top.removeFromRight (50)); top.removeFromRight (3); name.setBounds (top);
-        auto c = row (26); sync.setBounds (c.removeFromRight (136)); c.removeFromRight (3); clock.setBounds (c); split (row (26), { &trig, &twin, &mon }); { auto q = row (26); twinShift.setBounds (q.removeFromRight (136)); q.removeFromRight (3); twinTime.setBounds (q); } split (row (26), { &toNotes, &arm, &src, &both }); keyb.setBounds (row (26)); split (row (26), { &stay, &wrap, &send, &to }); r.removeFromTop (6);
-        for (auto& k : knobs) k.setBounds (r.removeFromTop (kRow));
+        auto c = row (26); sync.setBounds (c.removeFromRight (136)); c.removeFromRight (3); clock.setBounds (c); split (row (26), { &trig, &twin, &mon }); { auto q = row (26); twinShift.setBounds (q.removeFromRight (136)); q.removeFromRight (3); twinTime.setBounds (q); } split (row (26), { &toNotes, &arm, &src, &both }); keyb.setBounds (row (26)); split (row (26), { &stay, &wrap, &send, &to }); gs.setBounds (row (26)); if (p.song().tracks[(size_t) p.ui.track].synth.on) { split (row (26), { &gsBypass, &gsNotes }); gsPatch.setBounds (row (26)); knobs[pGuitar].setBounds (r.removeFromTop (kRow)); sense.setBounds (r.removeFromTop (kRow)); } r.removeFromTop (6);
+        for (int i = 0; i < kParams; ++i) if (i != pGuitar) knobs[(size_t) i].setBounds (r.removeFromTop (kRow));
     }
     inner.setSize (port.getWidth() - 10, r.getY() + 4);
+}
+// Switched on for the first time, it gets a patch of its own, and the input is heard.
+void ChannelView::synthOn (bool on)
+{
+    const int t = p.ui.track; const auto& is = p.song().instruments; const int had = p.song().tracks[(size_t) t].synth.inst; int inst = had;
+    if (on && ! (had >= 0 && had < (int) is.size() && is[(size_t) had] && is[(size_t) had]->synth)) { inst = p.addInstrument (makeSynth (14)); if (inst < 0) return tell ("No room", "All instrument slots are in use. Remove one first."); }
+    p.edit ([=] (Song& s) { auto& y = s.tracks[(size_t) t].synth; y.on = on; y.inst = inst; }, inst == had); if (on) { if (! p.engine.monitor[(size_t) t]) { p.engine.monitor[(size_t) t] = true; p.earSays = "Your input is heard on this track now. If it is a microphone, use headphones, or it will howl"; p.earSaid = juce::Time::getMillisecondCounter(); } p.selectInstrument (inst); } refresh();
+}
+void ChannelView::synthMenu()
+{
+    PopupMenu m, fresh; const int t = p.ui.track; const auto& is = p.song().instruments; const int now = p.song().tracks[(size_t) t].synth.inst; auto take = [this, t] (int i) { if (i < 0) return; p.edit ([=] (Song& s) { s.tracks[(size_t) t].synth.inst = i; }, false); p.selectInstrument (i); };
+    static const char* what[] = { "locks on to your guitar (PLL)", "one and two octaves below it (PLL)", "with a fifth and an octave (PLL)", "a slow, loose PLL that slips and growls", "takes its notes from your guitar", "takes its notes from your guitar" };
+    m.addSectionHeader ("New patch"); for (int k = 14; k < synthPresetNames().size(); ++k) m.addItem (synthPresetNames()[k] + "   " + what[k - 14], [this, take, k] { take (p.addInstrument (makeSynth (k))); }); for (int k : { 1, 3, 4, 5, 6, 7 }) fresh.addItem (synthPresetNames()[k], [this, take, k] { take (p.addInstrument (makeSynth (k))); }); m.addSubMenu ("Other synths, played by the notes", fresh);
+    bool any = false; for (int i = 0; i < (int) is.size(); ++i) if (is[(size_t) i] && is[(size_t) i]->synth) { if (! any) m.addSectionHeader ("In this song"); any = true; m.addItem (String (i).paddedLeft ('0', 2) + "  " + is[(size_t) i]->name, true, i == now, [take, i] { take (i); }); }
+    m.addSeparator(); m.addItem ("Edit the patch", now >= 0, false, [this, now] { p.selectInstrument (now); if (p.openSound) p.openSound(); }); m.showMenuAsync (PopupMenu::Options().withTargetComponent (gsPatch));
 }
 void ChannelView::keyboardMenu()
 {
@@ -1408,11 +1428,11 @@ void StepView::paint (juce::Graphics& g)
 
 // ---------------------------------------------------------------- main window
 Editor::Editor (Processor& pr) : AudioProcessorEditor (pr), p (pr), view (pr), sampler (pr, [this] (int key) { view.automationMenu (p.ui.track, key); }), rack (pr, [this] (int key) { view.automationMenu (p.ui.track, key); }),
-      browser (pr, [this] (SamplePtr s) { sampler.loadBeside (s); showTab (tSound); }), lfo (pr), channel (pr, view), steps (pr), lanes (pr), clips (pr, view), mixer (pr), code (pr), song (pr, false)
+      browser (pr, [this] (SamplePtr s) { sampler.loadBeside (s); showTab (tSound); }), lfo (pr), channel (pr, view), steps (pr), lanes (pr, view), clips (pr, view), mixer (pr), code (pr), song (pr, false)
 {
     setLookAndFeel (&look); juce::LookAndFeel::setDefaultLookAndFeel (&look);
     for (auto* c : std::initializer_list<juce::Component*> { &file, &windows, &startB, &playB, &recB, &mode, &follow, &quant, &chordB, &click, &undoB, &commandsB, &addPat, &dupPat, &delPat, &song, &allPat, &bpm, &lpb, &pat, &lines, &oct, &step, &chain, &view, &sampler, &rack, &browser, &channel, &steps, &offB, &codeB }) addAndMakeVisible (c);
-    addAndMakeVisible (lanes); addChildComponent (clips); addChildComponent (code); addChildComponent (lfo); view.onLfo = [this] { showCode (false); showTab (tLfo); }; p.openLfo = [me = juce::Component::SafePointer<Editor> (this)] { if (me && me->view.onLfo) { me->view.onLfo(); me->toFront (true); } }; for (int i = 0; i < 5; ++i) { addAndMakeVisible (tabs[(size_t) i]); tabs[(size_t) i].onClick = [this, i] { showTab (i); }; }
+    addAndMakeVisible (lanes); addChildComponent (clips); addChildComponent (code); addChildComponent (lfo); view.onLfo = [this] { showCode (false); showTab (tLfo); }; p.openSound = [me = juce::Component::SafePointer<Editor> (this)] { if (me) { me->showCode (false); me->showTab (tSound); } }; p.openLfo = [me = juce::Component::SafePointer<Editor> (this)] { if (me && me->view.onLfo) { me->view.onLfo(); me->toFront (true); } }; for (int i = 0; i < 5; ++i) { addAndMakeVisible (tabs[(size_t) i]); tabs[(size_t) i].onClick = [this, i] { showTab (i); }; }
     file.onClick = [this] { fileMenu(); }; windows.onClick = [this] { windowMenu(); }; windows.setTooltip ("Scope, spectrum, spectrogram, levels, and a full SuperCollider terminal");
     playB.onClick = [this] { p.spaceBar (0); }; startB.onClick = [this] { p.toStart(); }; startB.setTooltip ("Goes to the first step: of the song when Song is on, otherwise of this pattern. If it is playing, it plays on from there. Ctrl+Home");
     recB.onClick = [this] { p.setRecording (! p.engine.recording); };
@@ -1463,11 +1483,11 @@ bool Editor::setChain (const String& t)
 }
 void Editor::resized()
 {
-    auto r = getLocalBounds(); auto a = r.removeFromTop (40).reduced (8, 6), b = r.removeFromTop (34).reduced (8, 0).withTrimmedBottom (6);
+    auto r = getLocalBounds(); auto a = r.removeFromTop (40).reduced (8, 6), b = r.removeFromTop (34 + SongBar::timesH).reduced (8, 0).withTrimmedBottom (6); const int songTop = b.getY(); b.removeFromTop (SongBar::timesH);
     auto put = [] (Rectangle<int>& q, juce::Component& c, int w) { c.setBounds (q.removeFromLeft (w)); q.removeFromLeft (4); };
     put (a, file, 44); put (a, windows, 72); a.removeFromLeft (8); put (a, startB, 62); put (a, playB, 58); put (a, mode, 66); put (a, recB, 80); put (a, step, 86); a.removeFromLeft (8); put (a, bpm, 92); put (a, lpb, 102); put (a, quant, 74); put (a, chordB, 52); put (a, follow, 58); put (a, click, 48); put (a, undoB, 50); a.removeFromLeft (8); put (a, commandsB, 84); meter = a.removeFromRight (std::min (150, std::max (0, a.getWidth() - 130))); logo = a;
     put (b, pat, 88); put (b, lines, 82); put (b, addPat, 74); put (b, dupPat, 82); put (b, delPat, 66); b.removeFromLeft (8); codeB.setBounds (b.removeFromRight (64)); b.removeFromRight (8); offB.setBounds (b.removeFromRight (92)); b.removeFromRight (4); oct.setBounds (b.removeFromRight (84)); b.removeFromRight (8);
-    b.removeFromLeft (38); chain.setBounds (b.removeFromLeft (std::max (90, b.getWidth() / 5))); b.removeFromLeft (6); allPat.setBounds (b.removeFromRight (34)); b.removeFromRight (4); song.setBounds (b);
+    b.removeFromLeft (38); chain.setBounds (b.removeFromLeft (std::max (90, b.getWidth() / 5))); b.removeFromLeft (6); allPat.setBounds (b.removeFromRight (34)); b.removeFromRight (4); song.setBounds (b.withTop (songTop));
     status = r.removeFromBottom (20); code.setVisible (coding); for (auto* c : std::initializer_list<juce::Component*> { &view, &steps, &lanes }) c->setVisible (! coding && ! mixing); mixer.setVisible (! coding && mixing); for (auto& t : tabs) t.setVisible (! coding);
     channel.setVisible (! coding && tab == tChannel); sampler.setVisible (! coding && tab == tSound); rack.setVisible (! coding && tab == tEffects); browser.setVisible (! coding && tab == tFiles); lfo.setVisible (! coding && tab == tLfo);
     if (coding) { code.setBounds (r); panel = {}; return; }
@@ -1477,7 +1497,7 @@ void Editor::resized()
 }
 void Editor::paint (juce::Graphics& g)
 {
-    g.fillAll (col::bg); g.setColour (col::panel); g.fillRect (0, 0, getWidth(), 74); g.fillRect (panel.withTrimmedLeft (5)); g.fillRect (status); g.setColour (sizing ? col::play : juce::Colours::black); g.fillRect (panel.withWidth (3));
+    g.fillAll (col::bg); g.setColour (col::panel); g.fillRect (0, 0, getWidth(), 74 + SongBar::timesH); g.fillRect (panel.withTrimmedLeft (5)); g.fillRect (status); g.setColour (sizing ? col::play : juce::Colours::black); g.fillRect (panel.withWidth (3));
     g.setFont (sans (13)); g.setColour (col::dim); g.drawText ("song", chain.getX() - 38, chain.getY(), 34, chain.getHeight(), juce::Justification::centredRight);
     { // the name: twin, two lanes, lane
         auto f = sans (19, true); g.setFont (f); const int a = juce::roundToInt (juce::GlyphArrangement::getStringWidth (f, "twin")), b = juce::roundToInt (juce::GlyphArrangement::getStringWidth (f, "lane")), y = logo.getY(), h = logo.getHeight(), x = logo.getCentreX() - (a + b + 20) / 2; // three stripes: the notes, the code and the audio
@@ -1503,7 +1523,7 @@ void Editor::paint (juce::Graphics& g)
 void Editor::refresh()
 {
     auto& e = p.engine; auto on = [] (Btn& b, bool v) { b.setToggleState (v, juce::dontSendNotification); };
-    on (recB, e.recording); on (follow, p.ui.follow); on (quant, e.quantise); on (chordB, p.ui.chord); on (click, e.metronome); on (mode, e.songMode); mode.setButtonText (e.songMode ? "Song" : "Pattern"); on (codeB, coding); { const auto n = SongBar::targets (p).size(); dupPat.setButtonText (n > 1 ? "Duplicate " + String (n) : String ("Duplicate")); delPat.setButtonText (n > 1 ? "Delete " + String (n) : String ("Delete")); }
+    on (recB, e.recording); on (follow, p.ui.follow); on (quant, e.quantise); on (chordB, p.ui.chord); on (click, e.metronome); on (mode, e.songMode); mode.setButtonText (e.songMode ? "Song" : "Pattern"); on (codeB, coding); { const auto n = SongBar::blocks (p); dupPat.setButtonText (n > 1 ? "Duplicate " + String (n) : String ("Duplicate")); delPat.setButtonText (n > 1 ? "Delete " + String (n) : String ("Delete")); }
     bpm.set (p.song().bpm); lpb.set (p.song().lpb); pat.hi = (double) p.song().patterns.size(); pat.set (p.patternIndex() + 1); lines.set (p.pattern().lines); oct.set (p.ui.octave); step.set (p.ui.step); if (! chain.hasKeyboardFocus (true)) chain.setText (chainText(), false);
     for (int i = 0; i < 5; ++i) on (tabs[(size_t) i], tab == i);
     for (auto& c : p.ui.groupCurve) if (c >= 0 && ! p.keyInfo (0, c).exists) { c = -1; view.resized(); }

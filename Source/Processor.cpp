@@ -704,7 +704,7 @@ void Processor::commitTakes()
                 p->tracks[(size_t) k->track].overlay (c);
                 s.patterns[(size_t) k->pattern] = p;
             });
-            if (const auto& tr = model.tracks[(size_t) k->track]; tr.recordsNotes()) findNotes ({ d }, -1);
+            if (const auto& tr = model.tracks[(size_t) k->track]; tr.recordsNotes()) findNotes ({ d }, -1, tr.synth.on ? tr.synth.inst : -1); // the guitar synth's notes are for its own patch
         }
         k->state = Take::idle;
     }
@@ -712,11 +712,11 @@ void Processor::commitTakes()
 
 void Processor::recordGuitar (int t, bool on) { edit ([=] (Song& s) { auto& x = s.tracks[(size_t) t]; x.recordNotes = on; if (on) { x.recordOwnOutput = x.recordCode = false; x.audio = true; } }); setArmed (t, on); }
 // The audio goes in at once, and its notes follow as soon as they have been found.
-bool Processor::findNotes (std::vector<SamplePtr> sounds, int inst)
+bool Processor::findNotes (std::vector<SamplePtr> sounds, int inst, int patch)
 {
     const auto mercy = GuitarEar::findMercy (plugins.known()); auto say = [this] (const juce::String& s) { earSays = s; earSaid = juce::Time::getMillisecondCounter(); sendChangeMessage(); };
     if (mercy == juce::File()) { say ("To find the notes of a guitar, Twinlane needs the plug-in Mercy Suite"); return false; }
-    for (auto& s : sounds) { HeardTake t; t.sound = s; t.inst = inst >= 0 ? inst : engine.currentInst.load(); t.asked = inst >= 0; ear.listen (std::move (t), mercy); }
+    for (auto& s : sounds) { HeardTake t; t.sound = s; t.inst = inst >= 0 ? inst : patch >= 0 ? patch : engine.currentInst.load(); t.asked = inst >= 0; ear.listen (std::move (t), mercy); }
     sendChangeMessage(); return true;
 }
 void Processor::writeNotes()

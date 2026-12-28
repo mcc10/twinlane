@@ -15,6 +15,10 @@ static double followTime (float v) { return 0.01 * std::pow (100.0, (double) v);
 static String signedInt (int v) { return (v > 0 ? "+" : "") + String (v); }
 static String octText (float v) { return signedInt (stepOf (v, 7) - 3); }
 static String semiText (float v) { return signedInt (stepOf (v, 25) - 12); }
+struct Ratio { const char* name; double by; }; static const Ratio& pllRatio (float v) { static const Ratio r[] = { { "1/4", 0.25 }, { "1/3", 1.0 / 3 }, { "1/2", 0.5 }, { "2/3", 2.0 / 3 }, { "3/4", 0.75 }, { "1", 1 }, { "5/4", 1.25 }, { "4/3", 4.0 / 3 }, { "3/2", 1.5 }, { "2", 2 }, { "3", 3 }, { "4", 4 }, { "5", 5 }, { "8", 8 } }; return r[stepOf (v, 14)]; }
+static double pllSpeed (float v) { return 0.5 * std::pow (200.0, (double) v); }
+static double pllDamp (float v) { return 0.1 * std::pow (20.0, (double) v); }
+static double pllRange (float v) { return 0.05 * std::pow (60.0, (double) v); }
 static String onOff (float v) { return v >= 0.5f ? "On" : "Off"; }
 
 const ModSpec& modSpec (int type)
@@ -34,6 +38,8 @@ const ModSpec& modSpec (int type)
         { "Env", "attack, decay, sustain, release", { { "Attack", 0.05f, [] (float v) { return secs (envTime (v)); } }, { "Decay", 0.35f, [] (float v) { return secs (envTime (v)); } }, { "Sustain", 0.7f, pct }, { "Release", 0.3f, [] (float v) { return secs (envTime (v)); } }, { "Velocity", 0, pct } }, { "Gate" }, { "Out" } },
         { "LFO", "slow movement", { { "Rate", 0.5f, [] (float v) { const double f = lfoHz (v); return String (f, f < 1 ? 2 : 1) + " Hz"; } }, { "Shape", 0, [] (float v) { return String (std::array { "Sine", "Triangle", "Ramp", "Square", "Random" }[(size_t) stepOf (v, 5)]); }, 5 }, { "Clock", 0, [] (float v) { return String (v < 0.5f ? "Free" : "Lane"); }, 2 }, { "Retrig", 0, onOff, 2 } }, { "Rate" }, { "Out", "0 to 1" } },
         { "VCA", "volume, opened by a signal", { { "Level", 0, pct } }, { "In", "CV" }, { "Out" } },
+        { "PLL", "an oscillator that chases a sound", { { "Wave", 0.625f, [] (float v) { return String (std::array { "Sine", "Triangle", "Saw", "Square" }[(size_t) stepOf (v, 4)]); }, 4 }, { "Ratio", 5.5f / 14, [] (float v) { return String (pllRatio (v).name); }, 14 }, { "Speed", 0.7f, [] (float v) { const double f = pllSpeed (v); return String (f, f < 10 ? 2 : 1) + " Hz"; } },
+                  { "Damping", 0.72f, [] (float v) { return String (pllDamp (v), 2); } }, { "Range", 0.73f, [] (float v) { return String (pllRange (v), 2) + " oct"; } }, { "Detector", 0.75f, [] (float v) { return String (v < 0.5f ? "XOR" : "Edge"); }, 2 } }, { "In", "Pitch", "FM", "Speed" }, { "Out", "Lock", "Pitch", "Error" } },
     }};
     return specs[(size_t) juce::jlimit (0, kModTypes - 1, type)];
 }
@@ -64,7 +70,8 @@ std::shared_ptr<const SynthPlan> makePlan (InstPtr inst)
     std::array<bool, kMaxModules> wanted {}; std::vector<int> open;
     for (auto& m : patch.modules) if (m.type == mOut) { wanted[(size_t) m.id] = true; open.push_back (m.id); }
     while (! open.empty()) { const int id = open.back(); open.pop_back(); for (auto& input : p->in[(size_t) id]) for (auto& w : input) if (w.mod >= 0 && ! wanted[(size_t) w.mod]) { wanted[(size_t) w.mod] = true; open.push_back (w.mod); } }
-    std::array<bool, kMaxModules> done {}; size_t left = 0; for (auto& m : patch.modules) left += wanted[(size_t) m.id];
+    // Keys always runs, and first: it is what gives the note its pitch, cabled or not.
+    std::array<bool, kMaxModules> done {}; size_t left = 0; for (size_t i = 0; i < patch.modules.size(); ++i) if (const auto& m = patch.modules[i]; m.type == mKeys) { wanted[(size_t) m.id] = false; done[(size_t) m.id] = true; p->order.push_back ((int) i); } for (auto& m : patch.modules) left += wanted[(size_t) m.id];
     while (left > 0)
     {
         int pick = -1, loop = -1;
@@ -89,7 +96,7 @@ void SynthVoice::prepare (double r)
 }
 void SynthVoice::start (int i, int c, int n, float vel, float glideFrom, juce::int64 when, juce::uint32 seed)
 {
-    active = gate = true; dying = false; inst = i; col = c; note = n; velocity = vel; age = when; octave = glideFrom; fade = 1; held = released = 0; quiet = 0; fresh = true;
+    active = gate = true; dying = standing = false; inst = i; col = c; note = n; velocity = vel; age = when; octave = glideFrom; fade = 1; held = released = 0; quiet = 0; fresh = true;
     for (auto& s : st) s = {};
     std::fill (outs.begin(), outs.end(), 0.0f);
     rng = seed * 2654435761u | 1u; noise(); noise(); dice = noise();
@@ -132,7 +139,7 @@ void SynthVoice::render (const SynthPlan& plan, const SynthKnobs& target, const 
         {
             case mKeys:
             {
-                const float to = (float) (note - 60) / 12, t = 0.6f * v[0] * v[0], from = octave;
+                const float to = standing ? played : (float) (note - 60) / 12, t = 0.6f * v[0] * v[0], from = octave;
                 octave = t <= 0 ? to : to + (octave - to) * std::exp ((float) -n / (t * 0.35f * fr));
                 float *g = buf ((int) id, 1), *ve = buf ((int) id, 2), *ra = buf ((int) id, 3);
                 for (int i = 0; i < n; ++i) { o[i] = (from + (octave - from) * (float) (i + 1) / (float) n) / 4; g[i] = gate ? 1.0f : 0.0f; ve[i] = velocity; ra[i] = dice; }
@@ -247,10 +254,34 @@ void SynthVoice::render (const SynthPlan& plan, const SynthKnobs& target, const 
                 break;
             }
             case mVca: for (int i = 0; i < n; ++i) o[i] = in[0][i] * juce::jlimit (0.0f, 4.0f, v[0] + in[1][i]); break;
+            case mPll:
+            {
+                // p: 0 the place in the reference cycle, 1 in the cycle that is heard, 2 the loop's memory (Hz). f: 0 1 filters, 2 level, 3 the square, 4 detector, 5 error smoothed, 6 lock, 7 last error
+                const double ratio = pllRatio (v[1]).by, damp = pllDamp (v[3]), range = std::exp2 (pllRange (v[4])); const bool edge = v[5] >= 0.5f; const int wave = stepOf (v[0], 4); float *lo = buf ((int) id, 1), *pi2 = buf ((int) id, 2), *er = buf ((int) id, 3);
+                if (begin) { s.f[3] = -1; s.p[2] = 0; } const double fallE = std::exp (-1 / (0.03 * rate));
+                for (int i = 0; i < n; ++i)
+                {
+                    const double centre = 261.6255653 * std::exp2 (on[1] ? juce::jlimit (-10.0, 10.0, 4.0 * in[1][i]) + ext.bend : -0.75), wn = 2 * pi * pllSpeed (juce::jlimit (0.0f, 1.0f, v[2] + in[3][i]));
+                    double hz = juce::jlimit (centre / range, centre * range, centre + s.p[2] + 2 * damp * wn * s.f[5]); hz = juce::jlimit (8.0, rate * 0.2, hz);
+                    // The sound is made into a square: its low part, and whether that is up or down.
+                    const float a = (float) (1 - std::exp (-2 * pi * juce::jlimit (120.0, 5000.0, 1.6 * hz) / rate)); s.f[0] += a * (in[0][i] - s.f[0]); s.f[1] += a * (s.f[0] - s.f[1]); const float x = s.f[1]; s.f[2] = std::max (std::abs (x), (float) (s.f[2] * fallE));
+                    const bool heard = s.f[2] > 0.0008f; const float was = s.f[3]; if (heard) { if (x > 0.15f * s.f[2]) s.f[3] = 1; else if (x < -0.15f * s.f[2]) s.f[3] = -1; }
+                    const double before = s.p[0]; s.p[0] += hz / rate; const bool turned = s.p[0] >= 1; if (turned) s.p[0] -= 1; juce::ignoreUnused (before);
+                    double e = 0; // how far it is behind, in cycles
+                    if (! heard) s.f[4] = 0; else if (edge) { if (was < 0 && s.f[3] > 0) s.f[4] = std::min (1.0f, s.f[4] + 1); if (turned) s.f[4] = std::max (-1.0f, s.f[4] - 1); e = s.f[4]; } else e = ((s.f[3] > 0) != (s.p[0] < 0.5) ? 0.25 : -0.25);
+                    s.f[5] += (float) (1 - std::exp (-8 * wn / rate)) * ((float) e - s.f[5]);
+                    if (heard) s.p[2] = juce::jlimit (centre / range - centre, centre * range - centre, s.p[2] + wn * wn * s.f[5] / rate);
+                    s.f[7] += 0.0006f * ((edge ? std::abs (s.f[5]) * 4 : std::abs (s.f[5]) * 8) - s.f[7]); s.f[6] += 0.002f * ((heard ? juce::jlimit (0.0f, 1.0f, 1.3f - 2 * s.f[7]) : 0.0f) - s.f[6]);
+                    const double dt = std::min (0.45, hz * ratio / rate); double ph = s.p[1] + (on[2] ? 2.0 * in[2][i] : 0.0); ph -= std::floor (ph); float y;
+                    if (wave == 0) y = (float) std::sin (2 * pi * ph); else if (wave == 1) y = (float) (4 * std::abs (ph - 0.5) - 1); else if (wave == 2) y = (float) (2 * ph - 1) - blep (ph, dt); else { double q = ph - 0.5; if (q < 0) q += 1; y = (ph < 0.5 ? 1.0f : -1.0f) + blep (ph, dt) - blep (q, dt); }
+                    s.p[1] += dt; s.p[1] -= std::floor (s.p[1]); o[i] = y; lo[i] = s.f[6]; pi2[i] = (float) (std::log2 (hz / 261.6255653) / 4); er[i] = s.f[5];
+                }
+                break;
+            }
             case mOut:
             {
                 const float g = 1.4f * v[0] * v[0] * (1 - v[2] * (1 - velocity)), gl = g * std::min (1.0f, 2 - 2 * v[1]), gr = g * std::min (1.0f, 2 * v[1]);
-                const float cut = (dying ? 1 / 0.003f : 1 / 0.02f) / fr; const bool ending = dying || (! gate && released > plan.maxRelease);
+                const float cut = (dying ? 1 / 0.003f : 1 / 0.02f) / fr; const bool ending = dying || (! standing && ! gate && released > plan.maxRelease);
                 auto tame = [] (float x) { const float a = std::abs (x); return a <= 1.5f ? x : (x > 0 ? 1.0f : -1.0f) * (1.5f + std::tanh (a - 1.5f)); };
                 for (int i = 0; i < n; ++i)
                 {
@@ -266,7 +297,7 @@ void SynthVoice::render (const SynthPlan& plan, const SynthKnobs& target, const 
     if (! gate) released += n / rate; else held += n / rate;
     quiet = peak < 3.0e-5f ? quiet + n : 0;
     // A note ends when it has faded, when the patch's longest release is over, or when nothing is patched to Out.
-    if (fade <= 0 || (! gate && quiet > 0.05 * rate)) active = false;
+    if (fade <= 0 || (! standing && ! gate && quiet > 0.05 * rate)) active = false;
 }
 
 // ---------------------------------------------------------------- presets
@@ -287,7 +318,7 @@ float shp (int s) { return step (s, 5); }
 
 const juce::StringArray& synthPresetNames()
 {
-    static const juce::StringArray n { "All-purpose", "Bass", "Reese", "Pad", "Pluck", "Lead", "FM bell", "Plucked string", "Kick", "Snare", "Hat", "Guitar filter", "Guitar ring", "Empty" };
+    static const juce::StringArray n { "All-purpose", "Bass", "Reese", "Pad", "Pluck", "Lead", "FM bell", "Plucked string", "Kick", "Snare", "Hat", "Guitar filter", "Guitar ring", "Empty", "Guitar lead", "Guitar sub", "Guitar harmony", "Guitar growl", "Guitar slide", "Guitar pad" };
     return n;
 }
 
@@ -340,6 +371,19 @@ InstPtr makeSynth (int preset)
             b.wire (in, rg, 0); b.wire (os, rg, 1); b.wire (in, mx, 0); b.wire (rg, mx, 1); b.wire (mx, v, 0); b.wire (e, v, 1); b.wire (v, o, 0); break;
         }
         case 13: b.add (mKeys); b.add (mOut); break;
+        // Played by a guitar. The first four hear its sound: oscillators that lock on to it, opened by how loud it is.
+        case 14: case 15: case 16: case 17:
+        {
+            enum { q4 = 0, half = 2, one = 5, fifth = 8, two = 9 }; auto ratio = [] (int k) { return step (k, 14); }; const bool wild = preset == 17;
+            const int k = b.add (mKeys, { { 1, 1 } }), in = b.add (mAudioIn, { { 0, 0.7f }, { 1, 0.5f } }), a = b.add (mPll, { { 0, step (preset == 15 ? 3 : 2, 4) }, { 1, ratio (preset == 15 ? half : wild ? fifth : one) }, { 2, wild ? 0.42f : 0.72f }, { 3, wild ? 0.2f : 0.75f }, { 4, wild ? 0.95f : 0.4f }, { 5, wild ? 0.25f : 0.75f } }),
+                      c = b.add (mPll, { { 0, step (3, 4) }, { 1, ratio (preset == 15 ? (int) q4 : preset == 16 ? (int) fifth : half) }, { 2, wild ? 0.3f : 0.72f }, { 3, wild ? 0.1f : 0.75f }, { 4, wild ? 0.95f : 0.4f } }), mx = b.add (mMixer, { { 0, 0.55f }, { 1, preset == 14 ? 0.3f : 0.45f }, { 2, preset == 16 ? 0.35f : 0 }, { 3, 0 } }),
+                      f = b.add (mFilter, { { 1, preset == 15 ? 0.3f : wild ? 0.5f : 0.45f }, { 2, wild ? 0.5f : 0.3f }, { 3, 0.2f }, { 4, 0.2f } }), v = b.add (mVca), o = b.add (mOut, { { 0, 0.62f }, { 2, 0 } });
+            b.wire (in, a, 0); b.wire (in, c, 0); if (! wild) { b.wire (k, a, 1); b.wire (k, c, 1); } b.wire (a, mx, 0); b.wire (c, mx, 1); if (preset == 16) { const int d = b.add (mPll, { { 0, step (2, 4) }, { 1, ratio (two) }, { 2, 0.72f }, { 3, 0.75f }, { 4, 0.4f } }); b.wire (in, d, 0); b.wire (k, d, 1); b.wire (d, mx, 2); }
+            b.wire (mx, f, 0); b.wire (in, f, 1, preset == 15 ? 0.2f : 0.35f, 1); b.wire (f, v, 0); b.wire (in, v, 1, 1, 1); b.wire (v, o, 0); break;
+        }
+        // The last two only take the notes from it, so they play the same from the grid.
+        case 18: classic ({ { 0, shp (saw) } }, { { 0, shp (square) }, { 1, oct (-1) }, { 3, 0.54f } }, { { 0, 0.5f }, { 1, 0.4f }, { 2, 0 }, { 3, 0 } }, { { 1, 0.42f }, { 2, 0.45f }, { 3, 0.3f }, { 4, 0.4f } }, { { 0, 0.05f }, { 1, 0.4f }, { 2, 0.3f }, { 3, 0.3f } }, 0.3f, { { 0, 0.04f }, { 1, 0.5f }, { 2, 0.8f }, { 3, 0.25f } }, { { 0, 0.72f } }, 0, 0, { { 0, 0.32f }, { 1, 1 } }, 0.55f); break;
+        case 19: classic ({ { 0, shp (super) }, { 4, 0.5f } }, { { 0, shp (super) }, { 1, oct (-1) }, { 4, 0.4f } }, { { 0, 0.5f }, { 1, 0.4f }, { 2, 0.02f }, { 3, 0 } }, { { 1, 0.5f }, { 2, 0.2f } }, { { 0, 0.4f }, { 1, 0.6f }, { 2, 0.6f }, { 3, 0.5f } }, 0.15f, { { 0, 0.3f }, { 1, 0.5f }, { 2, 0.9f }, { 3, 0.5f } }, { { 0, 0.28f } }, 0.06f, 0, { { 1, 1 } }, 0.6f); break;
         default: preset = 0; classic ({ { 0, shp (saw) } }, { { 0, shp (square) }, { 1, oct (-1) }, { 3, 0.56f } }, { { 0, 0.55f }, { 1, 0.4f }, { 2, 0 }, { 3, 0 } }, { { 1, 0.5f }, { 2, 0.25f }, { 4, 0.4f } }, { { 0, 0 }, { 1, 0.42f }, { 2, 0.2f }, { 3, 0.35f } }, 0.25f, { { 0, 0.05f }, { 1, 0.4f }, { 2, 0.75f }, { 3, 0.3f } }, { { 0, 0.68f } }, 0, 0, {}, 0.6f); break;
     }
     // Keys first and Out last, whatever order the patch was built in.

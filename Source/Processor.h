@@ -25,7 +25,7 @@ public:
     // ---- song editing (message thread) ----
     const tl::Song& song() const { return model; }
     void edit (const std::function<void (tl::Song&)>&, bool undoable = true); void removeColumn (int track, int column, bool undoable), tidyColumns(); std::array<tl::ColumnCount, tl::kTracks> hadNotes {}; std::array<std::array<bool, tl::kCols>, tl::kTracks> emptied {}; const void* tidied = nullptr; int tidiedSong = -1; std::pair<int, int> wiped { -1, -1 }; /* columns whose last note went close by themselves */
-    void recordGuitar (int track, bool on); bool findNotes (std::vector<tl::SamplePtr>, int inst); int listening() const { return ear.waiting(); } juce::String earSays; juce::uint32 earSaid = 0; // the notes of a recorded guitar, into the grid beside it. False: it needs Mercy Suite
+    void recordGuitar (int track, bool on); bool findNotes (std::vector<tl::SamplePtr>, int inst, int patch = -1); int listening() const { return ear.waiting(); } juce::String earSays; juce::uint32 earSaid = 0; // the notes of a recorded guitar, into the grid beside it. False: it needs Mercy Suite
     void editPattern (const std::function<void (tl::Pattern&)>&, bool undoable = true);
     void editTrack (int track, const std::function<void (tl::PatternTrack&, int lines)>&, bool undoable = true);
     void editInstrument (int index, const std::function<void (tl::Instrument&)>&, bool undoable = true);
@@ -45,7 +45,7 @@ public:
     void setParam (int track, int key, float value);
     float getParam (int track, int key) const;
     struct KeyInfo { bool exists; juce::String name; float reset; };
-    KeyInfo keyInfo (int track, int key) const; double pointNow (int key) const; /* where automation and the LFOs have a sample's start, end or loop just now; less than 0: where it was put */ enum { pntStart, pntEnd, pntBoth, pntLoopStart, pntLoopEnd, pntLoop }; bool pointsMoved (int lfo, int inst, int pad, int what) const; void movePoints (int lfo, int inst, int pad, int what); std::function<void()> openLfo; bool shown (int busKey, float& now) const; bool lfoAt (int track, int key, float& now) const; // does an LFO drive it, and where has it put it
+    KeyInfo keyInfo (int track, int key) const; double pointNow (int key) const; /* where automation and the LFOs have a sample's start, end or loop just now; less than 0: where it was put */ enum { pntStart, pntEnd, pntBoth, pntLoopStart, pntLoopEnd, pntLoop }; bool pointsMoved (int lfo, int inst, int pad, int what) const; void movePoints (int lfo, int inst, int pad, int what); std::function<void()> openLfo, openSound; bool shown (int busKey, float& now) const; bool lfoAt (int track, int key, float& now) const; // does an LFO drive it, and where has it put it
     juce::String keyText (int key, float value) const;
     int  addEffect (int track, int chain, int type, int at = -1, bool undoable = true); // returns the slot id
     void removeEffect (int id);

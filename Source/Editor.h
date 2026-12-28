@@ -106,10 +106,13 @@ private:
     int clipAt (int t, double line) const;
     // Clips on the twinlanes (ClipView.cpp)
     enum Grip { gMove, gStart, gEnd, gStretch, gFadeIn, gFadeOut, gBand }; struct Placed { int track; tl::Clip clip; };
+    std::set<int> everyOn; int everyTrack = -1; void keepEverywhere (int track) { everyOn = clipsOn; everyTrack = track; }
     std::set<int> clipsOn; bool twinFocus = false, dragCopy = false, dragMoved = false, dropOnUp = false; int grip = gMove, aloneOnUp = 0; std::vector<Placed> held, shown, board; double boardLines = 0, boardSpeed = 1; int boardFrom = 0; juce::Point<int> bandTo; // held: as they were when the mouse went down; shown: as they are now; board: the clipboard
     void drawClips (juce::Graphics&, int t, Lay); bool clipDown (const juce::MouseEvent&, int t, double at); void clipDrag (const juce::MouseEvent&); void clipUp(); int gripAt (juce::Point<int>, int t, int& index) const;
     std::vector<Placed> chosen() const; void put (const std::vector<Placed>&, const std::set<int>& away); bool clipKey (int code, juce::ModifierKeys); void addTimeItems (juce::PopupMenu&, int t); void copyClips(), pasteClips (double at), nudgeClips (double lines, int tracks), splitClips (double at);
 public:
+    // Everything on one twinlane in all patterns is chosen: what is done to it is done in all of them. Any other choice ends that.
+    bool everywhere() const { return everyTrack >= 0 && ! clipsOn.empty() && clipsOn == everyOn; } int everywhereOn() const { return everywhere() ? everyTrack : -1; } void chooseEverywhere (int track);
     std::vector<Placed> chosenClips() const { return chosen(); } void changeChosen (const std::function<void (tl::Clip&, int track)>&, bool undoable = true); void doubleClips(), dropClips(), clipMenu (int t, double line), timeMenu (int t); void mouseMove (const juce::MouseEvent&) override;
 private:
     void scrollBarMoved (juce::ScrollBar*, double v) override { scrollX = (int) v; repaint(); }
@@ -338,6 +341,7 @@ private:
     void keyboardMenu();
     Processor& p; PatternView& view; std::array<Knob, tl::kParams> knobs; Knob level, codeLevel; juce::TextEditor name;
     Btn twinTime { "" }, twinShift { "Shifts with track", col::audio }; Btn clock { "" }, sync { "Restart with master" }, mute { "Mute", col::rec }, solo { "Solo" }, arm { "Rec: twinlane", col::rec }, src { "Rec: input", col::rec }, both { "Rec: in+notes", col::rec }, mon { "Hear input" }, toNotes { "Rec: notes", col::rec }, keyb { "" }, trig { "Play: notes", col::inst }, twin { "Play: twinlane", col::audio }, stay { "Stay", col::audio }, wrap { "Wrap", col::audio }, send { "Send", col::audio }, to { "" };
+    Btn gs { "Guitar synth", col::inst }, gsBypass { "Bypass", col::rec }, gsNotes { "" }, gsPatch { "" }; Knob sense; void synthMenu(), synthOn (bool);
     std::vector<std::pair<juce::String, int>> labels; juce::Component inner; juce::Viewport port;
 };
 
@@ -356,10 +360,10 @@ private:
 class LaneBar : public juce::Component
 {
 public:
-    explicit LaneBar (Processor&); void paint (juce::Graphics&) override; void resized() override; void refresh();
+    LaneBar (Processor&, PatternView&); void paint (juce::Graphics&) override; void resized() override; void refresh();
 private:
     void sendMenu (bool audio), send (bool audio, int pattern, int track), clear (bool audio), say (const juce::String&);
-    Processor& p; Btn notes { "Send notes to..." }, noNotes { "Clear grid" }, audio { "Send audio to..." }, noAudio { "Clear twinlane" }; juce::Rectangle<int> name;
+    Processor& p; Btn notes { "Send notes to..." }, noNotes { "Clear grid" }, audio { "Send audio to..." }, noAudio { "Clear twinlane" }, every { "Select audio in all", col::audio }, noEvery { "Clear audio in all" }; PatternView& view; juce::Rectangle<int> name;
 };
 class ClipView : public juce::Component
 {
@@ -405,14 +409,17 @@ juce::DocumentWindow* openWindow (Processor&, int which); // see windowNames()
 const juce::StringArray& windowNames(); void closeWindows (Processor&); bool windowIsOpen (Processor&, int which);
 
 // The song as blocks: pick one or many, then duplicate, delete or move them.
-class SongBar : public juce::Component
+class SongBar : public juce::Component, public juce::TooltipClient
 {
 public:
     SongBar (Processor&, bool wrap); void paint (juce::Graphics&) override; void resized() override; void refresh(); int height() const;
     void mouseDown (const juce::MouseEvent&) override; void mouseDrag (const juce::MouseEvent&) override; void mouseWheelMove (const juce::MouseEvent&, const juce::MouseWheelDetails&) override;
-    static std::vector<int> targets (Processor&); static void go (Processor&, int block); static void step (Processor&, int by, bool extend); static void duplicate (Processor&, bool fresh); static void erase (Processor&); static void move (Processor&, int by);
+    static std::vector<int> targets (Processor&); static void go (Processor&, int block); static void step (Processor&, int by, bool extend); static void duplicate (Processor&, bool fresh); static void erase (Processor&); static void move (Processor&, int by); static void repeat (Processor&, int times, bool undoable = true); static int blocks (Processor&);
+    void mouseMove (const juce::MouseEvent&) override; void mouseExit (const juce::MouseEvent&) override { over = -1; repaint(); } void mouseUp (const juce::MouseEvent&) override; juce::String getTooltip() override;
+    static constexpr int timesH = 14; // the row of numbers on top
 private:
-    static constexpr int rowH = 30; int cellW() const { return wrap ? 38 : 26; } int perRow() const, room() const; void scroll (int by); juce::Rectangle<int> cell (int i) const; int blockAt (juce::Point<int>) const; void range (int to); void menu();
+    bool onTimes (int block, juce::Point<int> q) const { return cell (block).removeFromTop (timesH).contains (q); } void timesMenu (int block), pickForTimes (int block); int over = -1, timing = -1, timesFrom = 1; bool timesMoved = false;
+    static constexpr int rowH = 44; int cellW() const { return wrap ? 38 : 26; } int perRow() const, room() const; void scroll (int by); juce::Rectangle<int> cell (int i) const; int blockAt (juce::Point<int>) const; void range (int to); void menu();
     Processor& p; bool wrap, looked = false; int left = 0, drag = -1, seen = -1; Btn less { "<" }, more { ">" };
 };
 struct SongPanel : juce::Component, juce::ChangeListener

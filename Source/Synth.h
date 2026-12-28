@@ -32,7 +32,7 @@ using SynthKnobs = std::array<std::array<float, 6>, kMaxModules>; // by module i
 
 struct SynthVoice
 {
-    bool active = false, gate = false, dying = false;
+    bool active = false, gate = false, dying = false, standing = false; float played = 0; // standing: it is played by a guitar and stays until it is told to go; played: the pitch, in octaves from middle C
     int col = -1, note = 60, inst = -1; juce::int64 age = 0;
     float velocity = 1, heldBend = 1000, heldGain = 1, was = 1; // for the commands of the steps: see Engine::letGoOf. 1000: not let go
 
