@@ -9,9 +9,9 @@ RackView::RackView (Processor& pr, std::function<void (int)> a) : p (pr), automa
 {
     for (int c = 0; c < kPaths + kReturns; ++c)
     {
-        auto* b = tabs.add (new Btn (chainName (c), c < kPaths ? col::fx : col::inst)); addAndMakeVisible (b);
+        auto* b = tabs.add (new Btn (c == 0 ? String ("Sound") : chainName (c), c < kPaths ? col::fx : col::inst)); addAndMakeVisible (b);
         b->onClick = [this, c] { p.ui.master = false; sel = c; refresh(); resized(); p.sendChangeMessage(); };
-        b->setTooltip (c == 0 ? "This track's own chain" : c < kPaths ? "A parallel chain inside this track. A Send feeds it; it joins back at a Return, or at the end" : "Shared by every track. Any Send can feed it");
+        b->setTooltip (c == 0 ? "Effects on the sound of this track. Effects on its notes (MIDI) are under Notes" : c < kPaths ? "A parallel chain inside this track. A Send feeds it; it joins back at a Return, or at the end" : "Shared by every track. Any Send can feed it");
     }
     addAndMakeVisible (notesTab); notesTab.setTooltip ("What happens to this track's notes before its instrument plays them: transpose, scales, chords, arps, echoes. For the grid and for the keys"); notesTab.onClick = [this] { p.ui.master = false; sel = kNoteChain; refresh(); resized(); p.sendChangeMessage(); };
     addChildComponent (write); write.setTooltip ("Puts what these effects play into this pattern as plain notes, and turns them off. Undo brings everything back"); write.onClick = [this] { writeNotes(); };
@@ -72,9 +72,10 @@ void RackView::refresh()
 {
     repaint (who);
     const int grp = p.song().tracks[(size_t) p.ui.track].group; if (p.ui.master) sel = kMasterChain; else if (isPad()) { const int slot = (sel - kPadChain) / 64; const auto& is = p.song().instruments; if (slot >= (int) is.size() || ! is[(size_t) slot] || ! is[(size_t) slot]->rack) sel = 0; } else if (sel >= kGroupChain) { sel = grp < 0 || sel == kMasterChain ? 0 : kGroupChain + grp; } tabs[kGroupChain]->setVisible (grp >= 0);
+    if (finder != nullptr && findFor != p.ui.track * 10000 + sel) finder.reset(); // it lists what suits one chain, so it goes when another is opened
     String now; now << p.ui.track << "/" << sel << ":"; for (auto& x : chain()) { now << x.id << "." << x.type << " "; if (x.plugin) for (auto& k : x.plugin->knobs) now << k.id << ","; }
     if (sel >= kPaths) now = now.fromFirstOccurrenceOf ("/", false, false); // returns are the same from every track
-    for (int c = 0; c < tabs.size(); ++c) { if (c == kGroupChain && grp < 0) continue; const int real = c == kGroupChain ? kGroupChain + grp : c == kGroupChain + 1 ? (int) kMasterChain : c; tabs[c]->setToggleState (real == sel, juce::dontSendNotification); const auto n = p.song().chain (p.ui.track, real).size(); tabs[c]->setButtonText ((c == kGroupChain ? p.song().groups[(size_t) grp].name : chainName (real)) + (n > 0 ? " *" : "")); }
+    for (int c = 0; c < tabs.size(); ++c) { if (c == kGroupChain && grp < 0) continue; const int real = c == kGroupChain ? kGroupChain + grp : c == kGroupChain + 1 ? (int) kMasterChain : c; tabs[c]->setToggleState (real == sel, juce::dontSendNotification); const auto n = p.song().chain (p.ui.track, real).size(); tabs[c]->setButtonText ((c == kGroupChain ? p.song().groups[(size_t) grp].name : real == 0 ? String ("Sound") : chainName (real)) + (n > 0 ? " *" : "")); }
     { const auto n = p.song().chain (p.ui.track, kNoteChain).size(); notesTab.setToggleState (isNotes(), juce::dontSendNotification); notesTab.setButtonText (n > 0 ? "Notes *" : "Notes"); write.setEnabled (isNotes() && notesChanged (p.song().tracks[(size_t) p.ui.track])); write.setVisible (isNotes()); }
     mute.setVisible (hasLevel()); level.setVisible (hasLevel());
     if (hasLevel()) { auto& s = const_cast<Song&> (p.song()); mute.setToggleState (busMute (s), juce::dontSendNotification); if (! level.held) { float x = busLevel (s); const bool moved = p.shown (busKey(), x); level.set (x, moved); } }
@@ -364,7 +365,7 @@ struct RackView::Finder : juce::Component, juce::ListBoxModel, juce::KeyListener
     void paint (juce::Graphics& g) override { g.fillAll (col::panel); } void resized() override { auto a = getLocalBounds(); auto t = a.removeFromTop (32); shut.setBounds (t.removeFromRight (64)); t.removeFromRight (4); find.setBounds (t); a.removeFromTop (5); list.setBounds (a); if (std::exchange (fresh, false)) list.setVerticalPosition (0); } bool fresh = true;
     RackView& r; juce::TextEditor find; juce::ListBox list; Btn shut { "Close" }; std::vector<Item> all, items;
 };
-void RackView::addMenu() { if (finder != nullptr) { finder.reset(); return; } auto f = std::make_unique<Finder> (*this); auto* q = f.get(); finder = std::move (f); addAndMakeVisible (*finder); resized(); q->find.grabKeyboardFocus(); }
+void RackView::addMenu() { if (finder != nullptr) { finder.reset(); return; } auto f = std::make_unique<Finder> (*this); auto* q = f.get(); finder = std::move (f); findFor = p.ui.track * 10000 + sel; addAndMakeVisible (*finder); resized(); q->find.grabKeyboardFocus(); }
 void RackView::stack (int which) { p.edit ([&] (Song& s) { readyStack (s, p.ui.track, which); }); }
 void RackView::loadCab (int id)
 {

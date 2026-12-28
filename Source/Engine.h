@@ -152,7 +152,7 @@ public:
     // The last second or so of the master channel, for the scopes. One writer, any number of readers.
     static constexpr int kTap = 1 << 16; std::array<std::array<std::atomic<float>, kTap>, 2> tap {}; std::atomic<juce::int64> tapped { 0 };
     void dropCode();                                   // message thread: frees a server the audio thread has let go
-    std::array<std::array<std::atomic<float>, kParams>, kTracks> live {}; std::array<std::atomic<float>, kTracks> heard {}; // heard: the note that the guitar synth hears, as a MIDI number, 0 for none
+    std::array<std::array<std::atomic<float>, kParams>, kTracks> live {}; std::array<std::atomic<float>, kTracks> heard {}, guitarLevel {}, guitarLock {}, played {}; /* played: the note that the guitar plays as a keyboard */ // guitarLevel: the loudest since it was last read. guitarLock: how well its PLLs hold on, 0 to 1. heard: the note that the guitar synth hears, as a MIDI number, 0 for none
 
     bool popNote (NoteEvent&);
     bool popCc (CcEvent&);
@@ -199,7 +199,7 @@ private:
         double twin = 0, twinc = 0;           // the twinlane's, which is the same unless it has its own
         juce::uint32 pass = 0;
         std::array<Event, 512> events; int numEvents = 0;
-        std::array<Voice, 20> voices; std::vector<SynthVoice> synths { 8 }; SynthVoice guitar; PitchEar ear; float wet = 0, dry = 1; /* the guitar synth, what plays it, and how loud it and the clean guitar are now */ std::array<Shape, 8> shapes; std::array<LibVoice, 24> libs; bool libHere = false; float lastPitch = 0; bool everPlayed = false;
+        std::array<Voice, 20> voices; std::vector<SynthVoice> synths { 8 }; SynthVoice guitar; PitchEar ear, keyEar; bool picking = false; int pickedNote = -1, pickedInst = -1, pickedFor = 0; /* keyEar: for the guitar that plays notes */ float wet = 0, dry = 1; /* the guitar synth, what plays it, and how loud it and the clean guitar are now */ std::array<Shape, 8> shapes; std::array<LibVoice, 24> libs; bool libHere = false; float lastPitch = 0; bool everPlayed = false;
         std::array<Cell, kCols> last;
         StripFilter filter; Space space; bool used = false;
         double from = 0; float sendGain = 0; // position and fader at the start of this segment
@@ -267,7 +267,7 @@ private:
     std::array<TrackState, kTracks> tracks;
     struct Live { int offset, note, velocity, track, inst; bool on; }; std::array<Live, 256> live_; int numLive = 0; // notes played by hand in this segment
     std::array<std::bitset<128>, 9> pedalled; std::array<bool, 9> pedal {}; std::array<std::array<bool, kPads>, kMaxInst> padOn {}; std::array<CodeSource::PadHit, CodeSource::kMaxHits> codeHits; int numCodeHits = 0;
-    void gather (int t, int n, double endsAt); void routePads (int t); int padTurn (int slot, int pad, int layers) { return (int) (turns[(size_t) slot][(size_t) pad]++ % (unsigned) layers); } std::array<std::array<unsigned, kPads>, kMaxInst> turns {}; void hitPad (int t, int offset, int slot, int pad, int vel, const Step&, float from = 0, bool backwards = false, int column = -1, int how = 0); void letGo (int offset, int slot, int pad); void readLive (const juce::MidiBuffer&, int pos, int n);
+    void gather (int t, int n, double endsAt); void routePads (int t); int padTurn (int slot, int pad, int layers) { return (int) (turns[(size_t) slot][(size_t) pad]++ % (unsigned) layers); } std::array<std::array<unsigned, kPads>, kMaxInst> turns {}; void hitPad (int t, int offset, int slot, int pad, int vel, const Step&, float from = 0, bool backwards = false, int column = -1, int how = 0); void letGo (int offset, int slot, int pad); void readLive (const juce::MidiBuffer&, const juce::AudioBuffer<float>&, int pos, int n);
     double free = 0, absLines = 0, inc = 0; // free = lines since the pattern (or loop) began
     juce::int64 clock = 0; juce::uint32 seed = 1;
     std::atomic<int> command { 0 };

@@ -301,7 +301,7 @@ class RackView : public juce::Component
 {
 public:
     RackView (Processor&, std::function<void (int key)> automate);
-    void showGroup() { sel = tl::kGroupChain; } void showTrack() { if (sel >= tl::kGroupChain) sel = 0; } bool isNotes() const { return sel == tl::kNoteChain; } void showChain (int c) { sel = c; } bool isPad() const { return sel >= tl::kPadChain; } bool hasLevel() const { return sel >= tl::kPaths && ! isPad(); } void addMenu();
+    void showGroup() { sel = tl::kGroupChain; } void showTrack() { if (sel >= tl::kGroupChain || isNotes()) sel = 0; } bool isNotes() const { return sel == tl::kNoteChain; } void showChain (int c) { sel = c; } bool isPad() const { return sel >= tl::kPadChain; } bool hasLevel() const { return sel >= tl::kPaths && ! isPad(); } void addMenu();
     void paint (juce::Graphics&) override; void resized() override; void refresh(); void mouseDown (const juce::MouseEvent&) override;
 private:
     juce::Rectangle<int> who;
@@ -327,7 +327,7 @@ private:
     void targetMenu (int id); void loadCab (int id); void stack (int which); int slotAt (int y) const; void nudge (int slot, int by);
     Processor& p; std::function<void (int)> automate; int sel = 0, dropAt = -1; Btn notesTab { "Notes", col::play }, write { "Write into the grid", col::play }; void writeNotes(); juce::String built, laid;
     std::map<int, std::set<int>> resting; Btn bypass { "Bypass all", col::rec }; juce::OwnedArray<Btn> tabs; Btn add { "+ Add effect" }, mute { "Mute", col::rec }; Knob level; int busKey() const { return sel == tl::kMasterChain ? (int) tl::kMasterVolKey : sel >= tl::kGroupChain ? tl::kGroupVolKey + sel - tl::kGroupChain : tl::kReturnVolKey + sel - tl::kPaths; } bool isBus() const { return sel >= tl::kPaths; } float& busLevel (tl::Song&) const; bool& busMute (tl::Song&) const; juce::Viewport port; juce::Component strip; std::vector<std::unique_ptr<Card>> cards;
-    std::unique_ptr<juce::FileChooser> chooser; std::unique_ptr<juce::Component> finder; struct Finder; // the search over everything that can be added
+    std::unique_ptr<juce::FileChooser> chooser; std::unique_ptr<juce::Component> finder; int findFor = 0; struct Finder; // the search over everything that can be added
 };
 
 
@@ -341,7 +341,7 @@ private:
     void keyboardMenu();
     Processor& p; PatternView& view; std::array<Knob, tl::kParams> knobs; Knob level, codeLevel; juce::TextEditor name;
     Btn twinTime { "" }, twinShift { "Shifts with track", col::audio }; Btn clock { "" }, sync { "Restart with master" }, mute { "Mute", col::rec }, solo { "Solo" }, arm { "Rec: twinlane", col::rec }, src { "Rec: input", col::rec }, both { "Rec: in+notes", col::rec }, mon { "Hear input" }, toNotes { "Rec: notes", col::rec }, keyb { "" }, trig { "Play: notes", col::inst }, twin { "Play: twinlane", col::audio }, stay { "Stay", col::audio }, wrap { "Wrap", col::audio }, send { "Send", col::audio }, to { "" };
-    Btn gs { "Guitar synth", col::inst }, gsBypass { "Bypass", col::rec }, gsNotes { "" }, gsPatch { "" }; Knob sense; void synthMenu(), synthOn (bool);
+    Btn gs { "Guitar synth", col::inst }, gsBypass { "Bypass", col::rec }, gsNotes { "" }, gsLive { "Guitar plays notes", col::inst }, gsPlays { "" }, gsPatch { "" }, gsOpen { "Open guitar synth", col::inst }; Knob sense; void playsMenu(), synthMenu(), synthOn (bool);
     std::vector<std::pair<juce::String, int>> labels; juce::Component inner; juce::Viewport port;
 };
 
@@ -403,7 +403,7 @@ private:
     Btn run { "Run  (Ctrl+Enter)", col::code }, stop { "Stop" }, when { "" }, after { "" }, power { "" }, examples { "Examples" }, insts { "Guide" }, loadB { "Load" }, saveB { "Save" }, close { "Back to the grid" }; std::unique_ptr<juce::FileChooser> chooser; void loadMenu(), saveBlock(), loadFile (const juce::File&);
 };
 
-constexpr int helpWindow = 5, scoreWindow = 6, sampleWindow = 7, keysWindow = 8, commandWindow = 9; juce::Component* makeCommandsView (Processor&); juce::Component* makeKeysView(); juce::Component* makeSampleView (Processor&); juce::Component* makeTerminal (Processor&); void editSample (Processor&, int layer = 0); juce::Component* makeScoreView (Processor&); juce::Component* makeHelpView (Processor&); void showHelp (Processor&, const juce::String& word, int language = 0); std::function<void (const juce::String& word, int language)>& helpFromPatch(); /* the windows of patches do not know the program they are in */ juce::StringArray codeNames (Processor&);
+constexpr int helpWindow = 5, scoreWindow = 6, sampleWindow = 7, keysWindow = 8, commandWindow = 9, guitarWindow = 10; juce::Component* makeGuitarView (Processor&); void switchGuitar (Processor&, int track, bool on); juce::Component* makeCommandsView (Processor&); juce::Component* makeKeysView(); juce::Component* makeSampleView (Processor&); juce::Component* makeTerminal (Processor&); void editSample (Processor&, int layer = 0); juce::Component* makeScoreView (Processor&); juce::Component* makeHelpView (Processor&); void showHelp (Processor&, const juce::String& word, int language = 0); std::function<void (const juce::String& word, int language)>& helpFromPatch(); /* the windows of patches do not know the program they are in */ juce::StringArray codeNames (Processor&);
 void showExport (Processor&); std::unique_ptr<juce::DocumentWindow>& exportWindow(); // which tracks and patterns to write as files
 juce::DocumentWindow* openWindow (Processor&, int which); // see windowNames()
 const juce::StringArray& windowNames(); void closeWindows (Processor&); bool windowIsOpen (Processor&, int which);
@@ -416,10 +416,10 @@ public:
     void mouseDown (const juce::MouseEvent&) override; void mouseDrag (const juce::MouseEvent&) override; void mouseWheelMove (const juce::MouseEvent&, const juce::MouseWheelDetails&) override;
     static std::vector<int> targets (Processor&); static void go (Processor&, int block); static void step (Processor&, int by, bool extend); static void duplicate (Processor&, bool fresh); static void erase (Processor&); static void move (Processor&, int by); static void repeat (Processor&, int times, bool undoable = true); static int blocks (Processor&);
     void mouseMove (const juce::MouseEvent&) override; void mouseExit (const juce::MouseEvent&) override { over = -1; repaint(); } void mouseUp (const juce::MouseEvent&) override; juce::String getTooltip() override;
-    static constexpr int timesH = 14; // the row of numbers on top
+    static constexpr int timesH = 22; // the row of numbers on top
 private:
     bool onTimes (int block, juce::Point<int> q) const { return cell (block).removeFromTop (timesH).contains (q); } void timesMenu (int block), pickForTimes (int block); int over = -1, timing = -1, timesFrom = 1; bool timesMoved = false;
-    static constexpr int rowH = 44; int cellW() const { return wrap ? 38 : 26; } int perRow() const, room() const; void scroll (int by); juce::Rectangle<int> cell (int i) const; int blockAt (juce::Point<int>) const; void range (int to); void menu();
+    static constexpr int rowH = 52; int cellW() const { return wrap ? 40 : 34; } int perRow() const, room() const; void scroll (int by); juce::Rectangle<int> cell (int i) const; int blockAt (juce::Point<int>) const; void range (int to); void menu();
     Processor& p; bool wrap, looked = false; int left = 0, drag = -1, seen = -1; Btn less { "<" }, more { ">" };
 };
 struct SongPanel : juce::Component, juce::ChangeListener

@@ -37,7 +37,7 @@ Three colours, each with one job. **Blue** is what is chosen or switched on. **G
 
 The numbered blocks at the top are the song. Drag across them or Shift+click to select several, Ctrl+click to add one.
 
-- **The number above a block** is how many times it plays before the song goes on: 1 is once, 4 is four times. Click it for a list, scroll over it, or drag it up and down. With several blocks chosen, all of them change. While the song plays it counts, such as 2/4. It is the same as writing `2x4` in the song box, and it needs **Song**, not **Pattern**, on.
+- **The box above a block** (x1, x2, x4) is how many times it plays before the song goes on: x1 is once, x4 is four times. Click it for a list, scroll over it, or drag it up and down. With several blocks chosen, all of them change. While the song plays it counts, such as 2/4. It is the same as writing `2x4` in the song box, and it needs **Song**, not **Pattern**, on.
 - **Duplicate** copies the selection right after itself, as new patterns. **Delete** takes it out, along with patterns that nothing else uses. Undo brings them back.
 - With more blocks than fit, use the arrows at the ends or the mouse wheel. **All** opens the whole song at once.
 - Right-click for **Repeat** (the same patterns again, so a change to one changes both), moving and changing.
@@ -546,9 +546,22 @@ With **> in+notes** on a track's header (or **Rec: in+notes** on the Channel tab
 - **Notes from a recording you already have:** right-click it in the twinlane > **Write its notes in the grid (guitar)**.
 - To hear only the guitar or only the notes, use **Play: twinlane** and **Play: notes** on the Channel tab.
 
+### Guitar as a keyboard
+
+**Guitar plays notes** on the **Channel** tab turns each note that you pick into a note on an instrument, right away: a sampler, drum rack, piano, synth or VST. It plays the instrument that is selected, or one that you choose under **Plays**.
+
+- With **Rec / edit** on it is recorded as from a keyboard: in the grid while the song plays, and a step at a time while it is stopped.
+- One note at a time. It takes up to about 30 ms to be sure of a low note, less for high ones.
+- **Sensitivity** sets how softly you can pick.
+- Switch it off when you do not use it: then nothing listens, and it takes no CPU.
+
+For chords, and for the notes of a finished take, use **in+notes** above.
+
 ### Guitar synth
 
 Your guitar plays a synth, live. Select the track, open the **Channel** tab and press **Guitar synth**. It gets a patch of its own and your input is heard on the track. With a microphone, use headphones.
+
+**Open guitar synth** (also under Windows) shows it step by step, from your guitar to the speakers: what comes in, the note it hears, its voices, the tone and the mix, each with a few settings in plain words. **Try it** at the bottom is a short lesson. **Set it for me** listens to your hum for two seconds and sets the sensitivity. Everything there is a setting of the patch itself; **Open the patch** shows all of it.
 
 - **Bypass** leaves only your clean guitar, straight away. Every setting is kept.
 - **Clean / synth** goes from the clean guitar to the synth, with both at full in the middle. Alt+click to automate it.

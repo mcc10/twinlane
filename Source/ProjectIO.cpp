@@ -107,7 +107,7 @@ void saveSong (const Song& s, juce::OutputStream& out)
          .setProperty ("over", t.overflow, nullptr).setProperty ("overTo", t.sendTo, nullptr).setProperty ("overEnd", t.sendToEnd, nullptr).setProperty ("group", t.group, nullptr);
         if (t.twinOwn) v.setProperty ("twinPart", String (t.twinNum) + ":" + String (t.twinDen), nullptr); if (t.twinStay) v.setProperty ("twinStay", true, nullptr); if (t.stretch != stTape) v.setProperty ("stretch", t.stretch, nullptr);
         if (t.part.as != 0 || t.part.tuning != 0 || t.part.strings.isNotEmpty()) v.setProperty ("partAs", t.part.as, nullptr).setProperty ("partTuning", t.part.tuning, nullptr).setProperty ("partStrings", t.part.strings, nullptr);
-        if (t.synth.on || t.synth.inst >= 0) v.setProperty ("gs", t.synth.on, nullptr).setProperty ("gsBypass", t.synth.bypass, nullptr).setProperty ("gsNotes", t.synth.byNotes, nullptr).setProperty ("gsInst", t.synth.inst, nullptr).setProperty ("gsSense", t.synth.sense, nullptr);
+        if (t.synth.live || t.synth.plays >= 0) v.setProperty ("gsLive", t.synth.live, nullptr).setProperty ("gsPlays", t.synth.plays, nullptr); if (t.synth.on || t.synth.live || t.synth.inst >= 0) v.setProperty ("gs", t.synth.on, nullptr).setProperty ("gsBypass", t.synth.bypass, nullptr).setProperty ("gsNotes", t.synth.byNotes, nullptr).setProperty ("gsInst", t.synth.inst, nullptr).setProperty ("gsSense", t.synth.sense, nullptr);
         for (int p = 0; p < kParams; ++p) v.setProperty (Identifier ("p" + String (p)), t.params[(size_t) p], nullptr);
         saveCode (v, t.code);
         root.appendChild (v, nullptr);
@@ -232,7 +232,7 @@ std::shared_ptr<Song> loadSong (juce::InputStream& in)
             t.twinStay = v["twinStay"]; t.stretch = juce::jlimit (0, kStretches - 1, (int) v["stretch"]); // songs from before this play as they did, like tape
             t.overflow = juce::jlimit (0, 2, (int) v["over"]); t.sendTo = juce::jmax (0, (int) v["overTo"]); t.sendToEnd = v["overEnd"]; t.group = juce::jlimit (-1, kGroups - 1, (int) v.getProperty ("group", -1));
             for (int p = 0; p < kParams; ++p) t.params[(size_t) p] = juce::jlimit (0.0f, 1.0f, (float) v.getProperty (Identifier ("p" + String (p)), paramDefault (p)));
-            t.synth = { (bool) v["gs"], (bool) v["gsBypass"], (bool) v["gsNotes"], juce::jlimit (-1, kMaxInst - 1, (int) v.getProperty ("gsInst", -1)), juce::jlimit (0.0f, 1.0f, (float) v.getProperty ("gsSense", 0.5f)) };
+            t.synth = { (bool) v["gs"], (bool) v["gsBypass"], (bool) v["gsNotes"], juce::jlimit (-1, kMaxInst - 1, (int) v.getProperty ("gsInst", -1)), juce::jlimit (0.0f, 1.0f, (float) v.getProperty ("gsSense", 0.5f)), (bool) v["gsLive"], juce::jlimit (-1, kMaxInst - 1, (int) v.getProperty ("gsPlays", -1)) };
             if ((int) root["version"] < 3) for (int p = pWidth; p < kParams; ++p) t.params[(size_t) p] = paramDefault (p); // those numbers meant other knobs then
             t.part = { juce::jlimit (0, 30, (int) v["partAs"]), juce::jlimit (0, 30, (int) v["partTuning"]), v["partStrings"].toString() }; loadCode (v, t.code); if (const auto n = deviceName (v["midiFrom"].toString()); n.isNotEmpty() && s->boardOf (n) == nullptr) s->boards.push_back ({ n, ti - 1, juce::jlimit (-1, kMaxInst - 1, (int) v.getProperty ("midiInst", -1)) }); // up to 0.12
             static const float was[] = { 0, 0, 0, 0.45f, 0.4f, 0, 0.5f };

@@ -468,7 +468,8 @@ struct Track
     bool recordsNotes() const { return recordNotes && ! recordOwnOutput && ! recordCode; }
     // The guitar synth: the input that is heard here, and the guitar in the twinlane, play an instrument (a patch of modules). How much of it: pGuitar.
     // bypass: only the clean guitar. byNotes: the recording is left clean, and the notes in the grid play the patch.
-    struct GuitarSynth { bool on = false, bypass = false, byNotes = false; int inst = -1; float sense = 0.5f; } synth;
+    struct GuitarSynth { bool on = false, bypass = false, byNotes = false; int inst = -1; float sense = 0.5f;
+        bool live = false; int plays = -1; /* the notes that are picked play an instrument as from a keyboard: this one, or the selected one. Off, nothing listens */ } synth;
     struct Part { int as = 0, tuning = 0; juce::String strings; } part; // how it is written in sheet music (see Score.h); strings: a tuning of your own
     std::array<FxChain, kPaths + 1> fx; // the last one is for its notes (kNoteChain)
     double ratio (double masterBpm) const { return ownBpm ? bpm / masterBpm : (double) num / den; }

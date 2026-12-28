@@ -40,7 +40,7 @@ struct SynthVoice
     void start (int inst, int col, int note, float velocity, float glideFrom, juce::int64 age, juce::uint32 seed);
     struct In { const float *l, *r; double linesPerSample, line; float bend; };
     void render (const SynthPlan&, const SynthKnobs&, const In&, float* l, float* r, int n);
-    float pitchNow() const { return octave; }
+    float pitchNow() const { return octave; } float locked (const SynthPlan& plan) const { float x = 0; int n = 0; for (auto& m : plan.inst->synth->modules) if (m.type == mPll) { x += st[(size_t) m.id].f[6]; ++n; } return n ? x / (float) n : 0; }
 
 private:
     struct State { double p[5] {}; float f[8] {}; int i[2] {}; int type = -1; };

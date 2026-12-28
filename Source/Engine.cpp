@@ -31,7 +31,7 @@ void Engine::prepare (double newRate, int block)
         {
             t.filter.rate = newRate; t.filter.reset(); t.space.prepare (newRate);
             for (auto& v : t.voices) v.active = false;
-            for (auto& v : t.synths) v.prepare (newRate); t.guitar.prepare (newRate); t.ear.prepare (newRate);
+            for (auto& v : t.synths) v.prepare (newRate); t.guitar.prepare (newRate); t.ear.prepare (newRate); t.keyEar.prepare (newRate); t.pickedNote = -1;
             for (auto& x : t.tails) x.on = false;
         }
         for (auto& [id, d] : devices) { d->prepare (newRate); d->fresh = true; }
@@ -542,7 +542,7 @@ void Engine::process (juce::AudioBuffer<float>& out, const juce::AudioBuffer<flo
 void Engine::segment (juce::AudioBuffer<float>& out, const juce::AudioBuffer<float>& in, const juce::MidiBuffer& midi, int pos, int n, double endsAt)
 {
     // First every track's events, then the sound: a drum rack may play its pads on other tracks.
-    readLive (midi, pos, n);
+    readLive (midi, in, pos, n);
     for (int t : song->layout) { gather (t, n, endsAt); noteEffects (t, n); arpeggiate (t, n); }
     for (int t : song->layout) routePads (t);
     for (int i = 0; i < numCodeHits;)
@@ -854,12 +854,13 @@ void Engine::renderGuitar (int t, const PatternTrack& pt, float* l, float* r, in
 {
     auto& ts = tracks[(size_t) t]; auto& v = ts.guitar; const auto& gs = song->tracks[(size_t) t].synth; const auto& plan = *graph->synths[(size_t) guitarInst]; float *gl = guitarIn.getWritePointer (0, at), *gr = guitarIn.getWritePointer (1, at);
     static const float none[kChunk] {}; const bool own = gs.byNotes; const float *hl = ! own ? gl : guitarLive[0] ? guitarLive[0] + at : none, *hr = ! own ? gr : guitarLive[1] ? guitarLive[1] + at : none; // when the notes play it, only the hands do so too
-    const bool plays = ! gs.byNotes || monitor[(size_t) t]; ts.ear.sense = gs.sense; ts.ear.process (hl, hr, n); heard[(size_t) t] = plays && ts.ear.gate ? 60 + 12 * ts.ear.octave : 0.0f;
+    if (gs.bypass && ts.wet <= 0.0005f) { v.active = false; ts.ear.gate = false; ts.wet = 0; heard[(size_t) t] = 0; guitarLock[(size_t) t] = 0; for (int i = 0; i < n; ++i) { guitarLevel[(size_t) t] = std::max (guitarLevel[(size_t) t].load(), 0.5f * std::abs (hl[i] + hr[i])); const float g = ts.dry + (mixTo[1] - ts.dry) * (float) (i + 1) / (float) n; gl[i] *= g; gr[i] *= g; } ts.dry = mixTo[1]; return; } // bypassed: only the clean guitar goes through, and nothing listens
+    const bool plays = ! gs.byNotes || monitor[(size_t) t]; ts.ear.sense = gs.sense; ts.ear.process (hl, hr, n); for (int i = 0; i < n; ++i) guitarLevel[(size_t) t] = std::max (guitarLevel[(size_t) t].load(), 0.5f * std::abs (hl[i] + hr[i])); heard[(size_t) t] = plays && ts.ear.gate ? 60 + 12 * ts.ear.octave : 0.0f;
     const float ease = 1 - std::exp (-(float) n / (0.006f * (float) rate)), wet = ts.wet + ease * ((plays ? mixTo[0] : 0.0f) - ts.wet), dry = ts.dry + ease * (mixTo[1] - ts.dry);
     if (wet > 0.0005f || ts.wet > 0.0005f)
     {
         if (! v.active || v.inst != guitarInst) { v.start (guitarInst, -1, 60, 0.8f, ts.ear.octave, clock, 77); v.gate = false; v.standing = true; }
-        v.played = ts.ear.octave; v.velocity = ts.ear.velocity; v.gate = ts.ear.gate; float a[kChunk] {}, b[kChunk] {}; SynthKnobs knobs; synthKnobs (t, pt, plan, guitarInst, line, knobs); v.render (plan, knobs, { hl, hr, linc, line, lean }, a, b, n);
+        v.played = ts.ear.octave; v.velocity = ts.ear.velocity; v.gate = ts.ear.gate; float a[kChunk] {}, b[kChunk] {}; SynthKnobs knobs; synthKnobs (t, pt, plan, guitarInst, line, knobs); v.render (plan, knobs, { hl, hr, linc, line, lean }, a, b, n); guitarLock[(size_t) t] = v.locked (plan);
         for (int i = 0; i < n; ++i) { const float g = ts.wet + (wet - ts.wet) * (float) (i + 1) / (float) n; l[i] += g * a[i]; r[i] += g * b[i]; }
     }
     else v.active = false;
@@ -1051,7 +1052,7 @@ void Engine::renderClips (int t, int pattern, double local, double linc, float* 
 }
 
 // Notes from every keyboard in this segment. The sustain pedal holds back releases, one pedal per keyboard.
-void Engine::readLive (const juce::MidiBuffer& host, int pos, int n)
+void Engine::readLive (const juce::MidiBuffer& host, const juce::AudioBuffer<float>& in, int pos, int n)
 {
     numLive = 0; auto add = [&] (Live e) { if (numLive < (int) live_.size()) live_[(size_t) numLive++] = e; };
     for (int k = 0; k <= numPlayers && k < 9; ++k)
@@ -1066,6 +1067,21 @@ void Engine::readLive (const juce::MidiBuffer& host, int pos, int n)
             if (! msg.isNoteOnOrOff()) continue; const int q = msg.getNoteNumber(); if (msg.isNoteOn()) { heardNote = q; ++heardCount; if (held[(size_t) q]) { held[(size_t) q] = false; add ({ off, q, 0, t, inst, false }); } } else if (down) { held[(size_t) q] = true; continue; }
             add ({ off, q, msg.isNoteOn() ? msg.getVelocity() : 0, t, inst, msg.isNoteOn() });
         }
+    }
+    // A guitar as a keyboard: every note that is picked goes the same way as a key. A track that does not do this costs nothing.
+    for (int t = 0; t < kTracks; ++t)
+    {
+        auto& ts = tracks[(size_t) t]; const auto& gs = song->tracks[(size_t) t].synth; const bool on = gs.live && song->has (t) && in.getNumChannels() > 0; if (! on && ts.pickedNote < 0) { if (ts.picking) { ts.picking = false; played[(size_t) t] = 0; } continue; }
+        auto stop = [&] (int at) { if (ts.pickedNote >= 0) add ({ at, ts.pickedNote, 0, t, ts.pickedInst, false }); ts.pickedNote = -1; }; const int inst = gs.plays >= 0 ? gs.plays : currentInst.load(); if (! on || inst != ts.pickedInst) stop (0); if (! on) continue; if (! ts.picking) { ts.picking = true; ts.keyEar.reset(); }
+        ts.pickedInst = inst; ts.keyEar.sense = gs.sense; const float *l = in.getReadPointer (0, pos), *r = in.getReadPointer (std::min (1, in.getNumChannels() - 1), pos);
+        for (int i = 0; i < n; i += 32)
+        {
+            const int m = std::min (32, n - i), at = i + m - 1; auto& e = ts.keyEar; e.process (l + i, r + i, m); const float pitch = 60 + 12 * e.octave; const int note = juce::jlimit (0, 127, juce::roundToInt (pitch));
+            if (! e.gate) { stop (at); ts.pickedFor = 0; continue; }
+            ts.pickedFor = ts.pickedNote >= 0 && e.sure && std::abs (pitch - (float) ts.pickedNote) > 0.65f ? ts.pickedFor + m : 0; // hammered on, pulled off or bent to another note: once it stays there
+            if (e.picked || ts.pickedNote < 0 || ts.pickedFor > 0.03 * rate) { stop (at); add ({ at, note, juce::jlimit (1, 127, juce::roundToInt (e.velocity * 127)), t, inst, true }); ts.pickedNote = note; ts.pickedFor = 0; }
+        }
+        played[(size_t) t] = ts.pickedNote >= 0 ? (float) ts.pickedNote : 0.0f;
     }
 }
 

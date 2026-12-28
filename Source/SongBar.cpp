@@ -88,7 +88,8 @@ void SongBar::paint (juce::Graphics& g)
     {
         const auto& r = runs[(size_t) i]; auto q = cell (i); const auto top = q.removeFromTop (timesH); const bool here = p.engine.songMode ? pos >= r.at && pos < r.end() : o[(size_t) r.at] == cur, sel = on.size() > 1 && on.count (i) > 0, busy = here && p.engine.songMode && p.engine.playing && r.times > 1;
         // how often it plays, and while it does, which time this is
-        const bool hot = i == over; if (r.times > 1 || hot) { g.setColour (r.times > 1 ? col::blue.withAlpha (hot ? 0.55f : 0.35f) : col::raised); g.fillRect (top.withTrimmedBottom (1)); } g.setColour (busy ? col::code : r.times > 1 ? juce::Colours::white : col::dim); g.setFont (sans (11, r.times > 1)); g.drawText (busy ? String (pos - r.at + 1) + "/" + String (r.times) : String (r.times), top.expanded (3, 0), juce::Justification::centred, false);
+        const bool hot = i == over, more = r.times > 1; const auto box = top.withTrimmedBottom (3); g.setColour (more ? col::audio.withAlpha (hot ? 0.75f : 0.5f) : col::bg); g.fillRect (box); g.setColour (hot ? juce::Colours::white : more ? col::audio : col::line.brighter (0.3f)); g.drawRect (box);
+        g.setColour (more || hot ? juce::Colours::white : col::text); g.setFont (sans (13, more)); g.drawText (busy ? String (pos - r.at + 1) + "/" + String (r.times) : "x" + String (r.times), box, juce::Justification::centred, false);
         g.setFont (sans (13)); g.setColour (sel ? col::blue.withAlpha (0.75f) : here ? (p.engine.playing ? col::now.brighter (0.4f) : col::cursor) : col::raised); g.fillRect (q); if (sel && here) { g.setColour (p.engine.playing ? col::code : juce::Colours::white); g.drawRect (q, 2); }
         g.setColour (here || sel ? juce::Colours::white : col::text); g.drawText (String (o[(size_t) r.at] + 1), q, juce::Justification::centred);
     }
@@ -131,7 +132,7 @@ SongPanel::SongPanel (Processor& q) : p (q), bar (q, true)
     addAndMakeVisible (port); port.setViewedComponent (&bar, false); port.setScrollBarsShown (true, false); for (auto* b : { &dup, &rep, &early, &late, &del, &all }) addAndMakeVisible (b);
     dup.onClick = [this] { SongBar::duplicate (p, true); }; rep.onClick = [this] { SongBar::duplicate (p, false); }; early.onClick = [this] { SongBar::move (p, -1); }; late.onClick = [this] { SongBar::move (p, 1); }; del.onClick = [this] { SongBar::erase (p); };
     all.onClick = [this] { p.ui.picked.clear(); for (int i = 0; i < (int) p.song().order.size(); ++i) p.ui.picked.push_back (i); p.ui.pickFrom = 0; p.sendChangeMessage(); };
-    dup.setTooltip ("Copies that you can change on their own"); rep.setTooltip ("The same patterns again: a change to one changes both"); p.addChangeListener (this); setSize (16 * 38 + 26, 360); refresh();
+    dup.setTooltip ("Copies that you can change on their own"); rep.setTooltip ("The same patterns again: a change to one changes both"); p.addChangeListener (this); setSize (15 * 40 + 26, 380); refresh();
 }
 SongPanel::~SongPanel() { p.removeChangeListener (this); }
 void SongPanel::refresh() { const auto n = SongBar::blocks (p); const String c = n > 1 ? " " + String (n) : String(); dup.setButtonText ("Duplicate" + c); del.setButtonText ("Delete" + c); bar.setSize (port.getWidth() - 10, bar.getHeight()); bar.refresh(); repaint(); }
