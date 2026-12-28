@@ -54,6 +54,7 @@ public:
     double rate = 0;
 
     static juce::File findLanguage();   // sclang, or a file that does not exist
+    bool toldWindows = false; static juce::File builtInLanguage(); static bool isBuiltIn (const juce::File& exe); inline static bool onlyBuiltIn = false; // the one inside Twinlane, for when SuperCollider is not installed; it has no windows. onlyBuiltIn: the user prefers it, or a test
     static juce::File& chosenLanguage(); // set by the user; wins over the search
 
 private:

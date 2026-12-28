@@ -1606,7 +1606,7 @@ void Editor::mouseDown (const juce::MouseEvent& e)
 }
 void Editor::windowMenu()
 {
-    PopupMenu m; const auto& n = windowNames(); for (int i = 0; i < n.size(); ++i) { if (i == 4 || i == 6) m.addSeparator(); m.addItem (n[i], true, windowIsOpen (p, i), [this, i] { openWindow (p, i); }); }
+    PopupMenu m; const auto& n = windowNames(); for (int i = 0; i < n.size(); ++i) { if (i == 4 || i == 6 || i == updateWindow) m.addSeparator(); m.addItem (n[i], true, windowIsOpen (p, i), [this, i] { openWindow (p, i); }); }
     m.showMenuAsync (PopupMenu::Options().withTargetComponent (windows));
 }
 

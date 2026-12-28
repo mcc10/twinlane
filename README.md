@@ -19,7 +19,6 @@ A new project holds one modular synth: play it with the Z and Q rows of the keyb
 - **Paper Trail**, a band piece made to test the sheet music: guitar with tab, chords, triplets, ties, 7/8 bars, an alto sax part and drums. Its code lane brings SuperCollider parts in and out. See Windows > Sheet music.
 - **Loose Threads**, chopped breaks: retriggers, reversed slices, lanes at 3:2 and 5:4 that drift, a lane that changes speed, and a part where the code lane takes the break over from the grid and shuffles its slices. The break is made by Twinlane, not sampled.
 
-The code in the last two needs SuperCollider installed; the rest plays without it.
 
 ## The window
 
@@ -48,9 +47,22 @@ Every setting shows its real value and unit, with its range on the bar. Drag the
 
 Velocity, chance, length, cutoff, decay, pan, bend, speed and late by, for one note at a time. **Speed** makes the whole track run faster or slower from that step on, until its pattern restarts. In the grid, `70%` is a chance, `x1.5` a speed, and `*` means something else is set.
 
+## Updates
+**Windows > Check for updates** shows every language and engine inside Twinlane with its version: SuperCollider, sc3-plugins, Csound, ChucK, Pure Data, Hydra and Verovio. Press **Check for updates** to see the newest ones beside them.
+
+- **Download and install** puts the new Twinlane in place of this one, the program and the plug-in. Save your song first. Close Twinlane, and your DAW if it runs there, and open it again.
+- The languages are built into the program, so they arrive with a new Twinlane, not one by one.
+- Every download is compared with its checksum before anything changes. If Windows does not allow a folder to be changed, Twinlane says which one and shows the new files, so you can copy them.
+- Nothing is checked or downloaded until you press the button.
+
+New releases of the languages are looked for every week. One goes into Twinlane only after the whole program was built with it and passed its tests.
+
 ## SuperCollider
 
-This needs SuperCollider installed (supercollider.github.io). Twinlane finds it by itself; its sound engine is built in, so no second audio device opens.
+SuperCollider is inside Twinlane: its language, its classes, its help and its sound engine. Nothing has to be installed, and no second audio device opens.
+
+- **If you have SuperCollider installed**, Twinlane uses that one's language, because it can also open windows. **Alt+click** the button with SuperCollider's state on the code page to use the one inside Twinlane instead.
+- **The one inside has no windows of its own.** Code that opens a window, such as **Workstation** or anything with `Window` and `Slider`, needs the full SuperCollider (free, supercollider.github.io).
 
 Press **Code**, or **code** on any track. Each track is a stack of blocks that you build yourself, and so is the master.
 
@@ -795,7 +807,7 @@ The channel goes onto the song's own clock, so that it stays with the rest. One 
 - An effect is a function that starts with `in`: `{ |in, cutoff = 800| LPF.ar(in, cutoff) }`. An instrument is one without: `{ |freq, gate, amp| ... }`. A SynthDef works too, for either. If a function has no envelope that ends the note, it gets a short one.
 - **Every other argument is a slider.** A comment on a line of its own sets its range: `// cutoff 50 12000 exp Hz`. Or its choices: `// shape: sine, saw, square`. The first 15 can be automated in lanes, the window shows up to 32.
 - `bpm`, `beat` and `playing` follow the song, if the function asks for them.
-- **Run** (Ctrl+Enter) needs SuperCollider on the computer, because only it can read the language. What it makes is kept with the song, so patches play with SuperCollider off, or on a computer without it. After a mistake, what worked before plays on.
+- **Run** (Ctrl+Enter) asks the SuperCollider inside Twinlane, because only it can read the language. What it makes is kept with the song, so patches play with SuperCollider off, or on a computer without it. After a mistake, what worked before plays on.
 - Code that arrives in somebody else's song is not run by itself. Its compiled sound plays; the code runs when you press Run.
 - The output is held to 12 dB over full scale, whatever the code does.
 

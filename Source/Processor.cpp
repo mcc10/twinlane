@@ -5,6 +5,7 @@
 #include "ScPatch.h"
 #include "SynthLibrary.h"
 #include "Editor.h"
+#include "Updates.h"
 #include <juce_cryptography/juce_cryptography.h>
 #if JucePlugin_Build_Standalone
  #include <juce_audio_plugin_client/Standalone/juce_StandaloneFilterWindow.h>
@@ -19,7 +20,7 @@ Processor::Processor()
     : AudioProcessor (allBuses())
 {
     code.onGrid = [this] (const juce::String& to, const std::vector<CodeBridge::GridNote>& n) { notesFromCode (to, n); };
-    ui.curve.fill (-1); ui.groupCurve.fill (-1); { const auto r = guitarRules(); engine.pickKeys = (int) keyMask (r.key, r.scale); engine.pickMove = r.move; } if (const auto f = settings().getValue ("sclang"); f.isNotEmpty()) CodeBridge::chosenLanguage() = juce::File (f);
+    ui.curve.fill (-1); ui.groupCurve.fill (-1); { const auto r = guitarRules(); engine.pickKeys = (int) keyMask (r.key, r.scale); engine.pickMove = r.move; } tl::Updates::tidy(); CodeBridge::onlyBuiltIn = settings().getBoolValue ("ownSclang", false); if (const auto f = settings().getValue ("sclang"); f.isNotEmpty()) CodeBridge::chosenLanguage() = juce::File (f);
     keys.reset (44100);
     userSynthFolder() = settings().getValue ("synthFolder"); code.onDef = [this] (int id, bool ok, juce::String t) { if (! ScForge::get().heard (id, ok, t)) mySynths.heard (id, ok, t); }; loadPadMap(); model = *starterSong (false);
     plugins.enabled = true; engine.setShelf (&plugins); offlineShelf() = [this] (const Song& s, double r) { return plugins.copies (s, r); };

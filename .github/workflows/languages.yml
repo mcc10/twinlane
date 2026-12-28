@@ -1,0 +1,56 @@
+name: Newer languages
+# Every week: is there a new release of SuperCollider, Csound, ChucK, Pure Data, Hydra or Verovio? Each one is tried on its own.
+# Those with which the whole program builds and passes its tests go into main together, and a normal build makes the new Twinlane from it.
+on:
+  schedule: [{ cron: "17 5 * * 1" }]
+  workflow_dispatch:
+concurrency: languages
+jobs:
+  look:
+    if: ${{ ! github.event.repository.private }} # Windows builds are free only while this repo is public
+    runs-on: ubuntu-latest
+    outputs: { names: "${{ steps.l.outputs.names }}" }
+    steps:
+      - uses: actions/checkout@v4
+        with: { ref: main }
+      - id: l
+        run: n=$(python3 .github/newer.py list); echo "Newer - $n"; echo "names=$n" >> "$GITHUB_OUTPUT"
+  try:
+    needs: look
+    if: needs.look.outputs.names != '[]'
+    strategy: { fail-fast: false, matrix: { name: "${{ fromJSON(needs.look.outputs.names) }}" } }
+    runs-on: windows-latest
+    defaults: { run: { shell: bash } }
+    env: { NAME: "${{ matrix.name }}" }
+    steps:
+      - uses: actions/checkout@v4
+        with: { ref: main }
+      - run: python .github/newer.py take "$NAME" && git diff --stat
+      - run: cmake -B build -DTWINLANE_TESTS=ON -DTWINLANE_LTO=OFF
+      - run: cmake --build build --config Release --parallel --target TwinlaneTests TwinlaneAppTests
+        timeout-minutes: 60
+      - run: build/TwinlaneTests_artefacts/Release/TwinlaneTests.exe
+      - run: build/TwinlaneAppTests_artefacts/Release/TwinlaneAppTests.exe
+        timeout-minutes: 5
+      - run: build/TwinlaneTests_artefacts/Release/TwinlaneTests.exe --code built-in
+        timeout-minutes: 8
+      - run: mkdir good && echo "$NAME" > good/name.txt
+      - uses: actions/upload-artifact@v4
+        with: { name: "good-${{ strategy.job-index }}", path: good }
+  keep:
+    needs: [look, try]
+    if: ${{ ! cancelled() && needs.look.outputs.names != '[]' }}
+    runs-on: ubuntu-latest
+    permissions: { contents: write, actions: write } # to write the new versions to main, and to start its build
+    env: { GH_TOKEN: "${{ github.token }}" }
+    steps:
+      - uses: actions/checkout@v4
+        with: { ref: main }
+      - uses: actions/download-artifact@v4
+        with: { pattern: good-*, path: good }
+      - run: |
+          names=(); while IFS= read -r f; do names+=("$(tr -d '\r\n' < "$f")"); done < <(find good -name name.txt 2>/dev/null)
+          if [ ${#names[@]} -eq 0 ]; then echo "None of them works with Twinlane yet"; exit 0; fi
+          python3 .github/newer.py take "${names[@]}"; v=$(python3 .github/newer.py number); rm -r good
+          git config user.name "github-actions[bot]"; git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git commit -qam "$v: newer languages ($(IFS=,; echo "${names[*]}"))"; git push -q origin HEAD:main; gh workflow run build.yml --ref main

@@ -7,6 +7,8 @@
 #include "../Source/ProjectIO.h"
 #include "../Source/Shared.h"
 #include "../Source/BayView.h"
+#include "../Source/Updates.h"
+#include <juce_cryptography/juce_cryptography.h>
 #include <iostream>
 using namespace tl;
 
@@ -169,9 +171,24 @@ struct AppTest
     }
 };
 
+// Updates: from the list of versions to the changed programs, with a pretend download instead of GitHub.
+static void updates()
+{
+    std::cout << "Updates\n"; using namespace tl; CHECK (compareVersions ("0.9.2", "0.10.0") < 0 && compareVersions ("1.2", "1.2.0") == 0 && compareVersions ("0.56-5", "0.57-1") < 0 && compareVersions ("1.5.6.0-dev", "1.5.6.0") < 0 && compareVersions ("1.5.6.0-dev", "1.5.5.9") > 0);
+    const auto me = Release::here(); CHECK (me.version == JucePlugin_VersionString && me.parts.size() >= 8 && me.part ("SuperCollider") && me.part ("SuperCollider")->version == TWINLANE_SC_VERSION);
+    const auto dir = juce::File::createTempFile ("updates"); dir.createDirectory(); auto file = [&] (const char* n, const juce::String& t) { auto f = dir.getChildFile (n); f.create(); f.replaceWithText (t); return f; }; auto sum = [] (const juce::File& f) { return juce::SHA256 (f).toHexString(); };
+    const auto exe = file ("build/Standalone/Twinlane.exe", "new program"), plug = file ("build/VST3/Twinlane.vst3/Contents/x86_64-win/Twinlane.vst3", "new plug-in"); const auto list = file ("build/version.txt", "Twinlane|99.1.0\nCsound|99.0.0|patches and code\nfile|Standalone/Twinlane.exe|" + sum (exe) + "\nfile|VST3/Twinlane.vst3/Contents/x86_64-win/Twinlane.vst3|" + sum (plug) + "\n");
+    Updates::listAddress() = juce::URL (list).toString (false); Release r; const auto e = Updates::fetch (r); std::cout << "        " << e << "\n"; CHECK (e.isEmpty() && r.version == "99.1.0" && r.files.size() == 2 && r.part ("Csound"));
+    const auto mine = file ("here/Twinlane.exe", "old program"), mineToo = file ("there/Twinlane.vst3", "old plug-in"); auto x = Updates::put (dir.getChildFile ("build").getParentDirectory(), r, { mine, mineToo });
+    CHECK (x.problem.isEmpty() && x.done.size() == 2 && x.left.isEmpty() && mine.loadFileAsString() == "new program" && mineToo.loadFileAsString() == "new plug-in" && mine.getSiblingFile ("Twinlane.exe.old").loadFileAsString() == "old program");
+    plug.replaceWithText ("something else"); mine.replaceWithText ("old program"); x = Updates::put (dir.getChildFile ("build"), r, { mine }); std::cout << "        " << x.problem << "\n"; CHECK (x.problem.isNotEmpty() && x.done.isEmpty() && mine.loadFileAsString() == "old program");
+    r.version = "99.2.0"; CHECK (Updates::put (dir.getChildFile ("build"), r, { mine }).problem.isNotEmpty());
+    std::unique_ptr<juce::Component> w (makeUpdateView()); w->setSize (720, 470); if (const auto to = juce::SystemStats::getEnvironmentVariable ("PICTURES", {}); to.isNotEmpty()) { for (auto* c : w->getChildren()) if (auto* b = dynamic_cast<juce::Button*> (c); b && b->getButtonText() == "Check for updates") b->triggerClick(); juce::Timer::callAfterDelay (1500, [] { juce::MessageManager::getInstance()->stopDispatchLoop(); }); juce::MessageManager::getInstance()->runDispatchLoop(); juce::FileOutputStream o (juce::File (to).getChildFile ("updates.png")); juce::PNGImageFormat().writeImageToStream (w->createComponentSnapshot (w->getLocalBounds()), o); }
+    dir.deleteRecursively();
+}
 int main (int argc, char** argv)
 {
-    void reportCrashes(); reportCrashes(); std::cout << std::unitbuf; juce::ScopedJuceInitialiser_GUI gui;
+    void reportCrashes(); reportCrashes(); std::cout << std::unitbuf; juce::ScopedJuceInitialiser_GUI gui; if (argc < 2 || juce::String (argv[1]) == "--updates") updates(); if (argc > 1 && juce::String (argv[1]) == "--updates") { std::cout << (failures ? "FAILURES" : "All passed") << "\n"; return failures; }
     {
         juce::AudioProcessor::setTypeOfNextNewPlugin (juce::AudioProcessor::wrapperType_Standalone); auto p = std::make_unique<Processor>(); juce::AudioProcessor::setTypeOfNextNewPlugin (juce::AudioProcessor::wrapperType_Undefined); p->setPlayConfigDetails (0, 2, 48000, 256); p->prepareToPlay (48000, 256); AppTest t { *p }; if (argc > 1 && juce::String (argv[1]) == "--restart") t.restart(); else if (argc > 1 && juce::String (argv[1]) == "--guitar") t.guitar(); else if (argc > 1 && juce::String (argv[1]) == "--patchbay") t.patchbay (argc > 2 ? juce::File::getCurrentWorkingDirectory().getChildFile (argv[2]) : juce::File()); else if (argc > 1 && juce::String (argv[1]) == "--video") { int runVideoInside (Processor&, juce::File); failures += runVideoInside (*p, juce::File::getCurrentWorkingDirectory().getChildFile (argc > 2 ? argv[2] : "video-inside")); } else if (argc > 3 && juce::String (argv[1]) == "--song") t.song (juce::File (argv[2]), juce::File (argv[3])); else { t.run(); t.patchbay ({}); }
     }
