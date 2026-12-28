@@ -186,9 +186,17 @@ static void updates()
     std::unique_ptr<juce::Component> w (makeUpdateView()); w->setSize (720, 470); if (const auto to = juce::SystemStats::getEnvironmentVariable ("PICTURES", {}); to.isNotEmpty()) { for (auto* c : w->getChildren()) if (auto* b = dynamic_cast<juce::Button*> (c); b && b->getButtonText() == "Check for updates") b->triggerClick(); juce::Timer::callAfterDelay (1500, [] { juce::MessageManager::getInstance()->stopDispatchLoop(); }); juce::MessageManager::getInstance()->runDispatchLoop(); juce::FileOutputStream o (juce::File (to).getChildFile ("updates.png")); juce::PNGImageFormat().writeImageToStream (w->createComponentSnapshot (w->getLocalBounds()), o); }
     dir.deleteRecursively();
 }
+// The real thing, on Windows: this running program is changed for the newest Twinlane from GitHub. Run it from a copy.
+static void liveUpdate()
+{
+    using namespace tl; Release r; const auto e = Updates::fetch (r); std::cout << "Newest: " << r.version << "  " << e << "\n"; CHECK (e.isEmpty() && r.version.isNotEmpty() && r.files.size() == 2); if (e.isNotEmpty()) return;
+    const auto me = juce::File::getSpecialLocation (juce::File::currentExecutableFile); const auto size = me.getSize(); double most = 0; const auto x = Updates::install (r, [&] (double v) { most = std::max (most, v); return true; });
+    std::cout << "        " << x.problem << "  done: " << x.done.joinIntoString (", ") << "  left: " << x.left.joinIntoString (", ") << "\n"; CHECK (x.problem.isEmpty() && x.done.contains (me.getFullPathName()) && x.left.isEmpty() && most == 1);
+    CHECK (juce::SHA256 (me).toHexString() == r.files["Standalone/Twinlane.exe"] && me.getSiblingFile (me.getFileName() + ".old").getSize() == size);
+}
 int main (int argc, char** argv)
 {
-    void reportCrashes(); reportCrashes(); std::cout << std::unitbuf; juce::ScopedJuceInitialiser_GUI gui; if (argc < 2 || juce::String (argv[1]) == "--updates") updates(); if (argc > 1 && juce::String (argv[1]) == "--updates") { std::cout << (failures ? "FAILURES" : "All passed") << "\n"; return failures; }
+    void reportCrashes(); reportCrashes(); std::cout << std::unitbuf; juce::ScopedJuceInitialiser_GUI gui; if (argc > 1 && juce::String (argv[1]) == "--live-update") { liveUpdate(); return failures; } if (argc < 2 || juce::String (argv[1]) == "--updates") updates(); if (argc > 1 && juce::String (argv[1]) == "--updates") { std::cout << (failures ? "FAILURES" : "All passed") << "\n"; return failures; }
     {
         juce::AudioProcessor::setTypeOfNextNewPlugin (juce::AudioProcessor::wrapperType_Standalone); auto p = std::make_unique<Processor>(); juce::AudioProcessor::setTypeOfNextNewPlugin (juce::AudioProcessor::wrapperType_Undefined); p->setPlayConfigDetails (0, 2, 48000, 256); p->prepareToPlay (48000, 256); AppTest t { *p }; if (argc > 1 && juce::String (argv[1]) == "--restart") t.restart(); else if (argc > 1 && juce::String (argv[1]) == "--guitar") t.guitar(); else if (argc > 1 && juce::String (argv[1]) == "--patchbay") t.patchbay (argc > 2 ? juce::File::getCurrentWorkingDirectory().getChildFile (argv[2]) : juce::File()); else if (argc > 1 && juce::String (argv[1]) == "--video") { int runVideoInside (Processor&, juce::File); failures += runVideoInside (*p, juce::File::getCurrentWorkingDirectory().getChildFile (argc > 2 ? argv[2] : "video-inside")); } else if (argc > 3 && juce::String (argv[1]) == "--song") t.song (juce::File (argv[2]), juce::File (argv[3])); else { t.run(); t.patchbay ({}); }
     }

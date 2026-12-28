@@ -23,6 +23,10 @@ jobs:
       - name: Drive the whole program with a pretend controller
         timeout-minutes: 5
         run: build/TwinlaneAppTests_artefacts/Release/TwinlaneAppTests.exe
+      - name: Let a running program update itself from GitHub
+        timeout-minutes: 5
+        run: |
+          mkdir -p "$RUNNER_TEMP/live" && cp build/TwinlaneAppTests_artefacts/Release/TwinlaneAppTests.exe "$RUNNER_TEMP/live/" && "$RUNNER_TEMP/live/TwinlaneAppTests.exe" --live-update
       - name: Media Foundation, which Windows Server leaves out
         shell: pwsh
         run: Install-WindowsFeature Server-Media-Foundation | Out-String | Write-Host
