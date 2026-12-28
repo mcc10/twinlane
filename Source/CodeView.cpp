@@ -97,7 +97,7 @@ LogBox::LogBox() { setMultiLine (true, true); setReadOnly (true); setScrollbarsS
 void LogBox::show (Processor& p) { if (seen == p.code.logCount) return; seen = p.code.logCount; setText (p.code.log.isNotEmpty() ? p.code.log : juce::String ("What SuperCollider says appears here.\n\nAn instrument is a pattern, Pbind(...), or a sound, { SinOsc.ar(220, 0, 0.1) }.   An effect is { |in| ... } and changes the channel's whole sound.\nPress Examples for something to start from. Pressing Run starts SuperCollider if it is not on."), false); moveCaretToEnd(); }
 
 // ---------------------------------------------------------------- the clip launcher
-constexpr int colW = 176, rowH2 = 27, sceneW = 112, plusW = 92; // plusW: the strip that adds a channel, after the last track
+constexpr int colW = 176, rowH2 = 27, sceneW = 112, plusW = 62; // plusW: + and - for channels, after the last track
 void CodeView::focus() { if (shown == 3) { if (pane) pane->grabKeyboardFocus(); } else box->grabKeyboardFocus(); }
 CodeView::CodeView (Processor& pr) : p (pr)
 {
@@ -168,12 +168,14 @@ void CodeView::paint (juce::Graphics& g)
         juce::Graphics::ScopedSaveState ss (g); g.reduceClipRegion (area);
         for (int i = 0; i < n; ++i)
         {
-            const int c = channelAt (i); const auto& x = s.codeOf (c); if (c == kMaster && s.layout.size() < (size_t) kTracks) // before the master: one more
+            const int c = channelAt (i); const auto& x = s.codeOf (c); if (c == kMaster) // before the master: one more, or one less
             {
-                Rectangle<int> z (area.getX() + i * colW - scrollX, area.getY(), plusW - 6, area.getHeight()); const auto hit = z.getIntersection (area); if (! hit.isEmpty()) { cell (z.removeFromTop (24), "+ Channel", col::code, col::bg); cell (z, "", col::beat, col::dim); g.setColour (col::dim.brighter (0.2f)); g.setFont (sans (34)); g.drawText ("+", z.withHeight (std::min (z.getHeight(), 120)), juce::Justification::centred); hits.push_back ({ hit, 0, -1, addChannel }); }
+                Rectangle<int> z (area.getX() + i * colW - scrollX, area.getY(), plusW - 6, 24); const bool room = s.layout.size() < (size_t) kTracks, some = s.layout.size() > 1; auto b = z.removeFromLeft (26); z.removeFromLeft (4); z.setWidth (26);
+                if (b.intersects (area)) { cell (b, "", room ? col::code : col::bar, col::bg); g.setColour (room ? col::bg : col::dim); g.setFont (sans (18, true)); g.drawText ("+", b, juce::Justification::centred); if (room) hits.push_back ({ b.getIntersection (area), 0, -1, addChannel }); }
+                if (z.intersects (area)) { cell (z, "", col::raised, col::text); g.setColour (some ? juce::Colours::white : col::dim); g.fillRect (z.getCentreX() - 5, z.getCentreY() - 1, 10, 2); if (some) hits.push_back ({ z.getIntersection (area), ch != kMaster && s.has (ch) ? ch : s.layout.back(), -1, lessChannel }); } // the channel you are on, or the last one
             }
             Rectangle<int> q (area.getX() + i * colW + (c == kMaster ? plusW : 0) - scrollX, area.getY(), colW - 6, area.getHeight()); if (q.getRight() < area.getX() || q.getX() > area.getRight()) continue; const auto first = hits.size();
-            auto h = q.removeFromTop (24); cell (h, c == kMaster ? String ("Master") : String (i + 1) + "  " + s.tracks[(size_t) c].name, c == ch ? Colour (0xff545454) : col::bar, (c == kMaster ? s.master.mute : s.silent (c)) ? col::dim : juce::Colours::white, true); { auto line = [&] (int y, float lv, Colour k) { g.setColour (col::bg); g.fillRect (h.getX() + 1, y, h.getWidth() - 2, 2); g.setColour (k); g.fillRect (h.getX() + 1, y, (int) ((float) (h.getWidth() - 2) * std::sqrt (juce::jlimit (0.0f, 1.0f, lv))), 2); }; line (h.getBottom() - 1, p.engine.gridLevel[(size_t) c], col::audio); line (h.getBottom() + 2, p.engine.codeLevel[(size_t) c], col::rec); } // above: its notes and audio. Below: its code if (c != kMaster) { const auto d = h.withTrimmedLeft (h.getWidth() - 26).withTrimmedBottom (3); g.setColour (juce::Colours::white.withAlpha (0.75f)); for (int k = -1; k < 2; ++k) g.fillEllipse ((float) d.getCentreX() + (float) k * 5 - 1.5f, (float) d.getCentreY() - 1.5f, 3, 3); hits.push_back ({ d, c, -1, more }); } hits.push_back ({ h, c, -1, pick });
+            auto h = q.removeFromTop (24); cell (h, c == kMaster ? String ("Master") : String (i + 1) + "  " + s.tracks[(size_t) c].name, c == ch ? Colour (0xff545454) : col::bar, (c == kMaster ? s.master.mute : s.silent (c)) ? col::dim : juce::Colours::white, true); { auto line = [&] (int y, float lv, Colour k) { g.setColour (col::bg); g.fillRect (h.getX() + 1, y, h.getWidth() - 2, 2); g.setColour (k); g.fillRect (h.getX() + 1, y, (int) ((float) (h.getWidth() - 2) * std::sqrt (juce::jlimit (0.0f, 1.0f, lv))), 2); }; line (h.getBottom() - 1, p.engine.gridLevel[(size_t) c], col::audio); line (h.getBottom() + 2, p.engine.codeLevel[(size_t) c], col::rec); } /* above: its notes and audio. Below: its code */ if (c != kMaster) { const auto d = h.withTrimmedLeft (h.getWidth() - 26).withTrimmedBottom (3); g.setColour (juce::Colours::white.withAlpha (0.75f)); for (int k = -1; k < 2; ++k) g.fillEllipse ((float) d.getCentreX() + (float) k * 5 - 1.5f, (float) d.getCentreY() - 1.5f, 3, 3); hits.push_back ({ d, c, -1, more }); } hits.push_back ({ h, c, -1, pick });
             { q.removeFromTop (4); auto o = q.removeFromTop (22); const int to = p.codeGoesTo (c); cell (o, "Out: " + (to == c ? String (c == kMaster ? "master" : "this track") : to == kMaster ? String ("Master") : String (s.posOf (to) + 1) + "  " + s.tracks[(size_t) to].name), to == c ? col::panel : col::cursor, to == c ? col::dim : juce::Colours::white, true); if (c != kMaster) hits.push_back ({ o, c, -1, outTo }); }
             const auto stack = x.blocks(); auto rows = q.removeFromTop (rowsShown * rowH2);
             for (int k = scrollY; k <= (int) stack.size() && k < scrollY + rowsShown; ++k)
@@ -205,6 +207,7 @@ void CodeView::mouseDown (const juce::MouseEvent& e)
         case addTo: return addMenu (h.channel, h.at); case remove: { store(); loaded = false; p.removeBlock (h.channel, h.row); open (h.channel, -1); return; }
         case pick: open (h.channel, h.row); dragCh = -1; if (h.row >= 0) { focus(); if (p.song().codeOf (h.channel).text[(size_t) h.row].containsNonWhitespaceChars()) { dragCh = h.channel; dragRow = h.row; } } return;
         case outTo: outMenu (h.channel); return; case more: channelMenu (h.channel); return;
+        case lessChannel: return deleteChannel (h.channel, true);
         case addChannel:
         {
             store(); const int t = p.addTrack ((int) p.song().layout.size()); if (t < 0) { tell ("No more channels", "A song can have " + String (kTracks) + " tracks."); return; }
@@ -226,6 +229,17 @@ void CodeView::soloChannel (int c, bool alone)
 {
     p.edit ([=] (Song& s) { const bool on = ! s.tracks[(size_t) c].solo; bool others = false; for (int t : s.layout) others |= t != c && s.tracks[(size_t) t].solo; if (alone) { for (int t : s.layout) s.tracks[(size_t) t].solo = false; for (auto& g : s.groups) g.solo = false; } s.tracks[(size_t) c].solo = alone ? on || others : on; });
 }
+// An empty one goes at once. With something in it, or on the grid under it, the minus asks first.
+void CodeView::deleteChannel (int c, bool ask)
+{
+    store(); const auto& s = p.song(); if (c == kMaster || ! s.has (c) || s.layout.size() < 2) return;
+    if (ask)
+    {
+        int notes = 0, clips = 0, blocks = 0; for (int n : notesIn (s.patterns, c)) notes += n; for (auto& q : s.patterns) clips += (int) q->tracks[(size_t) c].clips.size(); for (auto& t : s.codeOf (c).text) blocks += t.containsNonWhitespaceChars(); juce::StringArray in; auto say = [&] (int n, const char* one) { if (n > 0) in.add (String (n) + " " + one + (n == 1 ? "" : "s")); }; say (blocks, "code block"); say (notes, "note"); say (clips, "audio clip");
+        if (! in.isEmpty()) { PopupMenu m; m.addSectionHeader (in.joinIntoString (", ") + " in this channel"); m.addItem ("Delete " + String (s.posOf (c) + 1) + " " + s.tracks[(size_t) c].name, [this, c] { deleteChannel (c, false); }); m.addItem ("Keep it", [] {}); m.showMenuAsync (PopupMenu::Options()); return; }
+    }
+    const int at = s.posOf (c); loaded = false; p.removeTrack (c); const auto& l = p.song().layout; open (l[(size_t) juce::jlimit (0, (int) l.size() - 1, at)], -1); repaint();
+}
 // A channel is a track of the grid, so what is written there goes with it. Undo brings it all back.
 void CodeView::channelMenu (int c)
 {
@@ -235,7 +249,7 @@ void CodeView::channelMenu (int c)
     m.addItem ("Solo", true, s.tracks[(size_t) c].solo, [this, c] { soloChannel (c, false); }); m.addItem ("Solo only this one", [this, c] { p.edit ([=] (Song& x) { for (int t : x.layout) x.tracks[(size_t) t].solo = t == c; for (auto& g : x.groups) g.solo = false; }); }); m.addItem ("No solo", s.soloed(), false, [this] { p.edit ([] (Song& x) { for (auto& t : x.tracks) t.solo = false; for (auto& g : x.groups) g.solo = false; }); }); m.addSeparator();
     const bool room = s.layout.size() < (size_t) kTracks; const int at = s.posOf (c); m.addItem ("Add channel to the right", room, false, [this, at] { store(); const int t = p.addTrack (at + 1); if (t >= 0) open (t, -1); repaint(); }); m.addItem ("Duplicate", room, false, [this, c] { store(); p.duplicateTrack (c); });
     m.addItem ("Move left", at > 0, false, [this, c] { store(); p.moveTrack (c, -1); open (c, -1); repaint(); }); m.addItem ("Move right", at + 1 < (int) s.layout.size(), false, [this, c] { store(); p.moveTrack (c, 1); open (c, -1); repaint(); }); m.addSeparator();
-    m.addItem ("Delete channel" + (too.isEmpty() ? String() : ", with its " + too.joinIntoString (" and ") + " in the grid"), s.layout.size() > 1, false, [this, c] { store(); const int at = p.song().posOf (c); loaded = false; p.removeTrack (c); const auto& l = p.song().layout; open (l[(size_t) juce::jlimit (0, (int) l.size() - 1, at)], -1); }); m.showMenuAsync (PopupMenu::Options());
+    m.addItem ("Delete channel" + (too.isEmpty() ? String() : ", with its " + too.joinIntoString (" and ") + " in the grid"), s.layout.size() > 1, false, [this, c] { deleteChannel (c, false); }); m.showMenuAsync (PopupMenu::Options());
 }
 void CodeView::addMenu (int c, int at)
 {
