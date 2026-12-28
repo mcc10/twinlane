@@ -75,8 +75,8 @@ class Server(private val id: String, private val name: String, private val code:
             val say = { t: String -> o.write((t + "\n").toByteArray()); o.flush() }
             when (judge(w[1])) { 1 -> { say("NO code"); return s.close() }; 2 -> { say("NO wait"); return s.close() } }
             if (clients.size >= MOST) { say("NO busy"); return s.close() }
-            say("OK " + status()); s.soTimeout = 0; val c = Client(s, o, false); add(c); while (open) { val l = line(i) ?: break; if (l.isNotEmpty()) command(l) }; c.close()
-        } catch (e: Exception) { runCatching { s.close() } }
+            say("OK " + status()); s.soTimeout = 0; val c = Client(s, o, false); add(c); while (open) { val l = line(i) ?: break; if (l.isNotEmpty()) command(l) }; android.util.Log.i("TwinCam", "the other side left"); c.close()
+        } catch (e: Exception) { android.util.Log.i("TwinCam", "stopped listening: $e"); runCatching { s.close() } }
     }
 
     private fun browser(s: Socket, o: OutputStream, target: String) {
@@ -96,7 +96,7 @@ class Server(private val id: String, private val name: String, private val code:
         private val lock = Object(); private var shot: Shot? = null; private var news = false; @Volatile private var alive = true
         fun offer(x: Shot) = synchronized(lock) { shot = x; lock.notify() }
         fun offerStatus() = synchronized(lock) { news = true; lock.notify() }
-        fun start() { thread(name = "send") { try { while (alive) { var x: Shot?; var n: Boolean; synchronized(lock) { while (alive && shot == null && !news) lock.wait(); x = shot; n = news; shot = null; news = false }; if (!alive) break; if (n && !web) part("TLJS", status().toString().toByteArray(), 0, 0); x?.let { if (web) page(it) else part("TLJF", it.jpeg, it.turn, it.time) }; o.flush() } } catch (e: Exception) { }; close() } }
+        fun start() { thread(name = "send") { try { while (alive) { var x: Shot?; var n: Boolean; synchronized(lock) { while (alive && shot == null && !news) lock.wait(); x = shot; n = news; shot = null; news = false }; if (!alive) break; if (n && !web) part("TLJS", status().toString().toByteArray(), 0, 0); x?.let { if (web) page(it) else part("TLJF", it.jpeg, it.turn, it.time) }; o.flush() } } catch (e: Exception) { android.util.Log.i("TwinCam", "stopped sending: $e") }; close() } }
         private fun part(kind: String, b: ByteArray, turn: Int, time: Long) { o.write(ByteBuffer.allocate(20).put(kind.toByteArray()).putInt(b.size).putInt(turn).putLong(time).array()); o.write(b) }
         private fun page(x: Shot) { val e = exif(x.turn); o.write("--twinlane\r\nContent-Type: image/jpeg\r\nContent-Length: ${x.jpeg.size + e.size}\r\n\r\n".toByteArray()); o.write(x.jpeg, 0, 2); o.write(e); o.write(x.jpeg, 2, x.jpeg.size - 2); o.write("\r\n".toByteArray()) }
         fun close() { if (!alive && !clients.contains(this)) return; alive = false; runCatching { s.close() }; synchronized(lock) { lock.notifyAll() }; if (clients.remove(this)) changed() }

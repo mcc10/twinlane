@@ -10,7 +10,7 @@ Open `Twinlane-Camera.apk` on the phone. It does not come from the Play Store, s
 
 - **Twinlane Video:** press **+ Camera**, choose the phone, type the 6 numbers on its screen. On the same Wi-Fi it is found by itself; if not, type the address on the phone.
 - **OBS:** add a **Browser** source with the address on the phone's screen (tap it to send it to your computer). Width 1280, height 720. Without the editor.
-- **Switch camera**, **Light** and **720p / 1080p** are on the phone and, with zoom, in the editor. **Dim** darkens the screen while it goes on sending.
+- **Camera** (front, back), **Light** and **720p / 1080p** are on the phone and, with zoom, in the editor. **Dim** darkens the screen while it goes on sending.
 - The camera runs only while the app is on the screen. Keep the phone on its charger for long takes.
 - Up to six places can watch at once.
 

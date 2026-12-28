@@ -30,6 +30,10 @@ def size(j):
     while j[i] == 0xFF:
         if j[i + 1] in (0xC0, 0xC2): return struct.unpack(">HH", j[i + 5:i + 9])[::-1]
         i += 2 + struct.unpack(">H", j[i + 2:i + 4])[0]
+def last_words(kind, e, tb):
+    import traceback; traceback.print_exception(kind, e, tb); shot("bad.png"); print("APP PROCESS:", adb("shell", "pidof", "com.twinlane.camera")); print(adb("logcat", "-b", "crash", "-d")[-5000:]); t = adb("logcat", "-b", "main,system,events", "-d")
+    print("\n".join([l for l in t.splitlines() if re.search(r"twinlane|lowmemory|lmkd|am_kill|am_proc_died|am_crash|CameraX|TwinCam", l, re.I)][-70:]))
+sys.excepthook = last_words
 adb("shell", "settings", "put", "global", "hide_error_dialogs", "1"); time.sleep(20); adb("install", "-r", sys.argv[1]); adb("shell", "pm", "grant", "com.twinlane.camera", "android.permission.CAMERA"); adb("shell", "am", "start", "-W", "-n", "com.twinlane.camera/.MainActivity"); adb("forward", "tcp:47801", "tcp:47801"); print(adb("emu", "redir", "add", "udp:47800:47800"))
 t = ui(); code = re.search(r'text="(\d{3} \d{3})"', t).group(1).replace(" ", ""); right(len(code) == 6, "the code is on the screen"); time.sleep(4); shot("app.png")
 u = socket.socket(socket.AF_INET, socket.SOCK_DGRAM); u.settimeout(3); who = None
