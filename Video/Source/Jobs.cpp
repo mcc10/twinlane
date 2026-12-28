@@ -36,6 +36,7 @@ void Mix::add (double b0, double b1, float* l, float* r, int n, double, bool gui
 }
 void recall (const Project& p, double beat, Live& l)
 {
+    if (const auto* h = p.take ? p.take->heardAt (beat) : nullptr) l.follow.v = h->v;
     if (const auto* k = p.take ? p.take->knobsAt (beat) : nullptr) { const auto& v = *k; l.fade = v[0]; for (size_t i = 0; i < 8; ++i) l.layer[i] = v[1 + i]; l.hue = v[9]; l.sat = v[10]; l.synthWarp = v[11]; l.synthHue = v[12]; }
 }
 
@@ -45,17 +46,19 @@ void Exporter::run()
 {
     ComThread com; const double t0 = p->secAt (set.from), t1 = p->secAt (set.to); const auto frames = (juce::int64) std::ceil ((t1 - t0) * set.fps - 1.0e-6); auto part = set.file.getSiblingFile (set.file.getFileNameWithoutExtension() + " (unfinished).mp4");
     {
-        auto w = MovieWriter::create (part, set.w, set.h, set.fps, set.sound, set.quality, error); if (! w) { done = true; return; } Renderer r; Ears ears; ears.prepare (48000); juce::int64 played = 0; std::vector<float> a, b;
+        auto w = MovieWriter::create (part, set.w, set.h, set.fps, set.sound, set.quality, error); if (! w) { done = true; return; } std::unique_ptr<MovieWriter> w2; if (set.matte != File()) { set.matte.deleteFile(); w2 = MovieWriter::create (set.matte, set.w, set.h, set.fps, false, set.quality, error); if (! w2) { w.reset(); part.deleteFile(); done = true; return; } } Renderer r; Ears ears; ears.prepare (48000); juce::int64 played = 0; std::vector<float> a, b;
         for (juce::int64 f = 0; f < frames && error.isEmpty(); ++f)
         {
             if (threadShouldExit()) { error = "Stopped"; break; } const auto until = (f + 1) * 48000 / set.fps; const int n = (int) (until - played); a.assign ((size_t) n, 0); b.assign ((size_t) n, 0);
             for (int i = 0; i < n; i += 128) { const int k = std::min (128, n - i); mix->add (p->beatAt (t0 + (double) (played + i) / 48000), p->beatAt (t0 + (double) (played + i + k) / 48000), a.data() + i, b.data() + i, k, 48000, true); } played = until;
-            for (auto* v : { &a, &b }) for (auto& x : *v) x = juce::jlimit (-1.0f, 1.0f, x); ears.feed (a.data(), b.data(), n); if (set.sound && ! w->sound (a.data(), b.data(), n)) error = w->error;
-            const double beat = p->beatAt (t0 + (double) f / set.fps); Live live; live.cameras = false; recall (*p, beat, live); if (error.isEmpty() && ! w->picture (*r.render (*p, beat, set.w, set.h, ears.hear(), live))) error = w->error.isEmpty() ? String ("Writing stopped") : w->error; progress = (float) (f + 1) / (float) std::max<juce::int64> (1, frames);
+            for (auto* v : { &a, &b }) for (auto& x : *v) x = juce::jlimit (-1.0f, 1.0f, x); ears.feed (a.data(), b.data(), n); if (set.only) { std::fill (a.begin(), a.end(), 0.0f); std::fill (b.begin(), b.end(), 0.0f); for (int i = 0; i < n; i += 128) { const int k = std::min (128, n - i); set.only->add (p->beatAt (t0 + (double) (until - n + i) / 48000), p->beatAt (t0 + (double) (until - n + i + k) / 48000), a.data() + i, b.data() + i, k, 48000, false); } } if (set.sound && ! w->sound (a.data(), b.data(), n)) error = w->error;
+            const double beat = p->beatAt (t0 + (double) f / set.fps); Live live; live.cameras = false; recall (*p, beat, live); if (w2) { live.fade = live.hue = 0; live.sat = 1; } const auto hear = ears.hear(); const auto pic = r.render (*p, beat, set.w, set.h, hear, live); if (error.isEmpty() && ! w->picture (*pic)) error = w->error.isEmpty() ? String ("Writing stopped") : w->error;
+            if (w2 && error.isEmpty()) { live.ground = 255; const auto white = r.render (*p, beat, set.w, set.h, hear, live); Frame m (set.w, set.h); for (size_t i = 0; i < m.px.size(); i += 4) { for (size_t c = 0; c < 3; ++c) m.px[i + c] = (juce::uint8) juce::jlimit (0, 255, 255 - (white->px[i + c] - pic->px[i + c])); m.px[i + 3] = 255; } if (! w2->picture (m)) error = w2->error.isEmpty() ? String ("Writing stopped") : w2->error; } // over black and over white: the difference is what shows through
+            progress = (float) (f + 1) / (float) std::max<juce::int64> (1, frames);
         }
-        if (error.isEmpty() && ! w->finish()) error = w->error.isEmpty() ? String ("The file could not be finished") : w->error;
+        if (w2 && error.isEmpty() && ! w2->finish()) error = w2->error; if (error.isEmpty() && ! w->finish()) error = w->error.isEmpty() ? String ("The file could not be finished") : w->error;
     }
-    if (error.isEmpty() && ! part.moveFileTo (set.file)) error = "The file is open in another program, so it was saved as " + part.getFileName(); else if (error.isNotEmpty()) part.deleteFile(); done = true;
+    if (error.isEmpty() && ! part.moveFileTo (set.file)) error = "The file is open in another program, so it was saved as " + part.getFileName(); else if (error.isNotEmpty()) part.deleteFile(); if (error.isNotEmpty() && set.matte != File()) set.matte.deleteFile(); done = true;
 }
 
 // ---------------------------------------------------------------- recording the screen

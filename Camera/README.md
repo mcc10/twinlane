@@ -9,8 +9,8 @@ Open `Twinlane-Camera.apk` on the phone. It does not come from the Play Store, s
 ## Use
 
 - **Twinlane Video:** press **+ Camera**, choose the phone, type the 6 numbers on its screen. On the same Wi-Fi it is found by itself; if not, type the address on the phone.
-- **OBS:** add a **Browser** source with the address on the phone's screen (tap it to send it to your computer). Width 1280, height 720. Without the editor.
-- **Camera** (front, back), **Light** and **720p / 1080p** are on the phone and, with zoom, in the editor. **Dim** darkens the screen while it goes on sending.
+- **OBS:** add a **Browser** source with the address on the phone's screen (tap it to send it to your computer). Width 1280, height 720. Its microphone comes with it: tick **Control audio via OBS** in the source. Without the editor.
+- **Camera** (front, back), **Light**, **Mic** and **720p / 1080p** are on the phone and, with zoom, in the editor. **Dim** darkens the screen while it goes on sending.
 - The camera runs only while the app is on the screen. Keep the phone on its charger for long takes.
 - Up to six places can watch at once.
 
@@ -18,7 +18,7 @@ Open `Twinlane-Camera.apk` on the phone. It does not come from the Play Store, s
 
 Nothing leaves your network. Nobody gets a picture without the code, and five wrong codes make the phone wait. **New code** throws everyone out. The pictures are not encrypted on their way, so use it on a network you trust.
 
-It sends pictures, not sound.
+The microphone is open only while **Mic on** shows and something is connected. The green bar is its level.
 
 ## Build
 

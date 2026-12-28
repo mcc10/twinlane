@@ -10,6 +10,6 @@ class ObsFeed : private juce::Thread
 public:
     explicit ObsFeed (VideoProcessor&); ~ObsFeed() override; String address() const; int watching() const { return count; } String error() const { return port == 0 ? String ("No free network port was found") : String(); } static constexpr int kFirst = 47810;
 private:
-    struct Guest; void run() override; void greet (std::unique_ptr<juce::StreamingSocket>); VideoProcessor& p; juce::StreamingSocket door; int port = 0; String key; std::atomic<int> count { 0 }; std::vector<std::unique_ptr<Guest>> guests; std::mutex lock; struct Drawer; std::unique_ptr<Drawer> drawer;
+    struct Guest; void run() override; void greet (std::unique_ptr<juce::StreamingSocket>); VideoProcessor& p; juce::StreamingSocket door; int port = 0; String key; std::atomic<int> count { 0 }; std::vector<std::unique_ptr<Guest>> guests; struct Hearer; std::vector<std::unique_ptr<Hearer>> listeners; std::mutex lock; struct Drawer; std::unique_ptr<Drawer> drawer;
 };
 } // namespace tv

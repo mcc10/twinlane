@@ -6,9 +6,9 @@ namespace tv
 struct Mix // the sound of the clips, ready to be played by any thread
 {
     struct Item { SoundPtr s; Clip c; float gain; }; ProjectPtr p; std::vector<Item> items; void add (double b0, double b1, float* l, float* r, int n, double rate, bool guides) const; // from beat b0 to b1
-    static std::shared_ptr<const Mix> make (ProjectPtr, const std::map<String, SoundPtr>&);
+    static std::shared_ptr<const Mix> make (ProjectPtr, const std::map<String, SoundPtr>&); bool silent() const { for (auto& i : items) if (i.gain > 0 && (i.c.v[pSound] > 0 || i.c.curves.count (pSound) || i.c.moved (pSound)) && ! i.c.guide) return false; return true; }
 };
-struct ExportSettings { File file; double from = 0, to = 0; int w = 1920, h = 1080, fps = 30; double quality = 1; bool sound = true; };
+struct ExportSettings { File file; double from = 0, to = 0; int w = 1920, h = 1080, fps = 30; double quality = 1; bool sound = true; File matte; std::shared_ptr<const Mix> only; /* for a bounce: the file for what is see-through, and the sound of its layers alone */ };
 void recall (const Project&, double beat, Live&); // the host's knobs as they were when the song was captured
 class Exporter : public juce::Thread
 {

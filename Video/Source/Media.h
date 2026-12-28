@@ -29,6 +29,7 @@ class SoundTap // sound that arrives by itself, turned into 48000 a second
 {
 public:
     virtual ~SoundTap() = default; void put (const float* l, const float* r, int n, double rate); int take (float* l, float* r, int n); String error; // take adds to what is there
+    int ready() const { return (int) (in.load (std::memory_order_acquire) - out.load (std::memory_order_relaxed)); } void skip (int n) { out.store (out.load (std::memory_order_relaxed) + (juce::uint32) std::min (n, ready()), std::memory_order_release); } // both for the one who takes
 private:
     static constexpr juce::uint32 kSize = 1u << 18; std::vector<float> ring = std::vector<float> (kSize * 2); std::atomic<juce::uint32> in { 0 }, out { 0 }; double pos = 0; float last[2] {}; // one thread puts, one takes, neither waits
 };

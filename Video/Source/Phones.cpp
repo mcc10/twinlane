@@ -32,7 +32,7 @@ struct Phones::Link : juce::Thread
     Link (Phones& q, String i) : juce::Thread ("phone"), p (q), id (std::move (i)) {} ~Link() override { signalThreadShouldExit(); notify(); stopThread (6000); }
     bool take (juce::StreamingSocket& s, void* d, int n) { auto* o = (char*) d; auto since = juce::Time::getMillisecondCounter(); while (n > 0) { if (threadShouldExit() || again || juce::Time::getMillisecondCounter() - wanted > 10000) return false; send (s); const int r = s.waitUntilReady (true, 50); if (r < 0 || (r == 0 && juce::Time::getMillisecondCounter() - since > 8000)) return false; if (r == 0) continue; const int k = s.read (o, n, false); if (k <= 0) return false; o += k; n -= k; since = juce::Time::getMillisecondCounter(); } return true; }
     void send (juce::StreamingSocket& s) { juce::StringArray c; { const std::lock_guard<std::mutex> l (lock); if (commands.isEmpty()) return; c.swapWith (commands); } const auto t = c.joinIntoString ("\n") + "\n"; s.write (t.toRawUTF8(), (int) t.getNumBytesAsUTF8()); }
-    void status (const juce::var& v) { const std::lock_guard<std::mutex> l (lock); info.lenses.clear(); if (auto* a = v["lenses"].getArray()) for (auto& x : *a) info.lenses.add (x.toString().substring (0, 30)); info.lens = v["lens"]; info.height = v.getProperty ("height", 720); info.hasLight = v["hasLight"]; info.light = v["light"]; info.zoom = v.getProperty ("zoom", 1.0); info.zoomMin = v.getProperty ("zoomMin", 1.0); info.zoomMax = v.getProperty ("zoomMax", 1.0); }
+    void status (const juce::var& v) { const std::lock_guard<std::mutex> l (lock); info.lenses.clear(); if (auto* a = v["lenses"].getArray()) for (auto& x : *a) info.lenses.add (x.toString().substring (0, 30)); info.lens = v["lens"]; info.height = v.getProperty ("height", 720); info.hasLight = v["hasLight"]; info.light = v["light"]; info.hasMic = v.hasProperty ("mic"); info.mic = v["mic"]; info.zoom = v.getProperty ("zoom", 1.0); info.zoomMin = v.getProperty ("zoomMin", 1.0); info.zoomMax = v.getProperty ("zoomMax", 1.0); }
     void state (State s) { const std::lock_guard<std::mutex> l (lock); info.state = s; }
     void run() override
     {
@@ -41,7 +41,7 @@ struct Phones::Link : juce::Thread
             if (juce::Time::getMillisecondCounter() - wanted > 10000) { state (away); wait (300); continue; } Known k; { const std::lock_guard<std::mutex> l (p.lock); const auto i = p.all.find (id); if (i != p.all.end()) k = i->second; } if (k.host.isEmpty() || k.code.isEmpty()) { state (away); wait (300); continue; } again = false; { const std::lock_guard<std::mutex> l (lock); if (info.state != on) info.state = joining; info.name = k.name; }
             juce::StreamingSocket s; State then = away; if (s.connect (k.host, k.port, 2500))
             {
-                const auto hello = "TLCAM1 " + k.code + "\n"; s.write (hello.toRawUTF8(), (int) hello.getNumBytesAsUTF8()); String line; char c = 0; while (line.length() < 4000 && take (s, &c, 1) && c != '\n') line << c;
+                const auto hello = "TLCAM1 " + k.code + " sound\n"; s.write (hello.toRawUTF8(), (int) hello.getNumBytesAsUTF8()); String line; char c = 0; while (line.length() < 4000 && take (s, &c, 1) && c != '\n') line << c;
                 if (line == "NO code") then = wrongCode; else if (line == "NO wait") then = Phones::wait; else if (line == "NO busy") then = busy; else if (line.startsWith ("OK ")) { status (juce::JSON::parse (line.substring (3))); state (on); pump (s); }
             }
             { const std::lock_guard<std::mutex> l (lock); info.state = then; info.rate = 0; frame.reset(); } ++p.count; const int rest = then == wrongCode ? 600000 : then == Phones::wait ? 31000 : 1500; for (int t = 0; t < rest && ! again && ! threadShouldExit() && juce::Time::getMillisecondCounter() - wanted < 10000; t += 100) wait (100);
@@ -52,10 +52,14 @@ struct Phones::Link : juce::Thread
         juce::MemoryBlock b; double last = juce::Time::getMillisecondCounterHiRes(); for (;;)
         {
             juce::uint8 h[20]; if (! take (s, h, 20)) return; const int n = (int) juce::ByteOrder::bigEndianInt (h + 4), turn = (int) juce::ByteOrder::bigEndianInt (h + 8); if (n < 0 || n > 20000000) return; b.setSize ((size_t) n); if (! take (s, b.getData(), n)) return;
-            if (std::memcmp (h, "TLJS", 4) == 0) { status (juce::JSON::parse (b.toString())); ++p.count; continue; } if (std::memcmp (h, "TLJF", 4) != 0) return; if (const auto f = turned (fromJpeg (b.getData(), b.getSize()), turn)) { const double now = juce::Time::getMillisecondCounterHiRes(); const std::lock_guard<std::mutex> l (lock); frame = f; info.rate = info.rate * 0.9 + 0.1 * 1000 / std::max (1.0, now - last); last = now; } ++p.count;
+            if (std::memcmp (h, "TLJS", 4) == 0) { status (juce::JSON::parse (b.toString())); ++p.count; continue; } if (std::memcmp (h, "TLJA", 4) == 0) { hear (b, turn); continue; } if (std::memcmp (h, "TLJF", 4) != 0) return; if (const auto f = turned (fromJpeg (b.getData(), b.getSize()), turn)) { const double now = juce::Time::getMillisecondCounterHiRes(); const std::lock_guard<std::mutex> l (lock); frame = f; info.rate = info.rate * 0.9 + 0.1 * 1000 / std::max (1.0, now - last); last = now; } ++p.count;
         }
     }
-    Phones& p; const String id; mutable std::mutex lock; FramePtr frame; Info info; juce::StringArray commands; std::atomic<juce::uint32> wanted { 0 }; std::atomic<bool> again { false };
+    void hear (const juce::MemoryBlock& b, int rate) // 16-bit numbers, one channel
+    {
+        if (rate < 8000 || rate > 192000) return; std::vector<std::shared_ptr<SoundTap>> to; { const std::lock_guard<std::mutex> l (lock); for (auto i = ears.begin(); i != ears.end();) if (auto e = i->lock()) { to.push_back (std::move (e)); ++i; } else i = ears.erase (i); } const int n = (int) b.getSize() / 2; std::vector<float> x ((size_t) n); const auto* d = (const juce::uint8*) b.getData(); for (int i = 0; i < n; ++i) x[(size_t) i] = (float) (juce::int16) juce::ByteOrder::littleEndianShort (d + i * 2) / 32768; for (auto& e : to) e->put (x.data(), x.data(), n, rate);
+    }
+    std::vector<std::weak_ptr<SoundTap>> ears; Phones& p; const String id; mutable std::mutex lock; FramePtr frame; Info info; juce::StringArray commands; std::atomic<juce::uint32> wanted { 0 }; std::atomic<bool> again { false };
 };
 Phones::Phones() { load(); finder = std::make_unique<Finder> (*this); }
 Phones::~Phones() { finder.reset(); std::map<String, std::shared_ptr<Link>> l; { const std::lock_guard<std::mutex> g (lock); l.swap (links); } for (auto& [i, k] : l) k->signalThreadShouldExit(); l.clear(); }
@@ -69,6 +73,8 @@ std::shared_ptr<Phones::Link> Phones::link (const String& id, bool make) { const
 FramePtr Phones::picture (const String& id) { const auto l = link (id, true); if (! l) return nullptr; const auto now = juce::Time::getMillisecondCounter(); l->wanted = now; const std::lock_guard<std::mutex> g (l->lock); if (l->info.state == away) finder->asked = now; return l->frame; }
 Phones::Info Phones::info (const String& id) const { const auto l = const_cast<Phones*> (this)->link (id, false); if (! l) return {}; const std::lock_guard<std::mutex> g (l->lock); return l->info; }
 void Phones::tell (const String& id, const String& c) { if (const auto l = link (id, false)) { const std::lock_guard<std::mutex> g (l->lock); const auto kind = c.upToFirstOccurrenceOf (" ", true, false); for (int i = l->commands.size(); --i >= 0;) if (l->commands[i].startsWith (kind)) l->commands.remove (i); l->commands.add (c); } }
+std::vector<std::pair<String, Phones::Info>> Phones::connected() const { std::vector<std::shared_ptr<Link>> l; { const std::lock_guard<std::mutex> g (lock); for (auto& [i, k] : links) l.push_back (k); } std::vector<std::pair<String, Info>> v; for (auto& k : l) { const std::lock_guard<std::mutex> g (k->lock); if (k->info.state == on) v.push_back ({ k->id, k->info }); } return v; }
+void Phones::listen (const String& id, std::shared_ptr<SoundTap> t) { if (const auto l = link (id, true)) { const std::lock_guard<std::mutex> g (l->lock); l->ears.push_back (t); } }
 bool Phones::any() const { const std::lock_guard<std::mutex> l (lock); return ! links.empty(); }
 bool Phones::knows (const String& id) const { const std::lock_guard<std::mutex> l (lock); return all.count (id) > 0; }
 Phones::Known Phones::known (const String& id) const { const std::lock_guard<std::mutex> l (lock); const auto i = all.find (id); return i == all.end() ? Known() : i->second; }

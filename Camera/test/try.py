@@ -34,7 +34,7 @@ def last_words(kind, e, tb):
     import traceback; traceback.print_exception(kind, e, tb); shot("bad.png"); print("APP PROCESS:", adb("shell", "pidof", "com.twinlane.camera")); print(adb("logcat", "-b", "crash", "-d")[-5000:]); t = adb("logcat", "-b", "main,system,events", "-d")
     print("\n".join([l for l in t.splitlines() if re.search(r"twinlane|lowmemory|lmkd|am_kill|am_proc_died|am_crash|CameraX|TwinCam", l, re.I)][-70:]))
 sys.excepthook = last_words
-adb("shell", "settings", "put", "global", "hide_error_dialogs", "1"); time.sleep(20); adb("install", "-r", sys.argv[1]); adb("shell", "pm", "grant", "com.twinlane.camera", "android.permission.CAMERA"); adb("shell", "am", "start", "-W", "-n", "com.twinlane.camera/.MainActivity"); adb("forward", "tcp:47801", "tcp:47801"); print(adb("emu", "redir", "add", "udp:47800:47800"))
+adb("shell", "settings", "put", "global", "hide_error_dialogs", "1"); time.sleep(20); adb("install", "-r", sys.argv[1]); adb("shell", "pm", "grant", "com.twinlane.camera", "android.permission.CAMERA"); adb("shell", "pm", "grant", "com.twinlane.camera", "android.permission.RECORD_AUDIO"); adb("shell", "am", "start", "-W", "-n", "com.twinlane.camera/.MainActivity"); adb("forward", "tcp:47801", "tcp:47801"); print(adb("emu", "redir", "add", "udp:47800:47800"))
 t = ui(); code = re.search(r'text="(\d{3} \d{3})"', t).group(1).replace(" ", ""); right(len(code) == 6, "the code is on the screen"); time.sleep(4); shot("app.png")
 u = socket.socket(socket.AF_INET, socket.SOCK_DGRAM); u.settimeout(3); who = None
 for _ in range(4):
@@ -62,6 +62,15 @@ def web(p):
     try: r = urllib.request.urlopen("http://127.0.0.1:47801" + p, timeout=10); return r.status, r.read(60000)
     except urllib.error.HTTPError as e: return e.code, b""
 right(web(f"/obs?code={code}")[0] == 200, "the page for OBS opens"); right(web("/obs?code=1")[0] == 403, "but not without the code"); x = web(f"/video?code={code}")[1]; right(x.count(b"--twinlane") >= 1 and b"\xff\xd8" in x, "and has pictures"); s.close()
+s, a = join(code + " sound"); right(json.loads(a[3:])["mic"] is True, "the microphone is on"); t0 = time.time(); got = 0; rate = 0
+while time.time() - t0 < 6:
+    k, turn, b = part(s)
+    if k == b"TLJA": got += len(b); rate = turn
+print(got / 6 / 2, "numbers of sound a second"); right(rate == 48000 and 40000 < got / 6 / 2 < 56000, "its sound comes at the right speed")
+s.sendall(b"MIC 0\n"); right(state(lambda v: v["mic"] is False), "it can be switched off from the computer"); time.sleep(1); t0 = time.time(); got = 0; seen = 0
+while time.time() - t0 < 3: k = part(s)[0]; seen += 1; got += k == b"TLJA"
+right(got < 60 and seen > 10, f"and then it is silent ({got} pieces left on the way)"); s.sendall(b"MIC 1\n"); right(state(lambda v: v["mic"] is True), "and on again"); s.close()
+r = urllib.request.urlopen(f"http://127.0.0.1:47801/sound?code={code}", timeout=10); right(len(r.read(96000)) == 96000, "OBS gets the sound"); r.close(); right(web("/sound?code=1")[0] == 403, "but not without the code")
 s, _ = join(code); pictures = 0
 for i in range(24): # one connection has to live through all of it
     s.sendall([b"HEIGHT 720\n", b"LENS 0\n", b"HEIGHT 1080\n", b"LENS 1\n"][i % 4]); t0 = time.time()

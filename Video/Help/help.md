@@ -1,0 +1,280 @@
+# Start here
+
+Twinlane Video puts layers of video, pictures, text, colour and moving shapes on a timeline that counts in beats, so everything lines up with your song.
+
+## Your first video
+1. Drop a video or a picture on the window, or press **+ Video**.
+2. Press **+ Text** or **+ Synth** to put something over it.
+3. Click a clip. Its settings appear on the right. Drag a setting's bar to change it.
+4. Play. In the program that is **Space**. In Twinlane, the picture follows Twinlane's own Play.
+5. Press **Export** for an MP4 file.
+
+**File > Load the demo** shows most of it at work.
+
+## Inside Twinlane
+- Put **Twinlane Video** on the **master**, as an effect. Your sound goes through it unchanged.
+- The video is saved in the song.
+- Twinlane's first eight knobs for it are fade to black, layers 1 to 4, hue, synth warp and synth colour. Automate them as you would any effect.
+
+Hold the mouse over any setting for a moment to see what it does.
+
+# Clips and layers
+
+## Clips
+- Drag a clip to move it, also to another layer. **Ctrl+drag** makes a copy.
+- Drag its left or right end to trim it.
+- Drag the small squares at its top corners to **fade** it in or out. For a crossfade, overlap two clips and fade both.
+- **S** splits the chosen clip at the playhead. **Del** deletes it. **Ctrl+D** copies it right after itself.
+- Right-click a clip for more, an empty place to add something there.
+- Clips land on beats while **Snap** is on. Hold **Alt** to place one freely.
+
+## Layers
+- The top layer is in front.
+- **M** hides a layer and **S** shows it alone.
+- Drag **Opacity** to see through it. Double-click it for 100%.
+- The next button is the **blend**. Screen and Add keep the light parts and suit bright shapes on black. Multiply keeps the dark parts. Difference turns colours over.
+- The round dot gives the whole layer a colour. Right-click the layer for how much, and to move or delete it. Double-click its name to change it.
+
+## In the picture
+Drag moves the chosen clip, the wheel sizes it, and a double-click fills the screen.
+
+## Video clips
+- **Speed**, **Starts at** and **Playing** (once, again and again, backwards) are in the clip's settings.
+- **Speed goes with the song's tempo** keeps a clip locked to the beat when the tempo changes.
+- A video's own sound is at 0 inside Twinlane, because the song is the sound there. Turn up **Volume** to hear it.
+
+# Automation
+
+Automation moves a setting by itself over time, along a line that you draw.
+
+1. Press **A** beside a setting. The clip grows, with a line in it.
+2. Click in the clip to add a point. Drag points to move them.
+3. Right-click a point to make its line **straight**, **smooth**, or **stay and jump**, or to delete it.
+
+- Moving a setting that is automated puts a point at the playhead.
+- A setting with a blue bar is automated. Press its **A** to see its line again.
+- Right-click the setting, **Stop automating it**, to take the line away.
+
+For something that goes round and round, an LFO is quicker.
+
+# LFOs and tracks that move things
+
+An LFO moves a setting up and down by itself, in time with the beat. A track in Twinlane can do the same with its loudness or its pitch.
+
+## In a clip
+1. Choose the clip. Under **LFOs**, press **+ LFO**. Or right-click a setting and choose **Move it with an LFO**.
+2. **Moves** is the setting it moves.
+3. **With** is what moves it.
+4. **Every** is how long one turn takes, from a quarter of a beat to 16 bars.
+5. **Amount** is how far it goes. Below 0% it goes the other way.
+6. **Starts at** shifts it, so that two LFOs do not move together.
+
+The green line in a setting's bar shows where it is at this moment. A clip can have six LFOs. They work on every kind of picture, not only on the synth, and they add to automation.
+
+## LFOs that move each other
+**Moves** can also be another LFO's **amount** or **speed**.
+
+- Set LFO 1's Amount to 0%, and let a slow LFO 2 move **LFO 1 amount**: the movement swells and dies away.
+- Let LFO 2 move **LFO 1 speed**: it races and slows down, up to eight times as fast or as slow.
+- A chain can go on, LFO 3 on 2 on 1, and two may move each other.
+- In a clip, a track can move an LFO's amount, not its speed. In the Video Synth it can move both.
+
+## The waves
+- **Sine** and **Triangle** go smoothly up and down.
+- **Rise** and **Fall** go one way and jump back.
+- **Square** jumps between two places.
+- **Steps** jumps to a new random place each turn. **Drift** glides between random places. Both are the same each time you play.
+
+## A track in Twinlane
+1. In Twinlane, put **Twinlane Video Follow** on the track: **Add effect > VST plug-ins**. The track sounds the same.
+2. Give it a letter with **Send as**. Each track needs its own letter, up to eight.
+3. Turn up **Sensitivity** until loud parts reach the top of its meter.
+4. In the clip's LFO, or in the Video Synth, set **With** to **Track A loudness** or **Track A pitch**.
+
+- **Loudness** suits drums: a kick can push **Warp** or **Size**.
+- **Pitch** suits bass, lead and single-note guitar: a melody can choose the **Colour**. It hears one note at a time, so chords confuse it. Between notes it stays where it was.
+- **Lowest note** and **Highest note** set which notes are 0% and 100%. Set them close to what you play to get the most movement.
+- **Release** and **Glide** smooth it.
+- In a clip, a track cannot move **Rate** or **Volume**. In the Video Synth it can move Rate.
+- For an exported video to have these movements, press **Capture song** first.
+
+# The video synth
+
+A **Synth** clip draws moving shapes, without any video file.
+
+- **Shape** is the kind of picture: Bars, Rings, Plasma, Tunnel, Weave, Moire, Scope and Clouds. **Scope** draws the sound itself.
+- **Shapes across** and **Shapes down** are how many there are.
+- **Warp** bends them, **Fold** makes finer lines, **Mirrors** makes a kaleidoscope and **Pixels** makes blocks.
+- **Rate** is how fast it moves, in turns a beat.
+- **Colour**, **Colour spread** and **Colour depth** are its colours.
+- **Pulse warp**, **Pulse size** and **Pulse light** follow the sound. **Listens to** chooses the bass, the middle, the treble or everything.
+
+## Good starts
+- Rings with Mirrors at 6, on a layer that blends with **Screen**.
+- Weave with a Sine LFO on Warp, every 4 bars.
+- Tunnel with Pulse light listening to the bass.
+- Scope on black, over a video, with **Add**.
+
+# The Video Synth plug-in
+
+**Twinlane Video Synth** is an instrument: notes from a track in Twinlane play the picture.
+
+1. In Twinlane: **Sound > New > VST instrument > Twinlane Video Synth**, and write or play notes. It makes no sound.
+2. In Twinlane Video, add a **Synth** clip.
+3. Set the clip's **Played by** to **Video Synth plug-in, channel 1**.
+
+- Higher notes have more and smaller shapes, and other colours. An octave goes once around the colours. Up to four notes show at once.
+- How hard a note is played is how bright it is. **Attack** and **Release** are how it comes and goes.
+- With **Notes play it** off, the picture is always there.
+- For a second one, set its **Channel** to 2, and the clip to channel 2.
+- It has four **LFOs**. **With** can also be a track that has Twinlane Video Follow.
+- All its settings can be automated in Twinlane.
+
+The program of the same name works alone, with a MIDI keyboard or the keys on the screen.
+
+# Bounce
+
+On a tape deck you mix some tracks down to one, to have the others free again. **Bounce** does that with layers.
+
+1. Press **Bounce**, at the bottom right, or right-click a layer.
+2. Tick the layers.
+3. Press **Bounce**. The result is one clip on the topmost of them. The others are empty and keep their places.
+
+- What was see-through stays see-through, so other layers can go on behind it.
+- The clips' own sound is in it. The song is not, so it is never doubled.
+- Everything that moved is in it: automation, LFOs, the Video Synth, and tracks with **Twinlane Video Follow**. Those letters are then free for other tracks.
+- Inside Twinlane, press **Capture song** first if something moves with the song.
+- It plays more easily than many layers do.
+- **To go back:** right-click the clip and choose **Unbounce**. The layers come back as they were. **Ctrl+Z** works too.
+- You can bounce a bounce.
+- Live cameras stay where they are. Record a take first.
+- A layer that lay between the ones you chose ends up behind the result.
+- Difference and Lighten can look a little different over what is behind them.
+
+The files are in your Videos folder, under **Twinlane Video > Bounces**. Each bounce has two, and needs both.
+
+# Sound and the mixer
+
+The **mixer** under the picture shows every sound that can be recorded or sent to OBS. **Mixer**, at the bottom right, hides and shows it.
+
+- **Twinlane** (or **This program**) is the internal sound: what this window plays or passes on.
+- Each **phone** that is connected has its own strip for its microphone.
+- **Microphone** is the one your computer uses.
+- **Computer** is everything the computer plays, other programs too. While it is on, the internal sound is not added a second time.
+- **Mix** is all of it together.
+
+## Using it
+- Drag in a meter to set how loud that sound is. The white line is where it stands. Double-click it for 0 dB.
+- **M** mutes a sound. **Microphone** and **Computer** start muted, and are closed while they are muted.
+- Green is good. Aim for the top of the green on the loudest parts. A red light at the end means it was too loud: turn it down, then click the light.
+
+The mixer changes what is **recorded** and what **OBS** gets. It does not change what you hear from your speakers, and it does not change the exported song.
+
+A phone's microphone is not played through your speakers, so it cannot whistle.
+
+# Phone cameras
+
+An Android phone with **Twinlane Camera** is a live layer, with its microphone.
+
+1. Open Twinlane Camera on the phone. The phone and the computer have to be on the same Wi-Fi.
+2. Press **+ Camera** and choose the phone. If it is not in the list, type the address on its screen.
+3. Type the six numbers on the phone. After this it connects by itself.
+
+- The clip's settings have the phone's camera, zoom, light, picture size and microphone.
+- It is **live**: nothing is kept until you press **Record this camera**. The take lands on a layer of its own, with the mixer's sound.
+- Live cameras are not exported. Their takes are.
+- When a take has the song in it, its Volume starts at 0, so that you do not hear the song twice. Mute the song in the mixer before you record to keep the microphone alone.
+- Several phones can be connected. Each is a clip.
+- The phone sends only while its app is on the screen.
+
+# Recording the screen
+
+1. Set the sound in the **mixer** first. To record other programs, unmute **Computer**.
+2. Press **Record screen** and choose the screen.
+3. Press **Stop**. The recording lands on a layer named Screen.
+
+The files are in your Videos folder, under **Twinlane Video > Recordings**.
+
+It records whole screens. Screens larger than 2600 x 1700 are recorded at half size.
+
+# OBS and streaming
+
+1. Press **OBS > Send the picture to OBS**. The address is copied.
+2. In OBS, under **Sources**, press **+**, then **Browser**.
+3. Paste the address as the **URL**. Set the width and height that the OBS menu here shows.
+
+OBS shows the finished picture, also while this window is closed. The address stays the same, and works on this computer only.
+
+## Sound in OBS
+The mixer's sound goes to OBS with the picture.
+
+- In the Browser source, tick **Control audio via OBS**, so that it has its own level there.
+- In OBS's Audio Mixer, **mute Desktop Audio**. Otherwise the song is in the stream twice.
+- To send the picture only, switch off **Send the mixer's sound too** in the OBS menu here.
+
+## A phone in OBS without this editor
+The phone's app shows an address for OBS. Use it as the URL of a Browser source. Its microphone comes with it.
+
+# Exporting
+
+**Export** makes an MP4 file, from the start to the end of the last clip. Size and pictures a second are under **The video**: click an empty place in the timeline to see them.
+
+## From inside Twinlane
+Twinlane plays the song, so the video does not have it yet.
+
+1. Press **Capture song**.
+2. Play the song in Twinlane from its start, and let it stop.
+3. Press **Export**.
+
+The capture keeps the sound, the tempo, the knobs you automated in Twinlane, what the Video Synth played and what Twinlane Video Follow heard. Capture again when you change the song.
+
+**This picture (PNG)** in the same menu saves one picture.
+
+# Keys and mouse
+
+- **Space**: play or stop (in the program)
+- **Home**: to the start
+- **S**: split the clip at the playhead
+- **Del**: delete the clip
+- **Ctrl+D**: copy the clip after itself
+- **Ctrl+Z**, **Ctrl+Y**: undo, redo
+- **Ctrl+S**, **Ctrl+Shift+S**: save, save as
+- **Ctrl+O**: open
+- **F1**: this help
+- **Ctrl+wheel**: zoom the timeline
+- **Shift+wheel**: move along it
+- **Alt while dragging**: do not snap to beats
+- **Ctrl while dragging a clip**: copy it
+- **Shift while dragging a setting**: fine moves
+- **Double-click a setting**: reset it
+- **Right-click a setting**: type a value, automate it, give it an LFO
+
+# When something is wrong
+
+## A video does not open
+Windows reads the videos. MP4 and MOV files with H.264 always work. Many phones record HEVC, which needs Microsoft's **HEVC Video Extensions** from the Microsoft Store. On Windows N, install the free **Media Feature Pack**.
+
+## The preview is slower than the music
+An export still has every picture. For a faster preview, make the window smaller, or have fewer synth layers at once.
+
+## A phone is not found
+- Is the app open on the phone, and is the phone on the same Wi-Fi? Guest networks often keep devices apart.
+- Type the phone's address by hand.
+- **The code has changed** means somebody pressed New code: press **Connect it again**.
+
+## No sound from the phone
+- Is **Mic** on in the app, and did you allow the microphone?
+- Is its strip in the mixer muted, or its fader down?
+
+## OBS shows nothing, or no sound
+- Is **OBS** green here?
+- Paste the address again, and press **Refresh** on the Browser source.
+- For sound, look at the mixer's **Mix** meter first. If it moves here and not in OBS, tick **Control audio via OBS** and look in OBS's Audio Mixer.
+
+## The computer's sound is silent
+A program has the sound card to itself. In Twinlane choose **Windows Audio**, not Exclusive Mode, in Options.
+
+## A track does not move the synth
+- Does the meter in Twinlane Video Follow move? Turn up **Sensitivity**.
+- Is the letter the same in both?
+- Do two tracks have the same letter? Give each its own.

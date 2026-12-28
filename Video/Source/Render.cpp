@@ -12,9 +12,9 @@ static inline float cloud (float x, float y)
 {
     const float fx = std::floor (x), fy = std::floor (y); const int i = (int) fx, j = (int) fy; float u = x - fx, v = y - fy; u = u * u * (3 - 2 * u); v = v * v * (3 - 2 * v); const float a = speck (i, j), b = speck (i + 1, j), c = speck (i, j + 1), d = speck (i + 1, j + 1); return a + (b - a) * u + (c - a) * v + (a - b - c + d) * u * v;
 }
-SynthState synthOf (const Clip& c, double b)
+SynthState synthOf (const Clip& c, double b, const Follow* f)
 {
-    SynthState s; s.shape = (float) c.shape; s.fx = c.at (pFreqX, b); s.fy = c.at (pFreqY, b); s.warp = c.at (pWarp, b); s.phase = (float) std::fmod (c.turns (b), 1000.0); s.hue = c.at (pSynHue, b); s.spread = c.at (pSpread, b); s.sat = c.at (pSynSat, b); s.fold = c.at (pFold, b); s.mirror = c.at (pMirror, b); s.pixel = c.at (pPixel, b); return s;
+    SynthState s; s.shape = (float) c.shape; s.fx = c.at (pFreqX, b, f); s.fy = c.at (pFreqY, b, f); s.warp = c.at (pWarp, b, f); s.phase = (float) std::fmod (c.turns (b), 1000.0); s.hue = c.at (pSynHue, b, f); s.spread = c.at (pSpread, b, f); s.sat = c.at (pSynSat, b, f); s.fold = c.at (pFold, b, f); s.mirror = c.at (pMirror, b, f); s.pixel = c.at (pPixel, b, f); return s;
 }
 // A row at a time in simple loops, which the compiler turns into work on several dots at once.
 static void field (int shape, const SynthState& s, float freq, const Hearing& hear, float wide, int n, const float* __restrict U, const float* __restrict V, float* __restrict Q, float* __restrict L)
@@ -72,7 +72,7 @@ template <int B> static inline float mix (float d, float s, float a, float o) //
     if constexpr (B == bAdd) return d + s * o; if constexpr (B == bScreen) return d + s * o * (1 - d); if constexpr (B == bMultiply) return d * (1 - a * o + s * o);
     if constexpr (B == bDifference) return d * (1 - a * o) + o * std::abs (d * a - s); if constexpr (B == bLighten) return d * (1 - a * o) + o * std::max (d * a, s); return d * (1 - a * o) + s * o;
 }
-template <int B> static void drawAs (Frame& to, const Frame& src, const Paint& p, float scale, Pool& pool)
+template <int B> static void drawAs (Frame& to, const Frame& src, const Frame* hole, const Paint& p, float scale, Pool& pool)
 {
     const float c = std::cos (p.turn), s = std::sin (p.turn), k = 1 / scale, hw = (float) src.w * scale / 2, hh = (float) src.h * scale / 2, ex = std::abs (c) * hw + std::abs (s) * hh + 1, ey = std::abs (s) * hw + std::abs (c) * hh + 1;
     const int x0 = std::max (0, (int) std::floor (p.cx - ex)), x1 = std::min (to.w, (int) std::ceil (p.cx + ex)), y0 = std::max (0, (int) std::floor (p.cy - ey)), y1 = std::min (to.h, (int) std::ceil (p.cy + ey)); if (x0 >= x1 || y0 >= y1) return;
@@ -84,38 +84,38 @@ template <int B> static void drawAs (Frame& to, const Frame& src, const Paint& p
             auto* d = to.row (y) + x0 * 4; const float dy = (float) y + 0.5f - p.cy;
             for (int x = x0; x < x1; ++x, d += 4)
             {
-                float b, g, r, a; constexpr float n = 1.0f / 255;
-                if (one) { const auto* q = src.row (y) + x * 4; b = q[0] * n; g = q[1] * n; r = q[2] * n; a = q[3] * n; }
+                float b, g, r, a, mb = 0, mg = 0, mr = 0; constexpr float n = 1.0f / 255;
+                if (one) { const auto* q = src.row (y) + x * 4; b = q[0] * n; g = q[1] * n; r = q[2] * n; a = q[3] * n; if (hole) { const auto* k2 = hole->row (y) + x * 4; mb = k2[0] * n; mg = k2[1] * n; mr = k2[2] * n; } }
                 else
                 {
                     const float dx = (float) x + 0.5f - p.cx, u = (dx * c + dy * s) * k + (float) src.w / 2 - 0.5f, v = (dy * c - dx * s) * k + (float) src.h / 2 - 0.5f; if (u <= -1 || v <= -1 || u >= (float) src.w || v >= (float) src.h) continue;
                     const float fu = std::floor (u), fv = std::floor (v); const int i = (int) fu, j = (int) fv; const float tu = u - fu, tv = v - fv; const int i0 = std::max (0, i), i1 = std::min (src.w - 1, i + 1), j0 = std::max (0, j), j1 = std::min (src.h - 1, j + 1);
                     const auto *A = src.row (j0) + i0 * 4, *C = src.row (j0) + i1 * 4, *D = src.row (j1) + i0 * 4, *E = src.row (j1) + i1 * 4; float edge = n; if (i < 0) edge *= tu; else if (i + 1 >= src.w) edge *= 1 - tu; if (j < 0) edge *= tv; else if (j + 1 >= src.h) edge *= 1 - tv; // smooth edges
-                    const float wa = (1 - tu) * (1 - tv) * edge, wc = tu * (1 - tv) * edge, wd = (1 - tu) * tv * edge, we = tu * tv * edge; b = A[0] * wa + C[0] * wc + D[0] * wd + E[0] * we; g = A[1] * wa + C[1] * wc + D[1] * wd + E[1] * we; r = A[2] * wa + C[2] * wc + D[2] * wd + E[2] * we; a = A[3] * wa + C[3] * wc + D[3] * wd + E[3] * we;
+                    const float wa = (1 - tu) * (1 - tv) * edge, wc = tu * (1 - tv) * edge, wd = (1 - tu) * tv * edge, we = tu * tv * edge; b = A[0] * wa + C[0] * wc + D[0] * wd + E[0] * we; g = A[1] * wa + C[1] * wc + D[1] * wd + E[1] * we; r = A[2] * wa + C[2] * wc + D[2] * wd + E[2] * we; a = A[3] * wa + C[3] * wc + D[3] * wd + E[3] * we; if (hole) { const auto *F = hole->row (j0) + i0 * 4, *G = hole->row (j0) + i1 * 4, *H = hole->row (j1) + i0 * 4, *I = hole->row (j1) + i1 * 4; mb = F[0] * wa + G[0] * wc + H[0] * wd + I[0] * we; mg = F[1] * wa + G[1] * wc + H[1] * wd + I[1] * we; mr = F[2] * wa + G[2] * wc + H[2] * wd + I[2] * we; }
                 }
                 if (p.key > 0.001f && a > 0.001f) { const float ia = 1 / a, e = std::abs (r * ia - kr) + std::abs (g * ia - kg) + std::abs (b * ia - kb), t = juce::jlimit (0.0f, 1.0f, (e - p.key * 1.6f) * 5); r *= t; g *= t; b *= t; a *= t; }
                 if (! p.plain) { const float r2 = m[0] * r + m[1] * g + m[2] * b + m[3] * a, g2 = m[4] * r + m[5] * g + m[6] * b + m[7] * a, b2 = m[8] * r + m[9] * g + m[10] * b + m[11] * a; r = juce::jlimit (0.0f, a, r2); g = juce::jlimit (0.0f, a, g2); b = juce::jlimit (0.0f, a, b2); }
-                auto put = [&] (int ch, float sv) { d[ch] = (juce::uint8) (juce::jlimit (0.0f, 1.0f, mix<B> (d[ch] * n, sv, a, p.opacity)) * 255 + 0.5f); }; put (0, b); put (1, g); put (2, r);
+                auto put = [&] (int ch, float sv, float av) { d[ch] = (juce::uint8) (juce::jlimit (0.0f, 1.0f, mix<B> (d[ch] * n, sv, av, p.opacity)) * 255 + 0.5f); }; if (hole) { put (0, b, mb); put (1, g, mg); put (2, r, mr); } else { put (0, b, a); put (1, g, a); put (2, r, a); }
             }
         }
     });
 }
 void draw (Frame& to, const Frame& from, const Paint& p, Pool& pool)
 {
-    if (p.opacity <= 0.0005f || p.scale <= 1.0e-5f) return; const Frame* s = &from; float k = p.scale; std::vector<FramePtr> keep; while (k < 0.55f && s->w > 2 && s->h > 2) { keep.push_back (s->half()); k *= (float) s->w / (float) keep.back()->w; s = keep.back().get(); }
-    switch (p.blend) { case bAdd: drawAs<bAdd> (to, *s, p, k, pool); break; case bScreen: drawAs<bScreen> (to, *s, p, k, pool); break; case bMultiply: drawAs<bMultiply> (to, *s, p, k, pool); break; case bDifference: drawAs<bDifference> (to, *s, p, k, pool); break; case bLighten: drawAs<bLighten> (to, *s, p, k, pool); break; default: drawAs<bNormal> (to, *s, p, k, pool); }
+    if (p.opacity <= 0.0005f || p.scale <= 1.0e-5f) return; const Frame *s = &from, *m = p.matte != nullptr && p.matte->w == from.w && p.matte->h == from.h ? p.matte : nullptr; float k = p.scale; std::vector<FramePtr> keep; std::vector<FramePtr> keep2; while (k < 0.55f && s->w > 2 && s->h > 2) { if (m) { keep2.push_back (m->half()); m = keep2.back().get(); } keep.push_back (s->half()); k *= (float) s->w / (float) keep.back()->w; s = keep.back().get(); }
+    switch (p.blend) { case bAdd: drawAs<bAdd> (to, *s, m, p, k, pool); break; case bScreen: drawAs<bScreen> (to, *s, m, p, k, pool); break; case bMultiply: drawAs<bMultiply> (to, *s, m, p, k, pool); break; case bDifference: drawAs<bDifference> (to, *s, m, p, k, pool); break; case bLighten: drawAs<bLighten> (to, *s, m, p, k, pool); break; default: drawAs<bNormal> (to, *s, m, p, k, pool); }
 }
 
 // ---------------------------------------------------------------- the whole picture
 std::shared_ptr<Renderer::Source> Renderer::open (const Clip& c)
 {
     { const std::lock_guard<std::mutex> l (lock); auto& s = sources[c.id]; if (s && s->path == c.file) { s->used = count; return s; } s.reset(); }
-    auto s = std::make_shared<Source>(); s->path = c.file; s->used = count; if (! File::isAbsolutePath (c.file) || ! File (c.file).existsAsFile()) s->error = "The file is not there any more"; else s->reader = openVideo (File (c.file), s->error); const std::lock_guard<std::mutex> l (lock); return sources[c.id] = s;
+    auto s = std::make_shared<Source>(); s->path = c.file; s->used = count; if (! File::isAbsolutePath (c.file) || ! File (c.file).existsAsFile()) s->error = "The file is not there any more"; else { s->reader = openVideo (File (c.file), s->error); if (c.matte.isNotEmpty()) { String e; s->matte = openVideo (File (c.matte), e); if (! s->matte) s->error = "Its second file is missing, so nothing shows through it: " + c.matte; } } const std::lock_guard<std::mutex> l (lock); return sources[c.id] = s;
 }
 String Renderer::problem (int id) const { const std::lock_guard<std::mutex> l (lock); const auto i = sources.find (id); return i == sources.end() || ! i->second ? String() : i->second->error; }
-FramePtr Renderer::text (const Clip& c, double beat, int w, int h)
+FramePtr Renderer::text (const Clip& c, double beat, int w, int h, const Follow* fo)
 {
-    const float size = c.at (pTextSize, beat) * (float) h, rim = c.at (pOutline, beat); const int total = c.text.length(), seen = juce::roundToInt (juce::jlimit (0.0f, 1.0f, c.at (pReveal, beat)) * (float) total); if (seen <= 0 || size < 1) return nullptr;
+    const float size = c.at (pTextSize, beat, fo) * (float) h, rim = c.at (pOutline, beat, fo); const int total = c.text.length(), seen = juce::roundToInt (juce::jlimit (0.0f, 1.0f, c.at (pReveal, beat, fo)) * (float) total); if (seen <= 0 || size < 1) return nullptr;
     String key; key << c.text << "|" << c.font << "|" << size << "|" << rim << "|" << seen << "|" << (int) c.bold << (int) c.italic << c.align << "|" << (int) c.colour << "|" << w << "x" << h; { const std::lock_guard<std::mutex> l (lock); auto& q = words[c.id]; if (q.key == key) return q.f; }
     juce::Image i (juce::Image::ARGB, w, h, true, juce::SoftwareImageType()); { juce::Graphics g (i); const auto font = juce::Font (juce::FontOptions (c.font.isEmpty() ? juce::Font::getDefaultSansSerifFontName() : c.font, size, (c.bold ? juce::Font::bold : 0) | (c.italic ? juce::Font::italic : 0)));
         // Set as a whole and then shown letter by letter, so that lines do not move while it types on.
@@ -124,30 +124,30 @@ FramePtr Renderer::text (const Clip& c, double beat, int w, int h)
         if (rim > 0.001f) { g.setColour (juce::Colours::black); g.strokePath (path, juce::PathStrokeType (rim * size * 0.25f, juce::PathStrokeType::curved, juce::PathStrokeType::rounded)); } g.setColour (juce::Colour (c.colour)); g.fillPath (path); }
     auto f = fromImage (i); const std::lock_guard<std::mutex> l (lock); words[c.id] = { key, f }; return f;
 }
-FramePtr Renderer::source (const Project& p, const Clip& c, double beat, int w, int h, const Hearing& hear, const Live& live)
+FramePtr Renderer::source (const Project& p, const Clip& c, FramePtr& matte, double beat, int w, int h, const Hearing& hear, const Live& live)
 {
-    if (c.kind == kVideo) { const double t = p.source (c, beat); if (t < 0) return nullptr; const auto s = open (c); return s->reader ? s->reader->at (t, h) : nullptr; }
+    if (c.kind == kVideo) { const double t = p.source (c, beat); if (t < 0) return nullptr; const auto s = open (c); if (s->matte) matte = s->matte->at (t, h); return s->reader ? s->reader->at (t, h) : nullptr; }
     if (c.kind == kPicture) { { const std::lock_guard<std::mutex> l (lock); if (const auto i = pictures.find (c.file); i != pictures.end()) return i->second; } FramePtr f = File::isAbsolutePath (c.file) ? fromImage (juce::ImageFileFormat::loadFrom (File (c.file))) : nullptr; const std::lock_guard<std::mutex> l (lock); return pictures[c.file] = f; }
     if (c.kind == kCamera) return live.cameras ? phones->picture (c.file) : nullptr;
-    if (c.kind == kText) return text (c, beat, w, h); if (c.kind == kColour) { auto f = std::make_shared<Frame> (w, h); const juce::uint8 q[4] = { (juce::uint8) c.colour, (juce::uint8) (c.colour >> 8), (juce::uint8) (c.colour >> 16), 255 }; for (size_t i = 0; i < f->px.size(); i += 4) std::memcpy (&f->px[i], q, 4); return f; }
+    if (c.kind == kText) return text (c, beat, w, h, &live.follow); if (c.kind == kColour) { auto f = std::make_shared<Frame> (w, h); const juce::uint8 q[4] = { (juce::uint8) c.colour, (juce::uint8) (c.colour >> 8), (juce::uint8) (c.colour >> 16), 255 }; for (size_t i = 0; i < f->px.size(); i += 4) std::memcpy (&f->px[i], q, 4); return f; }
     if (c.kind == kSynth)
     {
-        SynthState s; if (c.source > 0) { const auto k = (size_t) c.source - 1; if (live.has[k]) s = live.synth[k]; else if (const auto* t = p.take ? p.take->find (c.source, beat) : nullptr) s = *t; else return nullptr; } else { s = synthOf (c, beat); s.warp += live.synthWarp; s.hue += live.synthHue; }
-        s.warp += c.at (pPulseWarp, beat) * hear.band[(size_t) c.band] * 1.5f; auto f = std::make_shared<Frame> (w, h); drawSynth (*f, s, hear, *pool); return f;
+        SynthState s; if (c.source > 0) { const auto k = (size_t) c.source - 1; if (live.has[k]) s = live.synth[k]; else if (const auto* t = p.take ? p.take->find (c.source, beat) : nullptr) s = *t; else return nullptr; } else { s = synthOf (c, beat, &live.follow); s.warp += live.synthWarp; s.hue += live.synthHue; }
+        s.warp += c.at (pPulseWarp, beat, &live.follow) * hear.band[(size_t) c.band] * 1.5f; auto f = std::make_shared<Frame> (w, h); drawSynth (*f, s, hear, *pool); return f;
     }
     return nullptr;
 }
 FramePtr Renderer::render (const Project& p, double beat, int w, int h, const Hearing& hear, const Live& live)
 {
-    ++count; auto out = std::make_shared<Frame> (w, h); for (size_t i = 3; i < out->px.size(); i += 4) out->px[i] = 255;
-    struct Layer { const Clip* c; const Track* t; int n; FramePtr f; }; std::vector<Layer> all; for (int i = (int) p.tracks.size(); --i >= 0;) { const auto& t = p.tracks[(size_t) i]; if (! p.shown (t) || t.opacity <= 0) continue; for (auto& c : t.clips) if (c.picture() && c.covers (beat)) all.push_back ({ &c, &t, i, nullptr }); }
-    pool->each ((int) all.size(), [&] (int i) { auto& l = all[(size_t) i]; l.f = source (p, *l.c, beat, w, h, hear, live); });
+    ++count; auto out = std::make_shared<Frame> (w, h); if (live.ground) std::fill (out->px.begin(), out->px.end(), live.ground); for (size_t i = 3; i < out->px.size(); i += 4) out->px[i] = 255;
+    struct Layer { const Clip* c; const Track* t; int n; FramePtr f, matte; }; std::vector<Layer> all; for (int i = (int) p.tracks.size(); --i >= 0;) { const auto& t = p.tracks[(size_t) i]; if (! p.shown (t) || t.opacity <= 0) continue; for (auto& c : t.clips) if (c.picture() && c.covers (beat)) all.push_back ({ &c, &t, i, nullptr, nullptr }); }
+    pool->each ((int) all.size(), [&] (int i) { auto& l = all[(size_t) i]; l.f = source (p, *l.c, l.matte, beat, w, h, hear, live); });
     for (auto& l : all)
     {
         if (! l.f) continue; const auto& c = *l.c; const float pulse = hear.band[(size_t) c.band]; const bool canvas = c.kind == kText || c.kind == kSynth || c.kind == kColour; const float fx = (float) w / (float) l.f->w, fy = (float) h / (float) l.f->h; Paint q;
-        q.scale = (canvas ? 1.0f : c.fill ? std::max (fx, fy) : std::min (fx, fy)) * c.at (pSize, beat) * (1 + c.at (pPulseSize, beat) * pulse); q.cx = (float) w * (0.5f + 0.5f * c.at (pX, beat)); q.cy = (float) h * (0.5f + 0.5f * c.at (pY, beat)); q.turn = c.at (pRotate, beat) * 0.0174532925f;
-        q.opacity = c.at (pOpacity, beat) * c.fade (beat) * l.t->opacity * (l.n < 8 ? live.layer[(size_t) l.n] : 1.0f); q.blend = l.t->blend; q.key = c.has (pKey) ? c.at (pKey, beat) : 0; q.keyColour = c.key;
-        colourMatrix (q, c.at (pHue, beat), c.at (pSat, beat), c.at (pLight, beat) + c.at (pPulseLight, beat) * pulse, c.at (pContrast, beat), c.at (pTint, beat), c.tint); colourMatrix (q, 0, 1, 0, 1, l.t->tintBy, l.t->tint); draw (*out, *l.f, q, *pool);
+        q.scale = (canvas ? 1.0f : c.fill ? std::max (fx, fy) : std::min (fx, fy)) * c.at (pSize, beat, &live.follow) * (1 + c.at (pPulseSize, beat, &live.follow) * pulse); q.cx = (float) w * (0.5f + 0.5f * c.at (pX, beat, &live.follow)); q.cy = (float) h * (0.5f + 0.5f * c.at (pY, beat, &live.follow)); q.turn = c.at (pRotate, beat, &live.follow) * 0.0174532925f;
+        q.opacity = c.at (pOpacity, beat, &live.follow) * c.fade (beat) * l.t->opacity * (l.n < 8 ? live.layer[(size_t) l.n] : 1.0f); q.blend = l.t->blend; q.key = c.has (pKey) ? c.at (pKey, beat, &live.follow) : 0; q.keyColour = c.key; q.matte = l.matte.get();
+        colourMatrix (q, c.at (pHue, beat, &live.follow), c.at (pSat, beat, &live.follow), c.at (pLight, beat, &live.follow) + c.at (pPulseLight, beat, &live.follow) * pulse, c.at (pContrast, beat, &live.follow), c.at (pTint, beat, &live.follow), c.tint); colourMatrix (q, 0, 1, 0, 1, l.t->tintBy, l.t->tint); draw (*out, *l.f, q, *pool);
     }
     if (live.fade > 0.001f || std::abs (live.hue) > 0.01f || std::abs (live.sat - 1) > 0.001f) { Paint q; colourMatrix (q, live.hue, live.sat, 0, 1, 0, 0); for (auto& m : q.m) m *= 1 - live.fade; q.plain = false; q.cx = (float) w / 2; q.cy = (float) h / 2; auto n = std::make_shared<Frame> (w, h); draw (*n, *out, q, *pool); for (size_t i = 3; i < n->px.size(); i += 4) n->px[i] = 255; out = n; }
     if (count % 64 == 0) { const std::lock_guard<std::mutex> l (lock); for (auto i = sources.begin(); i != sources.end();) if (! p.find (i->first) || (i->second && count - i->second->used > 600)) i = sources.erase (i); else ++i; for (auto i = words.begin(); i != words.end();) if (! p.find (i->first)) i = words.erase (i); else ++i; if (pictures.size() > 40) pictures.clear(); }
