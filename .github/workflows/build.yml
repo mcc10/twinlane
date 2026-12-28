@@ -78,6 +78,9 @@ jobs:
           v=$(sed -n 's/^project(Twinlane VERSION \([0-9.]*\).*/\1/p' "$GITHUB_WORKSPACE/CMakeLists.txt"); [ -n "$v" ]
           { echo "Twinlane|$v"; grep -v '^#' "$GITHUB_WORKSPACE/Languages.txt" | cut -d'|' -f1-3; for f in Standalone/Twinlane.exe VST3/Twinlane.vst3/Contents/x86_64-win/Twinlane.vst3; do echo "file|$f|$(sha256sum "$f" | cut -c1-64)"; done; } | tr -d '\r' > version.txt; cat version.txt
           printf '* -text\n' > .gitattributes
+          # Builds can finish in another order than they began: an older one never replaces a newer one.
+          b=$([ "$GITHUB_REF_NAME" = build-video ] && echo twinlane-build-try || echo twinlane-build); there=$(curl -fsS "https://raw.githubusercontent.com/$GITHUB_REPOSITORY/$b/version.txt" | sed -n 's/^Twinlane|//p' | tr -d '\r' || true)
+          if [ -n "$there" ] && [ "$there" != "$v" ] && [ "$(printf '%s\n%s\n' "$there" "$v" | sort -V | tail -1)" = "$there" ]; then echo "$there is there already, and is newer than $v"; exit 0; fi
           git init -q -b twinlane-build
           git config user.name "github-actions[bot]"
           git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
