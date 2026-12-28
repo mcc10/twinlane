@@ -9,7 +9,7 @@ struct VideoProcessor::Loader : juce::Thread
 };
 juce::AudioProcessor::BusesProperties VideoProcessor::busesFor (bool a) { auto b = BusesProperties(); if (! a) b = b.withInput ("Input", juce::AudioChannelSet::stereo()); return b.withOutput ("Output", juce::AudioChannelSet::stereo()); }
 static bool isAlone() { return juce::PluginHostType::getPluginLoadedAs() == juce::AudioProcessor::wrapperType_Standalone; }
-VideoProcessor::VideoProcessor() : AudioProcessor (busesFor (isAlone())), alone (isAlone()), hostTap (std::make_shared<SoundTap>())
+VideoProcessor::VideoProcessor (Host* h) : AudioProcessor (busesFor (! h && isAlone())), host (h), alone (! h && isAlone()), hostTap (std::make_shared<SoundTap>())
 {
     struct K { const char* id; const char* name; float lo, hi, def; }; static const K ks[kHostKnobs] = { { "fade", "Fade to black", 0, 1, 0 }, { "layer1", "Layer 1 opacity", 0, 1, 1 }, { "layer2", "Layer 2 opacity", 0, 1, 1 }, { "layer3", "Layer 3 opacity", 0, 1, 1 }, { "layer4", "Layer 4 opacity", 0, 1, 1 }, { "hue", "Hue", -180, 180, 0 }, { "warp", "Synth warp", 0, 2, 0 }, { "synthHue", "Synth colour", 0, 1, 0 }, { "layer5", "Layer 5 opacity", 0, 1, 1 }, { "layer6", "Layer 6 opacity", 0, 1, 1 }, { "layer7", "Layer 7 opacity", 0, 1, 1 }, { "layer8", "Layer 8 opacity", 0, 1, 1 }, { "saturation", "Saturation", 0, 3, 1 } };
     for (int i = 0; i < kHostKnobs; ++i) addParameter (knobs[(size_t) i] = new juce::AudioParameterFloat (juce::ParameterID { ks[i].id, 1 }, ks[i].name, juce::NormalisableRange<float> (ks[i].lo, ks[i].hi), ks[i].def));
@@ -79,12 +79,25 @@ void VideoProcessor::addRecording (const File& f, double beat, const String& lay
 
 // ---------------------------------------------------------------- time
 double VideoProcessor::beat() const { double b = at; if (isPlaying) b += juce::jlimit (0.0, 0.12, (juce::Time::getMillisecondCounterHiRes() - stamp) / 1000) * bpmNow / 60; return std::max (0.0, b); }
-void VideoProcessor::play (bool on) { if (alone) wantPlay = on; }
-void VideoProcessor::seek (double b) { b = std::max (0.0, b); if (! isPlaying) at = b; if (alone) seekTo = b; }
+String VideoProcessor::sourceText (int w) const { if (! host || w < kWaves) return sourceName (w); w -= kWaves; const auto n = host->channel (w / 2); return (n.isEmpty() ? String ("(a channel that is gone)") : n) + (w & 1 ? " pitch" : " loudness"); }
+void VideoProcessor::followed (Follow& f) const { if (host) host->ears.read (f); else followLink.read (f); }
+bool VideoProcessor::captured (const Project& q) const { for (auto& t : q.tracks) for (auto& c : t.clips) if (c.guide) return true; return false; }
+bool VideoProcessor::withSong (std::function<void (ProjectPtr, std::shared_ptr<const Mix>)> f)
+{
+    if (busy()) { say ("Files are still being read. Try again in a moment"); return false; } if (preparing) return false; if (! host || captured (*now)) { f (now, mixNow()); return true; } preparing = true; juce::WeakReference<VideoProcessor> me (this);
+    host->song ([me, f] (std::shared_ptr<SongSound> s)
+    {
+        if (! me) return; me->preparing = false; if (! s) { me->say ("The song could not be played"); return; } auto q = std::make_shared<Project> (*me->now); q->bpm = s->bpm; q->timing.clear(); auto take = q->take ? std::make_shared<SynthTake> (*q->take) : std::make_shared<SynthTake>(); take->heard = std::move (s->heard); q->take = take;
+        auto snd = std::make_shared<Sound>(); snd->rate = s->rate; const int n = s->audio.getNumSamples(); for (int c = 0; c < 2; ++c) { snd->x[c].resize ((size_t) n + 1); const auto* a = s->audio.getReadPointer (std::min (c, s->audio.getNumChannels() - 1)); for (int i = 0; i < n; ++i) snd->x[c][(size_t) i] = (juce::int16) juce::jlimit (-32767, 32767, juce::roundToInt (a[i] * 32767)); }
+        Track t; t.id = q->newId(); t.name = "Song"; auto c = makeClip (*q, kAudio, 0, n / s->rate * s->bpm / 60); c.guide = true; c.name = "The song"; c.file = "song"; c.media = n / s->rate; t.clips.push_back (c); q->tracks.push_back (t); if (std::any_of (q->tracks.begin(), q->tracks.end(), [] (auto& k) { return k.solo; })) q->tracks.back().solo = true; auto all = me->sounds; all["song"] = snd; if (s->note.isNotEmpty()) me->say (s->note); f (q, Mix::make (q, all));
+    }); return true;
+}
+void VideoProcessor::play (bool on) { if (host) host->play (on); else if (alone) wantPlay = on; }
+void VideoProcessor::seek (double b) { b = std::max (0.0, b); if (! isPlaying) at = b; if (host) host->seek (b); else if (alone) seekTo = b; }
 Live VideoProcessor::live() const
 {
     Live l; const auto p = project(); if (alone && p->take && ! p->take->knobs.empty()) recall (*p, beat(), l); else { auto k = [this] (HostKnob i) { return knobs[(size_t) i]->get(); }; l.fade = k (kFade); for (int i = 0; i < 4; ++i) { l.layer[(size_t) i] = k ((HostKnob) (kLayer1 + i)); l.layer[(size_t) i + 4] = k ((HostKnob) (kLayer5 + i)); } l.hue = k (kHostHue); l.sat = k (kSaturation); l.synthWarp = k (kWarp); l.synthHue = k (kSynthColour); }
-    if (Follow f; followLink.read (f), f.here != 0) l.follow = f; else if (alone && p->take) recall (*p, beat(), l);
+    if (Follow f; followed (f), f.here != 0) l.follow = f; else if (alone && p->take) recall (*p, beat(), l);
     if (! alone || ! p->take) for (int i = 0; i < 8; ++i) l.has[(size_t) i] = link.read (i, l.synth[(size_t) i]); return l;
 }
 void VideoProcessor::prepareToPlay (double r, int n) { rate = r; ears.prepare (r); for (auto& t : tmp) t.assign ((size_t) std::max (n, 64), 0); }
@@ -111,7 +124,7 @@ void VideoProcessor::processBlock (juce::AudioBuffer<float>& b, juce::MidiBuffer
 }
 void VideoProcessor::timerCallback()
 {
-    tendDesk();
+    tendDesk(); if (host) host->ears.listen (1.0 / 30);
     if (! alone && now->timing.empty() && std::abs (now->bpm - bpmNow) > 0.001) { auto n = std::make_shared<Project> (*now); n->bpm = bpmNow; ProjectPtr o = n; { const juce::SpinLock::ScopedLockType l (lock); std::swap (now, o); } swapMix(); ++version; }
     if (isPlaying && juce::Time::getMillisecondCounterHiRes() - stamp > 600) isPlaying = false; // the host stopped asking for sound
     if (capture == running && capTake) { const double b = beat(); if (b > capSeen + 0.001) { capSeen = b; const auto l = live(); SynthTake::Knobs k; k.beat = b; k.v.fill (0); k.v[0] = l.fade; for (size_t i = 0; i < 8; ++i) k.v[1 + i] = l.layer[i]; k.v[9] = l.hue; k.v[10] = l.sat; k.v[11] = l.synthWarp; k.v[12] = l.synthHue; if (capTake->knobs.empty() || capTake->knobs.back().v != k.v) capTake->knobs.push_back (k); if (l.follow.here && (capTake->heard.empty() || capTake->heard.back().v != l.follow.v)) capTake->heard.push_back ({ b, l.follow.v }); for (int i = 0; i < 8; ++i) if (l.has[(size_t) i]) capTake->all.push_back ({ b, i + 1, l.synth[(size_t) i] }); } }
@@ -133,10 +146,10 @@ void VideoProcessor::timerCallback()
 // ---------------------------------------------------------------- bounce: some layers down to one, as on a tape deck
 bool VideoProcessor::bounce (const std::vector<int>& layers)
 {
-    if (exporter) { say ("Something is being exported already"); return false; } if (busy()) { say ("Files are still being read. Try again in a moment"); return false; } auto q = std::make_shared<Project> (*now); double from = 1.0e9, to = 0; bounced.clear();
+    if (exporter || preparing) { say ("Something is being exported already"); return false; } if (busy()) { say ("Files are still being read. Try again in a moment"); return false; } auto q = std::make_shared<Project> (*now); double from = 1.0e9, to = 0; bounced.clear();
     for (int i = 0; i < (int) q->tracks.size(); ++i) { auto& t = q->tracks[(size_t) i]; const bool in = std::find (layers.begin(), layers.end(), i) != layers.end(); t.solo = false; t.mute = ! in; if (! in) continue; t.clips.erase (std::remove_if (t.clips.begin(), t.clips.end(), [] (auto& c) { return c.kind == kCamera || c.guide; }), t.clips.end()); if (! t.clips.empty()) bounced.push_back (t.id); for (auto& c : t.clips) { from = std::min (from, c.start); to = std::max (to, c.end()); } }
-    if (bounced.empty()) { say ("There is nothing on those layers to bounce"); return false; } ExportSettings s; const auto f = folder ("Bounces").getNonexistentChildFile ("Bounce", ".mp4", true); s.file = f; s.matte = f.getSiblingFile (f.getFileNameWithoutExtension() + " matte.mp4"); s.from = from; s.to = to; s.w = q->w; s.h = q->h; s.fps = q->fps; s.quality = 3; s.only = Mix::make (q, sounds); s.sound = ! s.only->silent();
-    exporter = std::make_unique<Exporter> (q, mixNow(), s); return true; // it hears everything, so that what moves with the music still does
+    if (bounced.empty()) { say ("There is nothing on those layers to bounce"); return false; } ExportSettings s; const auto f = folder ("Bounces").getNonexistentChildFile ("Bounce", ".mp4", true); s.file = f; s.matte = f.getSiblingFile (f.getFileNameWithoutExtension() + " matte.mp4"); s.from = from; s.to = to; s.w = q->w; s.h = q->h; s.fps = q->fps; s.quality = 3; s.only = Mix::make (q, sounds); s.sound = ! s.only->silent(); // it hears everything, so that what moves with the music still does
+    const auto ids = bounced; bounced.clear(); return withSong ([this, q, s, ids] (ProjectPtr song, std::shared_ptr<const Mix> all) { auto x = std::make_shared<Project> (*q); x->take = song->take; x->bpm = song->bpm; x->timing = song->timing; bounced = ids; exporter = std::make_unique<Exporter> (x, all, s); });
 }
 
 // ---------------------------------------------------------------- keeping the host's song

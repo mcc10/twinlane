@@ -23,6 +23,13 @@ jobs:
       - name: Drive the whole program with a pretend controller
         timeout-minutes: 5
         run: build/TwinlaneAppTests_artefacts/Release/TwinlaneAppTests.exe
+      - name: Use the video editor inside Twinlane, as a person would
+        timeout-minutes: 5
+        run: build/TwinlaneAppTests_artefacts/Release/TwinlaneAppTests.exe --video build/video-inside
+      - name: Keep the pictures of that
+        if: always()
+        uses: actions/upload-artifact@v4
+        with: { name: video-inside, path: build/video-inside, if-no-files-found: ignore }
       - name: Install SuperCollider, to test the code terminals with the real thing
         shell: pwsh
         run: |

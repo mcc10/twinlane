@@ -65,8 +65,8 @@ enum Wave { wSine, wTriangle, wRise, wFall, wSquare, wSteps, wDrift, kWaves };
 extern const char* const waveNames[kWaves];
 constexpr int kLfoTimes = 13; extern const float lfoTimes[kLfoTimes]; String beatsText (float beats); int nearestTime (float beats); // how long one turn takes, in beats
 float waveAt (int wave, double turns, int seed); // -1 to 1
-// Twinlane Video Follow, on up to eight tracks, says how loud a track is and which note it plays, both from 0 to 1. They stand among the waves: kWaves + 0 is track A's loudness, + 1 its pitch, + 2 track B's loudness ...
-constexpr int kTracks = 8, kSources = kWaves + kTracks * 2; struct Follow { std::array<float, (size_t) kTracks * 2> v {}; unsigned here = 0; }; String sourceName (int wave);
+// Twinlane Video Follow, on up to eight tracks, or Twinlane itself when the editor is a part of it, says how loud a track is and which note it plays, both from 0 to 1. They stand among the waves: kWaves + 0 is track A's loudness, + 1 its pitch, + 2 track B's loudness ...
+constexpr int kTracks = 32, kLetters = 8 /* the plug-in has only these; inside Twinlane every channel counts */, kSources = kWaves + kTracks * 2; struct Follow { std::array<float, (size_t) kTracks * 2> v {}; unsigned here = 0; }; String sourceName (int wave);
 struct Lfo { static constexpr int amountOf (int n) { return kParams + n * 2; } static constexpr int speedOf (int n) { return kParams + n * 2 + 1; } /* targets beyond the settings: another LFO. -1: nothing */ int target = pWarp, wave = wSine; float amount = 0.5f, beats = 4, phase = 0; }; // amount: how much of half the setting's range
 
 struct Clip

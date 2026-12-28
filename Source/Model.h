@@ -548,8 +548,11 @@ inline juce::String deviceName (const juce::String& port)
     if (const int k = n.lastIndexOfIgnoreCase (" Port "); k > 0 && n.length() - k <= 8) n = n.substring (0, k); return n.trim();
 }
 struct Board { juce::String name; int track = 0, inst = -1; bool byHand = false; /* you chose it. Otherwise a new rack took it by itself */ }; // inst -1: whichever is chosen
+// The video that goes with a song, as the video editor keeps it (VideoRoom.h). Every version of one song shares it, so undoing notes leaves the video alone.
+struct VideoKeep { juce::CriticalSection lock; juce::MemoryBlock data; };
 struct Song
 {
+    std::shared_ptr<VideoKeep> video = std::make_shared<VideoKeep>();
     double bpm = 120;
     int lpb = 4;
     std::vector<PatternPtr> patterns;

@@ -1,17 +1,11 @@
 #pragma once
 #include "Link.h"
+#include "Pitch.h"
 #include "Ui.h"
 #include <juce_audio_processors/juce_audio_processors.h>
 namespace tv
 {
 // An effect for a track in Twinlane. The sound goes through as it is; how loud it is and which note it plays go to the video synth.
-class PitchFinder // one note at a time, from about 40 to 1500 Hz
-{
-public:
-    void prepare (double rate); void put (const float* l, const float* r, int n); float find (float& sure); // the note as a MIDI number, or -1. put: the audio thread. find: another
-private:
-    static constexpr int kRing = 4096, kLag = 330, kWindow = 640; std::array<std::atomic<float>, kRing> ring {}; std::atomic<int> at { 0 }; int down = 4, step = 0; float a = 0, b = 0, sum = 0, k = 0.2f; std::atomic<double> rate { 12000 };
-};
 class FollowPlugin : public juce::AudioProcessor, private juce::Thread
 {
 public:

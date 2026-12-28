@@ -3,15 +3,23 @@
 #include "Link.h"
 #include "Obs.h"
 #include "Desk.h"
+#include "Pitch.h"
 #include <juce_audio_processors/juce_audio_processors.h>
 #include <set>
 namespace tv
 {
 enum HostKnob { kFade, kLayer1, kLayer2, kLayer3, kLayer4, kHostHue, kWarp, kSynthColour, kLayer5, kLayer6, kLayer7, kLayer8, kSaturation, kHostKnobs };
+struct SongSound { juce::AudioBuffer<float> audio; double rate = 48000, bpm = 120, beats = 0; std::vector<SynthTake::Heard> heard; String note; }; // a whole song: its sound, and what its channels did. note: what is not in it
+struct Host // Twinlane, when the editor is a part of it. All of it on the message thread
+{
+    virtual ~Host() = default; virtual void play (bool) = 0; virtual void seek (double beat) = 0; virtual String channel (int) const = 0; /* its name, or nothing when there is none */ virtual std::vector<int> channels() const = 0; // in the order they are shown
+    virtual void song (std::function<void (std::shared_ptr<SongSound>)> done) = 0; virtual double songBeats() const = 0; // song: plays all of it, faster than it is heard, and calls back
+    TrackEars ears;
+};
 class VideoProcessor : public juce::AudioProcessor, private juce::Timer
 {
 public:
-    VideoProcessor(); ~VideoProcessor() override;
+    explicit VideoProcessor (Host* = nullptr); ~VideoProcessor() override; Host* const host; // host: the editor is a part of Twinlane
     const bool alone; // the standalone program has its own clock; the plug-in follows its host
     // ---- the project. The message thread changes it, any thread may read it
     ProjectPtr project() const { const juce::SpinLock::ScopedLockType l (lock); return now; }
@@ -21,7 +29,7 @@ public:
     SoundPtr sound (const String& file) const; juce::Image thumb (const String& file) const; bool busy() const { return waiting > 0; } String message; juce::uint32 messageAt = 0; void say (const String& s) { message = s; messageAt = juce::Time::getMillisecondCounter(); }
     std::shared_ptr<const Mix> mixNow() const { const juce::SpinLock::ScopedLockType l (lock); return mix; }
     // ---- time
-    double beat() const; bool playing() const { return isPlaying; } void play (bool); void seek (double beat); std::atomic<bool> loop { false }; double tempo() const { return bpmNow; }
+    double beat() const; bool playing() const { return isPlaying; } String sourceText (int wave) const; void followed (Follow&) const; bool withSong (std::function<void (ProjectPtr, std::shared_ptr<const Mix>)>); bool preparing = false; /* gives the project with the song's sound in it, once that is made */ bool captured (const Project&) const; void play (bool); void seek (double beat); std::atomic<bool> loop { false }; double tempo() const { return bpmNow; }
     Live live() const; Ears ears;
     // ---- keeping the host's song
     enum Capture { off, armed, running, ended }; std::atomic<int> capture { off }; bool startCapture(); void stopCapture(); double captured() const { return capSamples / std::max (1.0, rate); }

@@ -379,6 +379,17 @@ Five built-in speaker cabinets with mic position and distance, or your own impul
 
 For guitar, put Drive before Cab, choose **In 1** or **In 2** under the instrument list, and turn on **hear in** for the track.
 
+## Video
+**Video**, at the top right, or Tab + V, opens a video editor in place of the grid: layers of videos, pictures, text, colours and phone cameras, and a video synth, on a timeline that counts in beats.
+
+- **The song and the picture play together.** Space plays both. Click in the video's timeline to play from there.
+- **Channels move the picture.** Press **+ LFO** on a clip and set **With** to a channel's loudness or pitch: a kick can push the size, a melody can choose the colour. LFOs can move each other too.
+- **Saved with the song**, with Ctrl + S. Video files stay where they are on your disk, so keep them there.
+- **Export > The whole song** makes an MP4 with your mix as its sound. Live code only exists while it plays: capture the song as it plays first, in the same menu.
+- **OBS** shows the picture in OBS for streaming, and **Record screen** records your screen onto a layer.
+- Songs without video are not slowed down: the editor is not loaded until you open it. Twinlane also keeps a copy of your song first, in case a video driver crashes.
+- F1 in the Video view explains everything. The same editor is also a program and a plug-in of its own: see [Video](Video/README.md). The phone app is in [Camera](Camera/README.md).
+
 ## Mixer
 
 **Mixer** on the master channel, or Tab + M, puts a fader for every track, group, return and the master side by side, with meters, pan, mute, solo and a button to the effects. Shift drags in fine steps, double-click goes to 0 dB, and double-clicking the number lets you type it. A move while recording is written as automation, and Alt+click opens the automation menu, as on any other control.
@@ -602,6 +613,7 @@ Your guitar plays a synth, live. Select the track, open the **Channel** tab and 
 | Tab + 1 to 5 | Channel, Sound, Effects, Files, LFO |
 | Tab + 6, 7, 8, 9, 0 | Code clips, terminal, sample editor, sheet music, SuperCollider help |
 | Tab + M | Mixer, and back to the grid |
+| Tab + V | Video, and back to the grid |
 | Alt + number | The same views, also while typing code |
 | F1 | The list of keys |
 | Space / Shift+Space | Play or stop / play from the cursor |

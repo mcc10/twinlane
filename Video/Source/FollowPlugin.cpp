@@ -1,19 +1,8 @@
 #include "FollowPlugin.h"
 namespace tv
 {
-void PitchFinder::prepare (double r) { down = std::max (1, juce::roundToInt (r / 12000)); rate = r / down; k = 1 - std::exp (-6.2832f * 1800 / (float) r); a = b = sum = 0; step = 0; }
-void PitchFinder::put (const float* l, const float* r, int n)
-{
-    int p = at.load (std::memory_order_relaxed); for (int i = 0; i < n; ++i) { float x = (l[i] + r[i]) * 0.5f; if (! std::isfinite (x)) x = 0; a += k * (x - a); b += k * (a - b); sum += b; if (++step >= down) { ring[(size_t) p].store (sum / (float) down, std::memory_order_relaxed); p = (p + 1) & (kRing - 1); sum = 0; step = 0; } } at.store (p, std::memory_order_release);
-}
-float PitchFinder::find (float& sure) // how little the sound differs from itself a moment earlier: least after one full wave (the YIN way)
-{
-    float x[kWindow + kLag], d[kLag + 1]; const int end = at.load (std::memory_order_acquire); float power = 0; for (int i = 0; i < kWindow + kLag; ++i) { x[i] = ring[(size_t) ((end - kWindow - kLag + i) & (kRing - 1))].load (std::memory_order_relaxed); power += x[i] * x[i]; } sure = 0; if (power < 1.0e-4f) return -1;
-    float total = 0; d[0] = 1; for (int g = 1; g <= kLag; ++g) { float s = 0; const float *u = x + kLag, *v = x + kLag - g; for (int i = 0; i < kWindow; ++i) { const float e = u[i] - v[i]; s += e * e; } total += s; d[g] = total > 0 ? s * (float) g / total : 1; }
-    int best = -1; for (int g = 7; g < kLag; ++g) if (d[g] < 0.15f) { while (g + 1 < kLag && d[g + 1] < d[g]) ++g; best = g; break; } if (best < 0) return -1; const float l = d[best - 1], m = d[best], h = d[best + 1], q = l - 2 * m + h, lag = (float) best + (std::abs (q) > 1.0e-9f ? juce::jlimit (-0.5f, 0.5f, 0.5f * (l - h) / q) : 0); sure = 1 - m; return 69 + 12 * std::log2 ((float) rate.load() / lag / 440);
-}
 struct FollowInfo { const char* id; const char* name; float lo, hi, def, skew; const char* help; };
-static const FollowInfo ks[FollowPlugin::kCount] = { { "track", "Send as", 0, kTracks - 1, 0, 1, "The letter this track has in the video synth. Give each track its own." }, { "gain", "Sensitivity", -24, 36, 6, 1, "Turn it up until the loud parts reach the top of the meter." }, { "attack", "Attack", 0.001f, 1, 0.005f, 3, "How fast loudness rises." }, { "release", "Release", 0.01f, 4, 0.2f, 3, "How fast loudness falls again." }, { "low", "Lowest note", 12, 108, 40, 1, "This note, and lower ones, are pitch 0%." }, { "high", "Highest note", 12, 108, 88, 1, "This note, and higher ones, are pitch 100%." }, { "glide", "Glide", 0, 2, 0.03f, 3, "How slowly pitch moves from one note to the next." } };
+static const FollowInfo ks[FollowPlugin::kCount] = { { "track", "Send as", 0, kLetters - 1, 0, 1, "The letter this track has in the video synth. Give each track its own." }, { "gain", "Sensitivity", -24, 36, 6, 1, "Turn it up until the loud parts reach the top of the meter." }, { "attack", "Attack", 0.001f, 1, 0.005f, 3, "How fast loudness rises." }, { "release", "Release", 0.01f, 4, 0.2f, 3, "How fast loudness falls again." }, { "low", "Lowest note", 12, 108, 40, 1, "This note, and lower ones, are pitch 0%." }, { "high", "Highest note", 12, 108, 88, 1, "This note, and higher ones, are pitch 100%." }, { "glide", "Glide", 0, 2, 0.03f, 3, "How slowly pitch moves from one note to the next." } };
 String FollowPlugin::valueText (int k, float v) { switch (k) { case kTrack: return "Track " + String::charToString ('A' + juce::roundToInt (v)); case kGain: return (v > 0 ? "+" : "") + String (v, 1) + " dB"; case kLow: case kHigh: return juce::MidiMessage::getMidiNoteName (juce::roundToInt (v), true, true, 4); default: return v < 1 ? String (juce::roundToInt (v * 1000)) + " ms" : String (v, 2) + " s"; } }
 FollowPlugin::FollowPlugin() : AudioProcessor (BusesProperties().withInput ("Input", juce::AudioChannelSet::stereo()).withOutput ("Output", juce::AudioChannelSet::stereo())), juce::Thread ("track follower")
 {

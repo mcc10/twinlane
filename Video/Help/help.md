@@ -6,15 +6,23 @@ Twinlane Video puts layers of video, pictures, text, colour and moving shapes on
 1. Drop a video or a picture on the window, or press **+ Video**.
 2. Press **+ Text** or **+ Synth** to put something over it.
 3. Click a clip. Its settings appear on the right. Drag a setting's bar to change it.
-4. Play. In the program that is **Space**. In Twinlane, the picture follows Twinlane's own Play.
+4. Press **Space** to play.
 5. Press **Export** for an MP4 file.
 
 **File > Load the demo** shows most of it at work.
 
 ## Inside Twinlane
+Press **Video** in Twinlane, or Tab + V. **Esc** goes back to the grid.
+
+- The song and the video play together. Click in the timeline to play from there.
+- Any channel can move anything in the picture. Nothing has to be added to it first.
+- The video is saved in the song. **Ctrl+S** saves both.
+- The sound of your videos is added to the song. It goes on when you leave the Video view.
+
+## As a plug-in in another program
 - Put **Twinlane Video** on the **master**, as an effect. Your sound goes through it unchanged.
 - The video is saved in the song.
-- Twinlane's first eight knobs for it are fade to black, layers 1 to 4, hue, synth warp and synth colour. Automate them as you would any effect.
+- The first eight knobs for it are fade to black, layers 1 to 4, hue, synth warp and synth colour. Automate them as you would any effect.
 
 Hold the mouse over any setting for a moment to see what it does.
 
@@ -92,8 +100,15 @@ Click a layer's **name**. Its settings appear on the right, with LFOs of their o
 - **Square** jumps between two places.
 - **Steps** jumps to a new random place each turn. **Drift** glides between random places. Both are the same each time you play.
 
-## A track in Twinlane
-1. In Twinlane, put **Twinlane Video Follow** on the track: **Add effect > VST plug-ins**. The track sounds the same.
+## A channel, in Twinlane's Video view
+In an LFO of a clip or a layer, set **With** to one of your channels, and choose its **Loudness** or its **Pitch**. All channels are in the list, by name.
+
+- It hears a channel after its effects and its fader, so a muted channel moves nothing.
+- Pitch goes from the lowest E of a bass, 0%, to a high E on a guitar, 100%.
+- An export has these movements by itself.
+
+## A track, with the plug-in
+1. Put **Twinlane Video Follow** on the track: **Add effect > VST plug-ins**. The track sounds the same.
 2. Give it a letter with **Send as**. Each track needs its own letter, up to eight.
 3. Turn up **Sensitivity** until loud parts reach the top of its meter.
 4. In the clip's LFO, or in the Video Synth, set **With** to **Track A loudness** or **Track A pitch**.
@@ -103,7 +118,7 @@ Click a layer's **name**. Its settings appear on the right, with LFOs of their o
 - **Lowest note** and **Highest note** set which notes are 0% and 100%. Set them close to what you play to get the most movement.
 - **Release** and **Glide** smooth it.
 - In a clip, a track cannot move **Rate** or **Volume**. In the Video Synth it can move Rate.
-- For an exported video to have these movements, press **Capture song** first.
+- With the plug-ins, for an exported video to have these movements, press **Capture song** first.
 
 # The video synth
 
@@ -150,7 +165,7 @@ On a tape deck you mix some tracks down to one, to have the others free again. *
 - What was see-through stays see-through, so other layers can go on behind it.
 - The clips' own sound is in it. The song is not, so it is never doubled.
 - Everything that moved is in it: automation, LFOs, the Video Synth, and tracks with **Twinlane Video Follow**. Those letters are then free for other tracks.
-- Inside Twinlane, press **Capture song** first if something moves with the song.
+- With the plug-in, press **Capture song** first if something moves with the song.
 - It plays more easily than many layers do.
 - **To go back:** right-click the clip and choose **Unbounce**. The layers come back as they were. **Ctrl+Z** works too.
 - You can bounce a bounce.
@@ -226,11 +241,16 @@ The phone's app shows an address for OBS. Use it as the URL of a Browser source.
 
 **Export** makes an MP4 file, from the start to the end of the last clip. Size and pictures a second are under **The video**: click an empty place in the timeline to see them.
 
-## From inside Twinlane
-Twinlane plays the song, so the video does not have it yet.
+## From Twinlane's Video view
+**The whole song** makes a video with your mix as its sound. Twinlane plays the song through by itself first, faster than you would hear it.
+
+Live code is the exception, because it only exists while it plays. For a song with code clips, choose **Capture the song as it plays**, press Play, and let it stop. Exports then use that, until you choose **Forget what was captured**.
+
+## From the plug-in
+The other program plays the song, so the video does not have it yet.
 
 1. Press **Capture song**.
-2. Play the song in Twinlane from its start, and let it stop.
+2. Play the song from its start, and let it stop.
 3. Press **Export**.
 
 The capture keeps the sound, the tempo, the knobs you automated in Twinlane, what the Video Synth played and what Twinlane Video Follow heard. Capture again when you change the song.

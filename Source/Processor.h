@@ -8,6 +8,7 @@
 #include "ProjectIO.h"
 #include "SynthLibrary.h"
 #include "UserSynths.h"
+#include "VideoRoom.h"
 #include <set>
 
 // Remembered between sessions, shared by the app and the plugin. It holds a timer, so it must close
@@ -37,7 +38,7 @@ public:
     const tl::Pattern& pattern() const { return *model.patterns[(size_t) patternIndex()]; }
 
     // ---- transport, controls ----
-    void togglePlay (double fromLine = 0); void toStart(); void stopSong(); static bool clipsReset(); static void setClipsReset (bool); bool terminalOff = false; void setTerminalOff (bool); void cueCode(); bool stepped (int track, int clip) const; double cued[tl::kTracks] {}; juce::uint32 cuedEpoch = 0; enum StopMode { stopGrid, stopCodeOnly, stopBoth }; static int stopMode(); static void setStopMode (int); void spaceBar (double fromLine); void setHushed (bool); void applyHush() { code.hush (hushed, hushed || terminalOff); } bool hushed = false; // stopMode: what Space stops. hushed: Space silenced the code while the grid goes on
+    void togglePlay (double fromLine = 0); void toStart(); void goTo (int place, double line); /* a place in the song. What plays goes on from there */ VideoRoom& video(); VideoRoom* videoIfAny() const { return room.get(); } /* video: opens the video editor when it is not there yet */ void stopSong(); static bool clipsReset(); static void setClipsReset (bool); bool terminalOff = false; void setTerminalOff (bool); void cueCode(); bool stepped (int track, int clip) const; double cued[tl::kTracks] {}; juce::uint32 cuedEpoch = 0; enum StopMode { stopGrid, stopCodeOnly, stopBoth }; static int stopMode(); static void setStopMode (int); void spaceBar (double fromLine); void setHushed (bool); void applyHush() { code.hush (hushed, hushed || terminalOff); } bool hushed = false; // stopMode: what Space stops. hushed: Space silenced the code while the grid goes on
     void setRecording (bool);
     void setArmed (int track, bool);
     // `key` is an automation number: a strip knob or an effect knob (see fxKey in Model.h)
@@ -117,7 +118,7 @@ public:
     tl::UserSynths mySynths; bool synthsStarted = false; void feedSynths(); void takeSynths (const juce::StringArray& names);
     void useControllers (bool); bool controllersDirect() const { return ownMidi != nullptr; } bool inHost() const { return wrapperType != wrapperType_Standalone; } static juce::String hostName(); // in a DAW: opens the MIDI controllers itself, instead of waiting for the track to pass their notes on
     tl::PluginHost plugins; bool crashed = false;                 // crashed: the last session did not end properly, and its song was kept
-    void addPlugin (const juce::PluginDescription&, int slot); bool libraryToCode (int slot); void addPluginEffect (const juce::PluginDescription&, int track, int chain); const tl::PluginRef* pluginOf (int key, int& id, int& knob) const; void changePlugin (int id, const std::function<void (tl::PluginRef&, std::array<float, tl::kPlugKnobs>&)>&); tl::Song songToSave() const { return plugins.enabled ? plugins.withStates (model) : model; } juce::File recovery() const { return recoveryFile(); }
+    void addPlugin (const juce::PluginDescription&, int slot); bool libraryToCode (int slot); void addPluginEffect (const juce::PluginDescription&, int track, int chain); const tl::PluginRef* pluginOf (int key, int& id, int& knob) const; void changePlugin (int id, const std::function<void (tl::PluginRef&, std::array<float, tl::kPlugKnobs>&)>&); tl::Song songToSave() const { if (room) room->keep (true); return plugins.enabled ? plugins.withStates (model) : model; } juce::File recovery() const { return recoveryFile(); }
     juce::MidiMessageCollector keys;             // notes from the computer keyboard and pads
 
     // ---- AudioProcessor ----
@@ -155,6 +156,7 @@ private:
     std::vector<tl::Song> undos, redos;
     juce::CriticalSection stateLock; tl::SongPtr published;
     tl::GuitarEar ear;
+    std::unique_ptr<VideoRoom> room; std::atomic<VideoRoom*> roomNow { nullptr }; juce::uint32 nextVideo = 0; bool videoNew = false; // roomNow: for the audio thread. videoNew: not in the recovery file yet
     struct Touch { bool down = false; double line = -1; juce::uint32 ccUntil = 0; };
     std::map<std::pair<int, int>, Touch> touches; // by track and automation number
     juce::AudioBuffer<float> inputCopy;

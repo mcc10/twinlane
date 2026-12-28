@@ -17,7 +17,7 @@ void Timeline::follow() { const float x = xOf (p.beat()); if (what == nothing &&
 
 void Timeline::paint (Graphics& g)
 {
-    Follow heard; followLink.read (heard);
+    Follow heard; p.followed (heard);
     const auto q = p.project(); g.fillAll (col::bg); const int W = getWidth(), H = getHeight(), n = (int) q->tracks.size(); const double z = p.ui.zoom; double step = 1; while (step * z < 14) step *= 4; const double bar = std::max (4.0, step);
     { juce::Graphics::ScopedSaveState s (g); g.reduceClipRegion (kHead, kRuler, W - kHead, H - kRuler);
       for (int t = 0; t < n; ++t) if (t & 1) { g.setColour (Colour (0xff1c1d20)); g.fillRect (kHead, topOf (t), W, high (t)); }

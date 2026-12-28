@@ -1,6 +1,6 @@
 # Twinlane Video
 
-A video editor and a video synthesizer for [Twinlane](../README.md). They are VST3 plug-ins, and the first two are programs of their own too.
+A video editor and a video synthesizer for [Twinlane](../README.md). The editor is a part of Twinlane: press **Video** there. These are the same things as plug-ins and programs of their own, for other DAWs and for work without a song.
 
 **Everything is explained in the program: press Help or F1.** The same text is in [Help/help.md](Help/help.md).
 
@@ -10,7 +10,7 @@ A video editor and a video synthesizer for [Twinlane](../README.md). They are VS
 
 Windows 10 or 11, 64-bit. Nothing else has to be installed: Windows itself reads and writes the video.
 
-## In Twinlane
+## As plug-ins
 
 1. Copy the three `.vst3` folders to `C:\Program Files\Common Files\VST3`. In Twinlane, choose **Add effect > VST plug-ins > Look for new plug-ins**.
 2. Put **Twinlane Video** on the **master**, as an effect. It passes the sound through unchanged and follows the song's tempo and position.

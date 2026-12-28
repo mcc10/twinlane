@@ -535,6 +535,7 @@ void Engine::process (juce::AudioBuffer<float>& out, const juce::AudioBuffer<flo
     }
     waiting = lead > 0;
     masterLine = playing ? std::fmod (free, (double) song->patterns[(size_t) currentPattern()]->lines) : 0.0;
+    { const auto& o = song->order; const int k = currentPattern(); int at = seqPos; if (! songMode && (at < 0 || at >= (int) o.size() || o[(size_t) at] != k)) { at = (int) (std::find (o.begin(), o.end(), k) - o.begin()); if (at == (int) o.size()) at = 0; } double b = masterLine; for (int i = 0; i < std::min (at, (int) o.size()); ++i) b += song->patterns[(size_t) o[(size_t) i]]->lines; songLine = b; }
     masterLevel = std::max (masterLevel * 0.9f, out.getMagnitude (0, n)); shareLevel (kMaster, masterLevel);
     if (in.getNumChannels() > 0) inputLevel = std::max (inputLevel * 0.9f, in.getMagnitude (0, n));
 }
@@ -1369,7 +1370,7 @@ void Engine::renderTrack (int t, juce::AudioBuffer<float>& out, const juce::Audi
         ts.gL = tl_; ts.gR = tr_;
     }
     for (int k = 0; k < kParams; ++k) live[(size_t) t][(size_t) k] = p[k];
-    level[(size_t) t] = std::max (level[(size_t) t] * 0.92f, peak); shareLevel (t, level[(size_t) t]);
+    level[(size_t) t] = std::max (level[(size_t) t] * 0.92f, peak); shareLevel (t, level[(size_t) t]); if (auto* k = trackTap.load()) k->put (t, wl, wr, n);
 
     bool apart = false; if (const int k = song->posOf (t); k >= 0 && k < kDirect && direct[(size_t) k][0] != nullptr) { apart = tr.direct; juce::FloatVectorOperations::add (direct[(size_t) k][0] + pos, wl, n); juce::FloatVectorOperations::add (direct[(size_t) k][1] + pos, wr, n); }
     if (apart) {} // it left by its own output only
@@ -1664,14 +1665,14 @@ bool usesTails (const Song& s)
 }
 
 std::function<std::shared_ptr<PluginShelf> (const Song&, double)>& offlineShelf() { static std::function<std::shared_ptr<PluginShelf> (const Song&, double)> f; return f; }
-juce::AudioBuffer<float> renderOffline (SongPtr s, double rate, bool songMode, int pattern, juce::int64 frames, juce::int64 tail, int channels)
+juce::AudioBuffer<float> renderOffline (SongPtr s, double rate, bool songMode, int pattern, juce::int64 frames, juce::int64 tail, int channels, TrackTap* tap)
 {
     std::shared_ptr<PluginShelf> shelf; if (usesPlugins (*s) && offlineShelf()) shelf = offlineShelf() (*s, rate);
     auto e = std::make_unique<Engine>();
     e->setShelf (shelf.get()); e->prepare (rate, 512);
     e->setSong (s); if (usesLibrary (*s)) if (auto h = LibraryHost::create (rate)) { h->ensure (*s, true); e->setHost (h); }
     e->songMode = songMode; e->editPattern = pattern; e->ringOut = tail > 0;
-    e->play();
+    e->trackTap = tap; e->play();
     const int late = e->latencyOf (*s); frames += late; // plug-ins answer late, so render that much more and cut it off the front
     juce::AudioBuffer<float> out (channels, (int) (frames + tail)), in (0, 512);
     juce::MidiBuffer none;
@@ -1680,7 +1681,7 @@ juce::AudioBuffer<float> renderOffline (SongPtr s, double rate, bool songMode, i
         n = std::min (512, (pos < (int) frames ? (int) frames : out.getNumSamples()) - pos);
         if (pos == (int) frames) e->stop(); // from here on only echoes and reverb are left
         juce::AudioBuffer<float> view (out.getArrayOfWritePointers(), channels, pos, n);
-        e->process (view, in, none, {});
+        e->process (view, in, none, {}); if (tap) tap->settle (n, (pos + n - late) / samplesPerLine (*s, rate));
     }
     if (late > 0) { juce::AudioBuffer<float> cut (channels, out.getNumSamples() - late); for (int c = 0; c < channels; ++c) cut.copyFrom (c, 0, out, c, late, cut.getNumSamples()); return cut; }
     return out;

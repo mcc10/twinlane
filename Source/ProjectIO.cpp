@@ -191,6 +191,7 @@ void saveSong (const Song& s, juce::OutputStream& out)
         root.appendChild (v, nullptr);
     }
     root.appendChild (samples, nullptr);
+    { const juce::ScopedLock l (s.video->lock); if (! s.video->data.isEmpty()) root.setProperty ("video", s.video->data, nullptr); }
     juce::GZIPCompressorOutputStream gz (out, 3);
     root.writeToStream (gz);
 }
@@ -201,7 +202,7 @@ std::shared_ptr<Song> loadSong (juce::InputStream& in)
     auto root = ValueTree::readFromStream (gz);
     if (! root.hasType ("TWINLANE")) return nullptr;
     auto s = std::make_shared<Song>();
-    s->patterns.clear(); s->order.clear();
+    s->patterns.clear(); s->order.clear(); if (auto* mb = root["video"].getBinaryData()) s->video->data = *mb;
     s->bpm = juce::jlimit (20.0, 999.0, (double) root["bpm"]); s->lpb = juce::jlimit (1, 32, (int) root["lpb"]);
 
     std::vector<SamplePtr> smp;

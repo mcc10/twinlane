@@ -92,6 +92,7 @@ struct PluginBox
 };
 struct PluginShelf { virtual ~PluginShelf() = default; virtual std::shared_ptr<PluginBox> box (int id) = 0; }; // message thread
 
+struct TrackTap { virtual ~TrackTap() = default; virtual void put (int track, const float* l, const float* r, int n) = 0; virtual void settle (int n, double line) = 0; }; // hears each track after its effects and fader. settle: once for every block, with where the song is by then
 class BlockRack;
 class Engine
 {
@@ -144,7 +145,7 @@ public:
     std::atomic<float> auditionGain { 0.7f }; std::atomic<bool> auditioning { false }, auditionLoop { false }; std::atomic<double> auditionAt { 0 };
 
     // Read-outs for the interface
-    std::atomic<double> masterLine { 0 }, linesPerSample { 0 };
+    std::atomic<double> masterLine { 0 }, linesPerSample { 0 }, songLine { 0 }; std::atomic<TrackTap*> trackTap { nullptr }; // songLine: from the start of the song, also when a pattern goes round: then it is the first place of that pattern in the song
     std::array<std::atomic<double>, kTracks> trackLine {}, trackBpm {}, twinLine {};
     std::array<std::atomic<float>, kTracks> level {};
     std::array<std::atomic<float>, kGroups> groupLevel {};
@@ -291,7 +292,7 @@ private:
 
 // Offline rendering, used for bouncing and export.
 std::function<std::shared_ptr<PluginShelf> (const Song&, double rate)>& offlineShelf(); // copies of the song's plug-ins for an export
-juce::AudioBuffer<float> renderOffline (SongPtr, double rate, bool songMode, int pattern, juce::int64 frames, juce::int64 tail = 0, int channels = 2); // 6 channels: 5.1
+juce::AudioBuffer<float> renderOffline (SongPtr, double rate, bool songMode, int pattern, juce::int64 frames, juce::int64 tail = 0, int channels = 2, TrackTap* = nullptr); // 6 channels: 5.1
 bool usesPlugins (const Song&); bool usesTails (const Song&);
 double songLines (const Song&);
 double samplesPerLine (const Song&, double rate);

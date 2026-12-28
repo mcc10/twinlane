@@ -198,7 +198,7 @@ String Project::toXml() const
         }
     }
     if (take && ! take->knobs.empty()) { String s; for (auto& k : take->knobs) { s << String (k.beat, 5); for (float f : k.v) s << "," << String (f, 4); s << " "; } x.createNewChildElement ("KNOBTAKE")->addTextElement (s.trim()); }
-    if (take && ! take->heard.empty()) { juce::MemoryOutputStream m; { juce::GZIPCompressorOutputStream z (m, 9); for (auto& a : take->heard) { z.writeDouble (a.beat); for (float f : a.v) z.writeFloat (f); } } x.createNewChildElement ("TRACKTAKE")->addTextElement (juce::Base64::toBase64 (m.getData(), m.getDataSize())); }
+    if (take && ! take->heard.empty()) { juce::MemoryOutputStream m; { juce::GZIPCompressorOutputStream z (m, 9); for (auto& a : take->heard) { z.writeDouble (a.beat); for (float f : a.v) z.writeFloat (f); } } auto* q = x.createNewChildElement ("TRACKTAKE"); q->setAttribute ("tracks", kTracks); q->addTextElement (juce::Base64::toBase64 (m.getData(), m.getDataSize())); }
     if (take && ! take->all.empty()) { juce::MemoryOutputStream m; { juce::GZIPCompressorOutputStream z (m, 9); for (auto& a : take->all) { z.writeDouble (a.beat); z.writeInt (a.channel); z.write (&a.s, sizeof (SynthState)); } } auto* e = x.createNewChildElement ("SYNTHTAKE"); e->setAttribute ("size", (int) sizeof (SynthState)); e->addTextElement (juce::Base64::toBase64 (m.getData(), m.getDataSize())); }
     return x.toString();
 }
@@ -236,7 +236,7 @@ bool Project::fromXml (const String& s, Project& p)
     }
     if (auto* e = x->getChildByName ("TRACKTAKE"))
     {
-        auto t = o.take ? std::make_shared<SynthTake> (*o.take) : std::make_shared<SynthTake>(); juce::MemoryOutputStream m; if (juce::Base64::convertFromBase64 (m, e->getAllSubText().removeCharacters (" \r\n\t"))) { juce::MemoryInputStream i (m.getData(), m.getDataSize(), false); juce::GZIPDecompressorInputStream z (i); while (! z.isExhausted() && t->heard.size() < 2000000) { SynthTake::Heard a; char raw[8 + kTracks * 8]; if (z.read (raw, sizeof raw) != (int) sizeof raw) break; juce::MemoryInputStream r (raw, sizeof raw, false); a.beat = r.readDouble(); for (auto& f : a.v) { f = r.readFloat(); if (! std::isfinite (f)) f = 0; } if (std::isfinite (a.beat)) t->heard.push_back (a); } } o.take = t;
+        auto t = o.take ? std::make_shared<SynthTake> (*o.take) : std::make_shared<SynthTake>(); juce::MemoryOutputStream m; if (juce::Base64::convertFromBase64 (m, e->getAllSubText().removeCharacters (" \r\n\t"))) { juce::MemoryInputStream i (m.getData(), m.getDataSize(), false); juce::GZIPDecompressorInputStream z (i); while (! z.isExhausted() && t->heard.size() < 2000000) { SynthTake::Heard a; char raw[8 + kTracks * 8] {}; const int many = juce::jlimit (1, kTracks, e->getIntAttribute ("tracks", 8)); if (z.read (raw, 8 + many * 8) != 8 + many * 8) break; juce::MemoryInputStream r (raw, sizeof raw, false); a.beat = r.readDouble(); for (auto& f : a.v) { f = r.readFloat(); if (! std::isfinite (f)) f = 0; } if (std::isfinite (a.beat)) t->heard.push_back (a); } } o.take = t;
     }
     p = std::move (o); return true;
 }

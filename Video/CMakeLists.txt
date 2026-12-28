@@ -1,5 +1,5 @@
 cmake_minimum_required(VERSION 3.22)
-project(TwinlaneVideo VERSION 0.3.0 LANGUAGES C CXX)
+project(TwinlaneVideo VERSION 0.4.0 LANGUAGES C CXX)
 # Twinlane Video and Twinlane Video Synth. They build by themselves, apart from Twinlane: cmake -S Video -B build-video
 set(CMAKE_MSVC_RUNTIME_LIBRARY "MultiThreaded$<$<CONFIG:Debug>:Debug>")
 set(CMAKE_CXX_STANDARD 20)
@@ -15,7 +15,7 @@ endif()
 
 juce_add_binary_data(VideoHelp HEADER_NAME HelpData.h NAMESPACE HelpData SOURCES Help/help.md)
 set_target_properties(VideoHelp PROPERTIES POSITION_INDEPENDENT_CODE ON)
-set(ENGINE Source/Core.cpp Source/Render.cpp Source/Media.cpp Source/MediaWindows.cpp Source/MediaOther.cpp Source/Phones.cpp Source/Help.cpp)
+set(ENGINE Source/Core.cpp Source/Render.cpp Source/Media.cpp Source/MediaWindows.cpp Source/MediaOther.cpp Source/Phones.cpp Source/Help.cpp Source/Pitch.cpp)
 set(EDITOR Source/Desk.cpp Source/Jobs.cpp Source/Obs.cpp Source/VideoProcessor.cpp Source/VideoEditor.cpp Source/Timeline.cpp Source/MixerView.cpp)
 set(DEFS JUCE_WEB_BROWSER=0 JUCE_USE_CURL=0 JUCE_USE_MP3AUDIOFORMAT=1 JUCE_VST3_CAN_REPLACE_VST2=0 JUCE_DISPLAY_SPLASH_SCREEN=0)
 if(NOT MSVC)
