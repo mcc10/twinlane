@@ -1,13 +1,13 @@
 #include "Editor.h"
 using namespace tl; using juce::String; using juce::File; using juce::PopupMenu;
 
-BrowserView::BrowserView (Processor& pr, std::function<void (SamplePtr)> l) : p (pr), loadTo (std::move (l))
+BrowserView::BrowserView (Processor& pr, std::function<void (SamplePtr)> l, bool pads) : p (pr), loadTo (std::move (l)), forPads (pads)
 {
     for (auto* c : std::initializer_list<juce::Component*> { &up, &place, &star, &autoB, &loadB, &stopB, &vol, &find }) addAndMakeVisible (c);
     up.onClick = [this] { open (folder.getParentDirectory()); }; place.onClick = [this] { places(); }; star.onClick = [this] { toggleBookmark(); };
     autoB.setToggleState (settings().getBoolValue ("autoPlay", true), juce::dontSendNotification); autoB.setTooltip ("Play a sample as soon as you click it");
     autoB.onClick = [this] { autoB.setToggleState (! autoB.getToggleState(), juce::dontSendNotification); settings().setValue ("autoPlay", autoB.getToggleState()); };
-    loadB.onClick = [this] { load(); }; loadB.setTooltip ("Load into the selected instrument slot (or double-click the file)"); stopB.onClick = [this] { ++job; p.engine.audition (nullptr); };
+    loadB.onClick = [this] { load(); }; addChildComponent (swapB); swapB.setVisible (! forPads); swapB.setTooltip ("On: the file takes the place of the selected instrument, or of the selected pad of a drum rack, and your notes play it. Off: it goes into an empty slot and nothing is lost"); swapB.onClick = [this] { settings().setValue ("browserReplaces", ! replaces()); refresh(); }; refresh(); stopB.onClick = [this] { ++job; p.engine.audition (nullptr); };
     vol.set (settings().getDoubleValue ("auditionVolume", 70)); p.engine.auditionGain = (float) vol.value / 100; vol.onChange = [this] (double v) { p.engine.auditionGain = (float) v / 100; settings().setValue ("auditionVolume", v); };
     find.setTextToShowWhenEmpty ("Filter this folder", col::dim); find.setFont (sans (13)); find.setColour (juce::TextEditor::outlineColourId, col::line); find.onTextChange = [this] { filter(); };
     find.onEscapeKey = [this] { find.clear(); filter(); grabKeyboardFocus(); }; find.onReturnKey = [this] { grabKeyboardFocus(); if (sel < 0) select (0, true); };
@@ -88,11 +88,16 @@ void BrowserView::places()
     m.showMenuAsync (PopupMenu::Options().withTargetComponent (place));
 }
 
+void BrowserView::refresh() // the button says what it will do
+{
+    if (forPads) { loadB.setTooltip ("Load onto the selected pad (or double-click the file)"); return; } const bool on = replaces(); swapB.setToggleState (on, juce::dontSendNotification); loadB.setToggleState (on, juce::dontSendNotification); const auto& all = p.song().instruments; const auto* i = p.ui.inst < (int) all.size() ? all[(size_t) p.ui.inst].get() : nullptr;
+    loadB.setButtonText (! on ? String ("Load") : i && i->rack ? "Replace the pad" : "Replace " + String (p.ui.inst).paddedLeft ('0', 2)); loadB.setTooltip ((on ? i && i->rack ? String ("Puts the file on the selected pad, in place of what is there") : i ? "Puts the file in place of " + i->name + ". Your notes stay and play it" : String ("Puts the file in the selected slot") : i && i->rack ? String ("Loads onto an empty pad of the rack") : String ("Loads into an empty slot")) + ". Double-clicking a file does the same");
+}
 void BrowserView::resized()
 {
     auto r = getLocalBounds().reduced (6); auto a = r.removeFromTop (24); up.setBounds (a.removeFromLeft (40)); a.removeFromLeft (4); place.setBounds (a.removeFromLeft (62)); a.removeFromLeft (4); star.setBounds (a);
     r.removeFromTop (22); find.setBounds (r.removeFromTop (24)); r.removeFromTop (4);
-    auto b = r.removeFromBottom (24); autoB.setBounds (b.removeFromLeft (76)); b.removeFromLeft (4); stopB.setBounds (b.removeFromLeft (44)); b.removeFromLeft (4); vol.setBounds (b.removeFromLeft (62)); b.removeFromLeft (4); loadB.setBounds (b);
+    auto b = r.removeFromBottom (24); autoB.setBounds (b.removeFromLeft (76)); b.removeFromLeft (4); stopB.setBounds (b.removeFromLeft (44)); b.removeFromLeft (4); vol.setBounds (b.removeFromLeft (62)); b.removeFromLeft (4); if (! forPads) { swapB.setBounds (b.removeFromLeft (62)); b.removeFromLeft (4); } loadB.setBounds (b);
     r.removeFromBottom (22); list = r;
 }
 void BrowserView::paint (juce::Graphics& g)
@@ -138,7 +143,7 @@ void BrowserView::mouseDrag (const juce::MouseEvent& e)
 void BrowserView::mouseWheelMove (const juce::MouseEvent&, const juce::MouseWheelDetails& w) { top = juce::jlimit (0, std::max (0, (int) rows.size() - list.getHeight() / 20), top + (w.deltaY > 0 ? -3 : 3)); repaint(); }
 bool BrowserView::keyPressed (const juce::KeyPress& k)
 {
-    using K = juce::KeyPress; const int c = k.getKeyCode(); const bool play = autoB.getToggleState();
+    using K = juce::KeyPress; const int c = k.getKeyCode(); const bool play = autoB.getToggleState(); if (k.getModifiers().isAltDown()) return false; // Alt with the arrows: the instruments
     if (c == K::downKey) { select (sel + 1, play); return true; } if (c == K::upKey) { select (sel - 1, play); return true; }
     if (c == K::pageDownKey) { select (sel + 15, play); return true; } if (c == K::pageUpKey) { select (sel - 15, play); return true; }
     if (c == K::returnKey && sel >= 0) { if (rows[(size_t) sel].folder) open (File (rows[(size_t) sel].file)); else load(); return true; }

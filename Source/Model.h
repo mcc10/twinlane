@@ -361,6 +361,7 @@ struct Instrument
     std::shared_ptr<const std::vector<Zone>> zones; // set: a multisample
     int fromRack = -1;                         // made with a pad's Keys button: the rack to go back to
     KeyPlay keys;
+    int out = -1;                              // the track it plays on, by place, wherever its notes stand; -1: their own, and for keys the selected one
     bool piano = false;                        // the built-in piano: saved by name, not by its samples
     int root = 60, loop = loopOff;
     double start = 0, end = 1, loopStart = 0, loopEnd = 1; // fractions of the sample
@@ -376,7 +377,11 @@ using InstPtr = std::shared_ptr<const Instrument>;
 // 2 loop start, 3 loop end) and for the pads of a rack (0 and 1). Numbered among the instrument's settings.
 constexpr int kPointMod = 31;
 inline int pointKey (int inst, int which) { return synKey (inst, kPointMod, which); }
+inline int routeKey (int inst) { return synKey (inst, kPointMod, 5); } inline bool isRouteKey (int key) { return isSynKey (key) && synMod (key) == kPointMod && synKnob (key) == 5; } // the track it plays on as a control: 0 none, then the first channel, the second...
+inline float routeValue (int pos) { return (float) (pos + 1) / (float) kTracks; } inline int routePos (float v) { return juce::roundToInt (v * (float) kTracks) - 1; }
 inline int padPointKey (int inst, int pad, int which) { return synKey (inst, pad / 4, pad % 4 * 2 + which); }
+// Where a slot is once the instrument in `from` went to `to`; those between make room.
+inline int movedSlot (int i, int from, int to) { return i < 0 || i >= kMaxInst ? i : i == from ? to : from < to && i > from && i <= to ? i - 1 : from > to && i >= to && i < from ? i + 1 : i; }
 struct Points { int inst = -1, pad = -1, which = 0; explicit operator bool() const { return inst >= 0; } };
 inline Points pointsOf (const std::vector<InstPtr>& all, int key)
 {
@@ -562,6 +567,7 @@ struct Song
     std::vector<int> order;
     std::array<Track, kTracks> tracks;
     std::vector<InstPtr> instruments;
+    struct Move { int id = 0, was = 0, from = 0, to = 0; } moved; // the last time an instrument changed places, so that what sounds goes along
     std::vector<CcMap> ccMap;
     std::vector<Board> boards;    // MIDI controllers that stay on one instrument. One that is not here follows what is chosen
     const Board* boardOf (const juce::String& name) const { for (auto& b : boards) if (b.name == name) return &b; return nullptr; }
@@ -600,6 +606,7 @@ struct Song
         if (layout.size() < 2 || ! has (t)) return;
         layout.erase (layout.begin() + posOf (t)); resetTrack (t);
         for (auto& i : instruments) if (i && i->rack) { bool used = false; for (auto& p : i->rack->pads) used |= p.out == t; if (used) { auto n = std::make_shared<Instrument> (*i); auto k = std::make_shared<Rack> (*i->rack); for (auto& p : k->pads) if (p.out == t) p.out = -1; n->rack = k; i = n; } }
+        for (auto& i : instruments) if (i && i->out == t) { auto n = std::make_shared<Instrument> (*i); n->out = -1; i = n; }
         std::erase_if (ccMap, [t] (auto& m) { return m.track == t; }); std::erase_if (boards, [t] (auto& b) { return b.track == t; }); for (auto& l : lfos) { std::erase_if (l.to, [t] (auto& x) { return x.track == t && x.key < kParams; }); if (l.clock == t) l.clock = -1; } tidyGroups();
     }
     // Blocks are places in the song, sorted. The copies go in after the last of them; returns where, or -1 if the song is full.

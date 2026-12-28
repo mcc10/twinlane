@@ -302,7 +302,7 @@ The strip at the bottom of the window shows what your controller is playing.
 
 ### Between the rack and the instruments
 
-Drag an instrument by its name onto a pad, or a pad onto the instrument list. Its start and end, pitch, level, attack, release, loop and reverse come along. Hold it over a rack's name and the rack opens. A pad dragged onto another swaps with it or is copied. The right-click menus of both have the same: **Put it on a drum pad** and **Make an instrument from it**. Samples, library synths and plug-ins can go on a pad. For anything else, render a pattern of it first.
+Drag an instrument by its name onto a pad, or a pad onto the instrument list. Its start and end, pitch, level, attack, release, loop and reverse come along. Hold it over the middle of a rack's name and the rack opens. A pad dragged onto another swaps with it or is copied. The right-click menus of both have the same: **Put it on a drum pad** and **Make an instrument from it**. Samples, library synths and plug-ins can go on a pad. For anything else, render a pattern of it first.
 
 ## Piano
 
@@ -332,9 +332,21 @@ WAV, AIFF, MP3, FLAC and OGG load everywhere a sample can go: slots, pads, lanes
 
 ## Changing an instrument
 
+**In the file browser**, on the Files tab, **Replace** beside the Load button switches what loading does. Off, the button says **Load**: the file goes into an empty slot, or onto an empty pad of a drum rack, and nothing is lost. On, it says **Replace 05**: the file takes the place of the selected instrument or pad, and your notes play it. Double-clicking a file follows the same switch.
+
 **Replace** on the Sound tab puts something else in the selected slot: a sample, a synth, a drum rack, a VST, or a copy of another instrument in the song. The notes in your patterns stay and play the new one. Dropping a sound file on a name in the list does the same, and so does a right-click there or on a file in the Files tab. Undo brings the old one back.
 
 **Hear** sets whether an instrument plays a note when you click it.
+
+### The channel an instrument plays on
+
+The box beside each name in the instrument list says which channel it plays on. It starts as a dash: notes play on the channel they are written on, and your keyboard or pads play on the channel you have selected. Click the box and type a number, and from then on that instrument always plays on that channel, whether the notes come from the grid or from your hands. They go through that channel's volume, pan and effects. Empty the box to go back. Notes of a recording are still written on the channel you record on. A pad in a drum rack with an **Out** of its own keeps it.
+
+An LFO can move the number: right-click the box, or press **+ Control to move** on the LFO tab and then click the box. Alt+click automates it. **Lowest** and **Highest** say between which channels it goes. Each note goes to the channel the LFO points at when it starts, and stays there until it ends, so nothing is cut off. A VST has a single output, so its ringing notes move along with the new one. A box that moves shows `~`.
+
+### The order of the list
+
+Drag a name up or down to put an instrument somewhere else. The ones between make room, and the numbers in your patterns change along with it, so the song sounds the same. Automation, LFOs, controllers and pads that use the instrument follow too. **Alt+Shift+Up** and **Alt+Shift+Down** do the same one place at a time, and **Alt+Up** and **Alt+Down** select the one above or below.
 
 ## Two controllers at once
 
@@ -542,6 +554,10 @@ The **LFO** tab moves controls for you: a trance gate on a volume, a wobble on a
 
 Click a file to hear it, use the arrow keys to go through a folder, and double-click to load it into the selected instrument slot. Drag files onto a slot or a twinlane. Bookmark keeps a folder in Places. Browser playback skips the effects and is never recorded.
 
+**The song's name in the title bar.** The standalone shows which song is open. **Name** in the title bar, or File > **Show the song's name in the title bar**, switches it off, so that you can listen without the name in mind. The choice is kept.
+
+**Eyelid**, the closed eye beside it, makes every screen black while the music plays on. Any key, a click or the mouse opens it, and that key does nothing else. MIDI keyboards and pads do not wake it. In a DAW it is under Windows.
+
 ## Sample editor
 
 Press **Edit** on an instrument's waveform, or **Edit** next to Load on a drum rack pad. It is also under Windows, and follows whichever slot or pad you select. It works the same on recorded and loaded samples.
@@ -697,6 +713,8 @@ Your guitar plays a synth, live. Select the track, open the **Channel** tab and 
 | Esc or / | Rec on or off |
 | Z row, Q row | Notes, two octaves |
 | A | Note off (cursor in a note column, Rec on). Also the Note off button |
+| Alt+Up / Alt+Down | Select the instrument above or below |
+| Alt+Shift+Up / Alt+Shift+Down | Move the selected instrument up or down the list |
 | [ and ] | Octave |
 | , and . | Velocity down or up |
 | ; and ' | Chance down or up |

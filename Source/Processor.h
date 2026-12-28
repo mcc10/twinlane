@@ -27,7 +27,7 @@ public:
     // ---- song editing (message thread) ----
     const tl::Song& song() const { return model; }
     void edit (const std::function<void (tl::Song&)>&, bool undoable = true); void removeColumn (int track, int column, bool undoable), tidyColumns(); std::array<tl::ColumnCount, tl::kTracks> hadNotes {}; std::array<std::array<bool, tl::kCols>, tl::kTracks> emptied {}; const void* tidied = nullptr; int tidiedSong = -1; std::pair<int, int> wiped { -1, -1 }; /* columns whose last note went close by themselves */
-    void notesFromCode (const juce::String& channel, const std::vector<tl::CodeBridge::GridNote>&); tl::GuitarRules guitarRules() const; void setGuitarRules (const tl::GuitarRules&); void recordGuitar (int track, bool on); bool findNotes (std::vector<tl::SamplePtr>, int inst, int patch = -1); int listening() const { return ear.waiting(); } juce::String earSays; juce::uint32 earSaid = 0; // the notes of a recorded guitar, into the grid beside it. False: it needs Mercy Suite
+    juce::String songFile; /* the open file, for the standalone */ static constexpr int kFileMark = 0x7177464c; void notesFromCode (const juce::String& channel, const std::vector<tl::CodeBridge::GridNote>&); tl::GuitarRules guitarRules() const; void setGuitarRules (const tl::GuitarRules&); void recordGuitar (int track, bool on); bool findNotes (std::vector<tl::SamplePtr>, int inst, int patch = -1); int listening() const { return ear.waiting(); } juce::String earSays; juce::uint32 earSaid = 0; // the notes of a recorded guitar, into the grid beside it. False: it needs Mercy Suite
     void editPattern (const std::function<void (tl::Pattern&)>&, bool undoable = true);
     void editTrack (int track, const std::function<void (tl::PatternTrack&, int lines)>&, bool undoable = true);
     void editInstrument (int index, const std::function<void (tl::Instrument&)>&, bool undoable = true);
@@ -53,7 +53,7 @@ public:
     void removeEffect (int id);
     void editSynth (int inst, const std::function<void (tl::SynthPatch&)>&, bool undoable = true);
     void removeModule (int inst, int module);
-    void removeInstrument (int inst); void replaceInstrument (int slot, tl::InstPtr); // the notes stay, and play the new one
+    void removeInstrument (int inst); void moveInstrument (int from, int to); void setInstrumentChannel (int inst, int pos); /* pos: the channel's place, or -1 for wherever its notes are */ void replaceInstrument (int slot, tl::InstPtr); // the notes stay, and play the new one
     int  addTrack (int position); void duplicateTrack (int track); void removeTrack (int track); void moveTrack (int track, int by);
     void setGroups (std::vector<int> tracks, int group); // -2: a new one
     void setGroup (int track, int group, bool undoable = true);        // -1 takes it out; a group that does not exist yet is made

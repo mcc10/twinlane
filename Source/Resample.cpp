@@ -9,6 +9,7 @@ SamplePtr renderPattern (const Song& s, int pattern, int track, double rate, con
     if (pattern < 0 || pattern >= (int) s.patterns.size()) return {}; auto m = std::make_shared<Song> (s); m->order = { pattern, pattern }; m->master.fx.clear(); m->master.level = 0.8f; m->master.mute = false; m->bpm = s.bpm;
     if (track >= 0)
     {
+        stayHome (*m);
         for (int t = 0; t < kTracks; ++t) { m->tracks[(size_t) t].solo = false; if (t != track) m->tracks[(size_t) t].mute = true; } for (auto& g : m->groups) { g.solo = false; g.mute = false; }
         auto& tr = m->tracks[(size_t) track]; tr.mute = false; tr.group = -1; const auto& own = s.patterns[(size_t) pattern]->tracks[(size_t) track].curves; for (int k : { (int) pVolume, (int) pPan }) if (own[k].empty()) tr.params[(size_t) k] = paramDefault (k); // it goes through a fader again
         for (auto& i : m->instruments) if (i && i->rack) { auto n = std::make_shared<Instrument> (*i); auto k = std::make_shared<Rack> (*i->rack); for (auto& x : k->pads) x.out = -1; n->rack = k; i = n; } // all that its notes play, wherever the pads go

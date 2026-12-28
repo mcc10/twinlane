@@ -41,6 +41,7 @@ void toPad (Processor& p, const juce::var& v, int rackSlot, int k)
     if (! there.sounds()) return instToPad (p, slot, rackSlot, k, false);
     PopupMenu m; m.addItem ("Replace " + (there.name.isNotEmpty() ? there.name : padName (k)), [q, slot, rackSlot, k] { instToPad (*q, slot, rackSlot, k, false); }); m.addItem ("Add as a layer", there.sampleOn() && there.more.size() < 3 && padFrom (*i, slot).sample != nullptr, false, [q, slot, rackSlot, k] { instToPad (*q, slot, rackSlot, k, true); }); m.showMenuAsync (PopupMenu::Options());
 }
+int slotOf (const juce::var& v) { const auto s = v.toString(); return isOurs (v) && ! s.startsWith (kPad) ? s.fromFirstOccurrenceOf (":", false, false).getIntValue() : -1; }
 void toSlot (Processor& p, const juce::var& v, int slot)
 {
     const auto s = v.toString(); auto* q = &p; InstPtr made; int from = -1; const auto there = at (p, slot);

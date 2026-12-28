@@ -1,3 +1,4 @@
+#include <atomic>
 #include "ClipEdit.h"
 
 namespace tl
@@ -102,4 +103,18 @@ void moveEverywhere (Song& s, std::set<int>& ids, int from, int to, double lines
 }
 void changeEverywhere (Song& s, const std::set<int>& ids, int t, const std::function<void (Clip&, int)>& f, const std::set<int>& in) { int k = -1; for (auto& p : s.patterns) if (++k, (in.empty() || in.count (k)) && hasAny (*p, ids, t)) { auto q = std::make_shared<Pattern> (*p); for (auto& c : q->tracks[(size_t) t].clips) if (ids.count (c.id)) { f (c, t); trimFades (c); } p = q; } }
 void takeEverywhere (Song& s, const std::set<int>& ids, int t, const std::set<int>& in) { int k = -1; for (auto& p : s.patterns) if (++k, (in.empty() || in.count (k)) && hasAny (*p, ids, t)) { auto q = std::make_shared<Pattern> (*p); std::erase_if (q->tracks[(size_t) t].clips, [&] (auto& c) { return ids.count (c.id) > 0; }); p = q; } }
+
+void moveInstrument (Song& s, int from, int to)
+{
+    if (from == to || from < 0 || to < 0 || from >= kMaxInst || to >= kMaxInst) return; { static std::atomic<int> ids { 0 }; s.moved = { ++ids, s.moved.id, from, to }; } if ((int) s.instruments.size() <= std::max (from, to)) s.instruments.resize ((size_t) std::max (from, to) + 1); auto now = [=] (int i) { return movedSlot (i, from, to); }; auto key = [&] (int k) { return isSynKey (k) ? synKey (now (synInst (k)), synMod (k), synKnob (k)) : k; };
+    { auto x = s.instruments[(size_t) from]; s.instruments.erase (s.instruments.begin() + from); s.instruments.insert (s.instruments.begin() + to, x); }
+    for (auto& i : s.instruments) if (i) { bool racks = false; if (i->rack) for (auto& p : i->rack->pads) racks |= p.via >= 0 || p.keys >= 0; if (i->fromRack < 0 && ! racks) continue; auto n = std::make_shared<Instrument> (*i); n->fromRack = now (n->fromRack); if (racks) { auto r = std::make_shared<Rack> (*n->rack); for (auto& p : r->pads) { p.via = now (p.via); p.keys = now (p.keys); } n->rack = r; } i = n; }
+    for (auto& p : s.patterns)
+    {
+        bool touched = false; for (auto& t : p->tracks) { for (auto& c : t.cells) if (c.inst >= 0 && now (c.inst) != c.inst) { touched = true; break; } if (t.curves.hasSynth()) touched = true; if (touched) break; } if (! touched) continue; auto n = std::make_shared<Pattern> (*p);
+        for (auto& t : n->tracks) { for (auto& c : t.cells) c.inst = now (c.inst); if (t.curves.hasSynth()) { CurveSet moved; for (auto& [k, v] : t.curves) moved[key (k)] = v; t.curves = moved; } } p = n;
+    }
+    for (auto& m : s.ccMap) m.param = key (m.param); for (auto& l : s.lfos) for (auto& x : l.to) x.key = key (x.key); for (auto& t : s.tracks) { t.synth.inst = now (t.synth.inst); t.synth.plays = now (t.synth.plays); } for (auto& b : s.boards) b.inst = now (b.inst);
+    decltype (s.padFx) fx; for (auto& [c, x] : s.padFx) { const int slot = (c - kPadChain) / 64, pad = (c - kPadChain) % 64; fx[padChain (now (slot), pad)] = x; } s.padFx = fx;
+}
 }

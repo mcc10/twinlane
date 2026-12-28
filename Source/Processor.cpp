@@ -1,5 +1,6 @@
 #include "Processor.h"
 #include "Blocks.h"
+#include "ClipEdit.h"
 #include "Shared.h"
 #include "Patch.h"
 #include "ScPatch.h"
@@ -305,6 +306,7 @@ void Processor::addLfoTarget (int k, int t, int key)
 {
     if (k < 0 || k >= (int) model.lfos.size() || key == pTempo || ! keyInfo (t, key).exists) return; const float v = getParam (t, key); LfoTarget x { t, key, 0, 1 };
     if (isLfoKey (key)) { const int part = (key - kLfoKey) % kLfoParts; x.from = part == lfoSpeed ? 1 / 3.0f : 0.0f; x.to = part == lfoSpeed ? 2 / 3.0f : 1.0f; }
+    else if (isRouteKey (key)) { x.from = routeValue (0); x.to = routeValue ((int) model.layout.size() - 1); } // over all the channels
     else if (const auto q = pointsOf (model.instruments, key)) { const auto [lo, hi] = placesOf (*model.instruments[(size_t) q.inst], q.pad, q.which >= 2); x.from = (float) (q.which % 2 ? lo + (hi - lo) * 0.4 : lo); x.to = (float) (q.which % 2 ? hi : lo + (hi - lo) * 0.6); }
     else if (key == pVolume || key == pCode || isBusKey (key)) x.to = v > 0.01f ? v : 0.8f; else if (key == pPitch) { x.from = 0.5f - 1.0f / 48; x.to = 0.5f + 1.0f / 48; } else if (key == pPan) { x.from = 0.2f; x.to = 0.8f; } else if (v > 0.35f) { x.from = v * 0.4f; x.to = v; } else x.from = v;
     edit ([&] (Song& s) { auto& l = s.lfos[(size_t) k]; std::erase_if (l.to, [&] (auto& o) { return o.key == key && (key >= kParams || o.track == t); }); l.to.push_back (x); });
@@ -345,6 +347,7 @@ void Processor::setParam (int t, int key, float v)
     if (isLfoKey (key) && (key - kLfoKey) % kLfoParts == lfoOn) { if (const auto k = (size_t) ((key - kLfoKey) / kLfoParts); k < model.lfos.size()) model.lfos[k].on = v >= 0.5f; }
     else if (isBusKey (key)) { if (auto* x = busParam (model, key)) *x = v; }
     else if (int id, k; isSynKey (key) && pluginOf (key, id, k) != nullptr) { const auto i = (size_t) synInst (key); if (k < kPlugKnobs) { auto n = std::make_shared<Instrument> (*model.instruments[i]); n->plugV[(size_t) k] = v; model.instruments[i] = n; } }
+    else if (isRouteKey (key)) { const auto i = (size_t) synInst (key); if (i < model.instruments.size() && model.instruments[i]) { const int pos = routePos (v), n = (int) model.layout.size(); auto x = std::make_shared<Instrument> (*model.instruments[i]); x->out = pos < 0 ? -1 : model.layout[(size_t) std::min (pos, n - 1)]; model.instruments[i] = x; } }
     else if (const auto q = pointsOf (model.instruments, key))
     {
         auto n = std::make_shared<Instrument> (*model.instruments[(size_t) q.inst]); const double gap = 64.0 / std::max (128, (q.pad >= 0 ? n->rack->pads[(size_t) q.pad].sample : n->sample)->length()), x = v; auto set = [&] (double& lo, double& hi, bool first) { if (first) lo = juce::jlimit (0.0, std::max (0.0, hi - gap), x); else hi = juce::jlimit (std::min (1.0, lo + gap), 1.0, x); };
@@ -363,6 +366,7 @@ static const SynthModule* moduleOf (const Song& s, int key)
 }
 float Processor::getParam (int t, int key) const
 {
+    if (isRouteKey (key)) { const auto i = (size_t) synInst (key); return i < model.instruments.size() && model.instruments[i] && model.has (model.instruments[i]->out) ? routeValue (model.posOf (model.instruments[i]->out)) : 0.0f; }
     if (isLfoKey (key) && (key - kLfoKey) % kLfoParts == lfoOn) { const auto k = (size_t) ((key - kLfoKey) / kLfoParts); return k < model.lfos.size() && model.lfos[k].on ? 1.0f : 0.0f; }
     if (isBusKey (key)) { auto* x = busParam (const_cast<Song&> (model), key); return x != nullptr ? *x : 0.0f; }
     if (int id, k; isSynKey (key) && pluginOf (key, id, k) != nullptr) return k < kPlugKnobs ? model.instruments[(size_t) synInst (key)]->plugV[(size_t) k] : 0.0f;
@@ -375,6 +379,7 @@ float Processor::getParam (int t, int key) const
 Processor::KeyInfo Processor::keyInfo (int, int key) const
 {
     if (key < 0) return { false, {}, 0 };
+    if (isRouteKey (key)) { const auto i = (size_t) synInst (key); const bool there = i < model.instruments.size() && model.instruments[i]; return { there, there ? model.instruments[i]->name + " channel" : juce::String(), 0.0f }; }
     if (isLfoKey (key)) { const int k = (key - kLfoKey) / kLfoParts, part = (key - kLfoKey) % kLfoParts; return { k < (int) model.lfos.size(), "LFO " + juce::String (k + 1) + (part == lfoOn ? " on or off" : part == lfoSpeed ? " speed" : " amount"), part == lfoSpeed ? 0.5f : 1.0f }; }
     if (isBusKey (key)) { if (key == kMasterVolKey) return { true, "Master volume", 0.8f }; if (key == kMasterCodeKey) return { true, "Master code level", 0.8f }; if (const int g = key - kGroupVolKey; g >= 0 && g < kGroups) return { model.groups[(size_t) g].used, model.groups[(size_t) g].name + " volume", 0.8f }; const int r = key - kReturnVolKey; return { r >= 0 && r < kReturns, "Return " + juce::String (r + 1) + " volume", 0.8f }; }
     if (int id, k; const auto* r = pluginOf (key, id, k)) { if (k >= (int) r->knobs.size()) return { false, {}, 0 }; return { true, r->name + " " + r->knobs[(size_t) k].name, 0.5f }; }
@@ -392,6 +397,7 @@ Processor::KeyInfo Processor::keyInfo (int, int key) const
 }
 juce::String Processor::keyText (int key, float v) const
 {
+    if (isRouteKey (key)) { const int pos = routePos (v), n = (int) model.layout.size(); return pos < 0 ? juce::String ("its own") : juce::String (std::min (pos, n - 1) + 1) + "  " + model.tracks[(size_t) model.layout[(size_t) std::min (pos, n - 1)]].name; }
     if (int id, k; pluginOf (key, id, k) != nullptr) return plugins.text (id, k, v);
     if (const auto q = pointsOf (model.instruments, key)) { const auto& x = *model.instruments[(size_t) q.inst]; const auto& s = q.pad >= 0 ? *x.rack->pads[(size_t) q.pad].sample : *x.sample; const double sec = v * s.length() / s.rate; return sec < 1 ? juce::String (juce::roundToInt (sec * 1000)) + " ms" : juce::String (sec, 2) + " s"; }
     if (isSynKey (key)) if (const auto* q = libParam (model, key)) return q->text (v);
@@ -455,6 +461,11 @@ void Processor::replaceInstrument (int i, InstPtr with)
     edit ([&] (Song& s) { if (i >= (int) s.instruments.size()) s.instruments.resize ((size_t) i + 1); if (had) eraseCurves (s, [&] (int key) { return isSynKey (key) && synInst (key) == i; }); s.instruments[(size_t) i] = with; }); selectInstrument (i); // the automation of the old one's knobs means nothing to the new one
     int notes = 0, heard = 0; if (with->rack) for (auto& q : model.patterns) for (auto& t : q->tracks) for (auto& c : t.cells) if (c.note >= 0 && c.inst == i) { ++notes; if (const int k = with->rack->padFor (c.note); k >= 0) { const auto& p = with->rack->pads[(size_t) k]; heard += p.sample != nullptr || p.synthOn(); } }
     earSays = notes > 0 && heard == 0 ? juce::String ("Your notes are not on pads of this rack that have a sound, so it is silent. Its first pads are C-2, C#2, D-2 and up") : had ? "Slot " + juce::String (i).paddedLeft ('0', 2) + " is now " + with->name + ". Its notes stay, and Undo brings the old one back" : juce::String(); earSaid = juce::Time::getMillisecondCounter();
+}
+void Processor::setInstrumentChannel (int i, int pos) { if (pos >= (int) model.layout.size()) return; editInstrument (i, [&] (Instrument& x) { x.out = pos < 0 ? -1 : model.layout[(size_t) pos]; }); }
+void Processor::moveInstrument (int from, int to)
+{
+    if (from == to || from < 0 || to < 0 || from >= kMaxInst || to >= kMaxInst) return; openKeys (-1, -1); edit ([&] (Song& s) { tl::moveInstrument (s, from, to); }); selectInstrument (to);
 }
 void Processor::removeInstrument (int i)
 {
@@ -893,14 +904,15 @@ void Processor::getStateInformation (juce::MemoryBlock& mb)
 {
     SongPtr s;
     { const juce::ScopedLock sl (stateLock); s = published; }
-    juce::MemoryOutputStream out (mb, false); if (plugins.enabled && juce::MessageManager::existsAndIsCurrentThread()) { if (room) room->keep (true); saveSong (plugins.withStates (*s), out); return; }
-    saveSong (*s, out);
+    { juce::MemoryOutputStream out (mb, false); if (plugins.enabled && juce::MessageManager::existsAndIsCurrentThread()) { if (room) room->keep (true); saveSong (plugins.withStates (*s), out); } else saveSong (*s, out); }
+    if (wrapperType == wrapperType_Standalone && songFile.isNotEmpty()) { const auto n = (int) songFile.getNumBytesAsUTF8(); juce::MemoryOutputStream end (mb, true); end.write (songFile.toRawUTF8(), (size_t) n); end.writeInt (n); end.writeInt (kFileMark); } // the session that comes back knows its file. Behind the song, so that a path never gets into a file that is shared
 }
 void Processor::setStateInformation (const void* d, int n)
 {
+    juce::String from; if (n > 8 && (int) juce::ByteOrder::littleEndianInt ((const char*) d + n - 4) == kFileMark) if (const int k = (int) juce::ByteOrder::littleEndianInt ((const char*) d + n - 8); k > 0 && k < n - 8) { from = juce::String::fromUTF8 ((const char*) d + n - 8 - k, k); n -= k + 8; }
     juce::MemoryInputStream in (d, (size_t) n, false);
     auto s = loadSong (in);
-    if (! s) return;
+    if (! s) return; songFile = from;
     if (juce::MessageManager::existsAndIsCurrentThread()) { plugins.forget(); model = *s; undos.clear(); redos.clear(); codeTried = false; publish(); return; }
     { const juce::ScopedLock sl (stateLock); published = s; }
     juce::MessageManager::callAsync ([w = juce::WeakReference<Processor> (this), s] { if (w) { w->plugins.forget(); w->model = *s; w->undos.clear(); w->redos.clear(); w->codeTried = false; w->publish(); } });

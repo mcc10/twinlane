@@ -53,6 +53,7 @@ struct NumberBox : juce::Component, juce::SettableTooltipClient
 };
 
 // One setting: name, slider and its real value. Tall ones also show the range. Click the value to type one.
+struct EyeButton : Btn { EyeButton() : Btn ("") {} void paintButton (juce::Graphics&, bool, bool) override; }; void shutEyes (juce::Component& back); void openEyes(); bool eyesShut(); // the screen goes black until a key or the mouse
 struct Knob : juce::Component, juce::SettableTooltipClient
 {
     juce::String name; std::function<juce::String (float)> text;
@@ -250,7 +251,7 @@ struct PadCode : juce::Component, juce::Timer
 class BrowserView : public juce::Component
 {
 public:
-    BrowserView (Processor&, std::function<void (tl::SamplePtr)> load);
+    BrowserView (Processor&, std::function<void (tl::SamplePtr)> load, bool forPads = false); static bool replaces() { return settings().getBoolValue ("browserReplaces", false); } void refresh(); // whether Load puts the file in the selected slot, in place of what is there
     ~BrowserView() override;
     void paint (juce::Graphics&) override; void resized() override;
     void mouseDown (const juce::MouseEvent&) override; void mouseDrag (const juce::MouseEvent&) override; void mouseDoubleClick (const juce::MouseEvent&) override;
@@ -259,8 +260,8 @@ public:
 private:
     struct Row { juce::File file; bool folder; };
     void open (const juce::File&); void filter(); void select (int row, bool play); void hear (const juce::File&); void load(); void places(); void toggleBookmark(); juce::StringArray bookmarks() const;
-    Processor& p; std::function<void (tl::SamplePtr)> loadTo; juce::File folder; std::vector<Row> all, rows; int top = 0, sel = -1; juce::String info; juce::Rectangle<int> list;
-    Btn up { "Up" }, place { "Places" }, star { "Bookmark" }, autoB { "Auto-play" }, loadB { "Load" }, stopB { "Stop" }; NumberBox vol { "Vol", 0, 100, 5, 0 }; juce::TextEditor find;
+    Processor& p; std::function<void (tl::SamplePtr)> loadTo; const bool forPads; juce::File folder; std::vector<Row> all, rows; int top = 0, sel = -1; juce::String info; juce::Rectangle<int> list;
+    Btn up { "Up" }, place { "Places" }, star { "Bookmark" }, autoB { "Auto-play" }, loadB { "Load", col::inst }, stopB { "Stop" }, swapB { "Replace", col::inst }; NumberBox vol { "Vol", 0, 100, 5, 0 }; juce::TextEditor find;
     std::atomic<int> job { 0 }; juce::ThreadPool pool { 1 };
 };
 
@@ -286,9 +287,11 @@ public: std::function<void (int)>& onPadFx() { return pads.onFx; }
     bool isInterestedInDragSource (const SourceDetails&) override { return true; }
     void itemDropped (const SourceDetails&) override; void itemDragMove (const SourceDetails&) override;
     void loadInto (int slot, tl::SamplePtr);
-    void loadBeside (tl::SamplePtr);  // the selected slot, or a free one if a synth is there
+    void loadBeside (tl::SamplePtr, bool replace = false);  // replace: the selected slot or pad, whatever is there; else a free one
     void tick();
 private:
+    static constexpr int kChanW = 46; juce::Rectangle<int> chanBox (int slot) const; void editChannel (int slot); void channelMenu (int slot); // the box beside a name: the channel it plays on
+    int dropAt = -1, carried = -1; bool dropOnto = false; juce::uint32 scrolled = 0; std::unique_ptr<juce::TextEditor> typing; void itemDragExit (const SourceDetails&) override { dropAt = -1; repaint(); } int rowAt (int y) const { return juce::jlimit (0, tl::kMaxInst - 1, top + (y - list.getY()) / 20); } bool ontoRack (const SourceDetails&) const;
     const tl::Instrument* inst() const; void load(); void sliceMenu(); void waveMenu (double at); void audition (int note);
     Processor& p; juce::Rectangle<int> list, wave; int top = 0, drag = -1, sounding = -1, held = -1, before = -1; /* held: the instrument the mouse has by its name; before: the one that was open */ Knob sense; Btn toGridB { "Into the grid", col::play }; void slicesMenu(); void setSense (float); const std::vector<tl::Hit>& hitsOf (const tl::SamplePtr&); std::vector<tl::Hit> hits; tl::SamplePtr hitsFor; std::array<float, 128> glow {}; std::array<juce::uint8, 128> litWas {}; int litFor = -1;
     void newMenu (bool replace = false); void replaceFile(); Btn swapB { "Replace" }, hearB { "Hear" }; static bool hears() { return settings().getBoolValue ("hearClick", true); } SynthView synth; LibraryView library; PluginView plugin; PadsView pads; KeysView keys; bool sizing = false; RecorderView recorder; bool recOpen = false; juce::ScrollBar slotBar { true }; int shownSlot = -1; void showSlots (int from); void scrollBarMoved (juce::ScrollBar*, double at) override { showSlots (juce::roundToInt (at)); } BrowserView files; Btn boardsB { "Controllers" }, backB { "< Drum rack" }, recB { "Record", col::rec }, newB { "New" }, fromB { "" }, toB { "" }, waitB { "Wait for sound" }, inB { "" }; juce::Rectangle<int> area;
@@ -439,7 +442,7 @@ public:
 private:
     void timerCallback() override; void changeListenerCallback (juce::ChangeBroadcaster*) override { refresh(); }
     void refresh(); void releaseKeys (bool all); void fileMenu(); void windowMenu(); int noteForKey (int code) const; void showTab (int); void showCode (bool);
-    void openFile(); void saveFile(); void exportTo (bool midi, int how = 0, bool picked = false); juce::String chainText() const; bool setChain (const juce::String&);
+    void openFile(); void saveFile (bool as = false); static bool showsName(); void nameWindow(); Btn nameB { "Name", col::play }; EyeButton eyeB; void titleButtons(); void setCurrent (const juce::File&); void exportTo (bool midi, int how = 0, bool picked = false); juce::String chainText() const; bool setChain (const juce::String&);
     Processor& p; Look look; juce::TooltipWindow tips { this, 600 };
     Btn file { "File" }, windows { "Windows" }, playB { "Play", col::audio }, startB { "To start" }, recB { "Rec / edit", col::rec }, mode { "Pattern" }, follow { "Follow" }, quant { "Quantise" }, chordB { "Chord" }, click { "Click" }, undoB { "Undo" }, commandsB { "Commands" }, addPat { "+ Pattern" }, dupPat { "Duplicate" }, delPat { "Delete" }, allPat { "All" }, offB { "Note off (A)" }, codeB { "Code", col::code }, videoB { "Video", col::code };
     NumberBox bpm { "BPM", 20, 999, 1, 1 }, lpb { "Steps/beat", 1, 32, 1, 0 }, pat { "Pattern", 1, 999, 1, 0 }, lines { "Steps", 1, 512, 1, 0 }, oct { "Octave", 0, 8, 1, 0 }, step { "Advance", 0, 16, 1, 0 };

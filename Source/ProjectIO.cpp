@@ -123,7 +123,7 @@ void saveSong (const Song& s, juce::OutputStream& out)
              .setProperty ("ls", i->loopStart, nullptr).setProperty ("le", i->loopEnd, nullptr).setProperty ("gain", i->gain, nullptr)
              .setProperty ("fine", i->fine, nullptr).setProperty ("a", i->attack, nullptr).setProperty ("d", i->decay, nullptr)
              .setProperty ("s", i->sustain, nullptr).setProperty ("r", i->release, nullptr).setProperty ("rev", i->reverse, nullptr)
-             .setProperty ("one", i->oneShot, nullptr).setProperty ("slices", sl.joinIntoString (","), nullptr);
+             .setProperty ("one", i->oneShot, nullptr).setProperty ("out", i->out, nullptr).setProperty ("slices", sl.joinIntoString (","), nullptr);
             if (i->fromRack >= 0) v.setProperty ("fromRack", i->fromRack, nullptr);
             if (i->piano) v.setProperty ("piano", true, nullptr);
             if (const auto& k = i->keys; ! (k == KeyPlay())) v.setProperty ("kMode", k.mode, nullptr).setProperty ("kOrder", k.order, nullptr).setProperty ("kOct", k.octaves, nullptr).setProperty ("kChord", k.chord, nullptr).setProperty ("kGrid", k.grid, nullptr).setProperty ("kLatch", k.latch, nullptr).setProperty ("kFree", k.free, nullptr).setProperty ("kSteps", k.steps, nullptr).setProperty ("kHz", k.hz, nullptr).setProperty ("kGate", k.gate, nullptr);
@@ -268,7 +268,7 @@ std::shared_ptr<Song> loadSong (juce::InputStream& in)
             auto i = std::make_shared<Instrument>();
             i->name = v["name"].toString(); i->sample = sampleAt (v["sample"]); i->root = v["root"]; i->loop = v["loop"];
             i->start = v["start"]; i->end = v["end"]; i->loopStart = v["ls"]; i->loopEnd = v["le"]; i->gain = v["gain"]; i->fine = v["fine"];
-            i->attack = v["a"]; i->decay = v["d"]; i->sustain = v["s"]; i->release = v["r"]; i->reverse = v["rev"]; i->oneShot = v["one"];
+            i->attack = v["a"]; i->decay = v["d"]; i->sustain = v["s"]; i->release = v["r"]; i->reverse = v["rev"]; i->oneShot = v["one"]; i->out = v.hasProperty ("out") ? juce::jlimit (-1, kTracks - 1, (int) v["out"]) : -1;
             i->slices = ints (v["slices"].toString());
             i->plugin = loadPlug (v); if (i->plugin) { i->plugId = juce::jmax (0, (int) v["plugId"]); for (int k = 0; k < kPlugKnobs; ++k) i->plugV[(size_t) k] = juce::jlimit (0.0f, 1.0f, (float) v[Identifier ("pv" + String (k))]); s->nextFx = juce::jmax (s->nextFx, i->plugId + fxIds (fxPlugin)); }
             i->lib = loadLib (v); i->fromRack = juce::jlimit (-1, kMaxInst - 1, (int) v.getProperty ("fromRack", -1));

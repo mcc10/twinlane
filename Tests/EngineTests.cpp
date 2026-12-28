@@ -1091,10 +1091,54 @@ static void testPatches (bool list)
     }
 }
 
+// An instrument with a channel of its own, an LFO on that number, and instruments that change places.
+static void testChannels()
+{
+    std::printf ("Channels of instruments\n"); constexpr double R = 48000; const double step = R * 60 / 120 / 4; auto len = [&] (int n) { return (juce::int64) (step * n); };
+    auto base = [] { auto s = std::make_shared<Song>(); s->bpm = 120; s->lpb = 4; for (int k = 0; k < 4; ++k) s->addTrack (k); auto smp = std::make_shared<SampleData>(); smp->audio.setSize (1, 48000 * 4); smp->rate = R; for (int i = 0; i < 48000 * 4; ++i) smp->audio.setSample (0, i, 0.5f * std::sin ((float) i * 0.05f)); auto i = std::make_shared<Instrument>(); i->name = "a"; i->sample = smp; i->root = 60; i->loop = loopForward; s->instruments = { i }; auto p = std::make_shared<Pattern> (16); s->patterns = { p }; s->order = { 0 }; return s; };
+    auto put = [] (Song& s, int track, int line, int note, int inst, int col = 0) { auto p = std::make_shared<Pattern> (*s.patterns[0]); p->tracks[(size_t) track].cell (line, col) = { note, inst }; s.patterns[0] = p; }; auto send = [] (Song& s, int inst, int t) { auto n = std::make_shared<Instrument> (*s.instruments[(size_t) inst]); n->out = t; s.instruments[(size_t) inst] = n; };
+    auto loud = [&] (const juce::AudioBuffer<float>& b, double at, int ch = 0) { return b.getMagnitude (ch, (int) (at * step) - 60, 120); }; auto differ = [] (const juce::AudioBuffer<float>& a, const juce::AudioBuffer<float>& b) { float d = 0; for (int c = 0; c < 2; ++c) for (int i = 0; i < std::min (a.getNumSamples(), b.getNumSamples()); ++i) d = std::max (d, std::abs (a.getSample (c, i) - b.getSample (c, i))); return d; };
+    { // from the first track to the second: heard there, ended by its own column, and the second's own notes go on
+        auto s = base(); const int a = s->layout[0], b = s->layout[1]; s->tracks[(size_t) a].params[pPan] = 0; s->tracks[(size_t) b].params[pPan] = 1; put (*s, a, 0, 60, 0); put (*s, a, 4, kOff, -1); put (*s, a, 8, 64, 0); put (*s, a, 10, 67, -1);
+        auto x = renderOffline (s, R, false, 0, len (12)); CHECK (loud (x, 2) > 0.1f && loud (x, 2, 1) < 0.001f); send (*s, 0, b); x = renderOffline (s, R, false, 0, len (12)); CHECK (loud (x, 2) < 0.001f && loud (x, 2, 1) > 0.1f && loud (x, 7, 1) < 0.001f && loud (x, 9, 1) > 0.1f && loud (x, 11, 1) > 0.1f);
+        auto alone = base(); alone->tracks[(size_t) b].params[pPan] = 1; put (*alone, b, 0, 60, 0); put (*alone, b, 4, kOff, -1); put (*alone, b, 8, 64, 0); put (*alone, b, 10, 67, -1); CHECK (differ (x, renderOffline (alone, R, false, 0, len (12))) < 1.0e-5f); // just as if it were written there
+        put (*s, b, 6, kOff, -1); put (*s, b, 9, kOff, -1); CHECK (loud (renderOffline (s, R, false, 0, len (12)), 9.7, 1) > 0.1f); // an end on that track is not its end
+        juce::MemoryOutputStream mo; saveSong (*s, mo); juce::MemoryInputStream mi (mo.getData(), mo.getDataSize(), false); auto z = loadSong (mi); CHECK (z && z->instruments[0]->out == b); s->removeTrack (b); CHECK (s->instruments[0]->out == -1);
+    }
+    { // two tracks send to a third in the same column, both are heard
+        auto s = base(); const int a = s->layout[0], b = s->layout[1], c = s->layout[2]; put (*s, a, 0, 60, 0); const float one = loud (renderOffline (s, R, false, 0, len (4)), 2); send (*s, 0, c); put (*s, b, 0, 60, 0); CHECK_NEAR (loud (renderOffline (s, R, false, 0, len (4)), 2) / one, 2, 0.05);
+    }
+    { // a rack goes as a whole
+        auto s = base(); const int a = s->layout[0], b = s->layout[1]; s->tracks[(size_t) a].params[pPan] = 0; s->tracks[(size_t) b].params[pPan] = 1; auto rack = std::make_shared<Rack>(); rack->pads[0].sample = s->instruments[0]->sample; auto i = std::make_shared<Instrument>(); i->rack = rack; i->name = "r"; s->instruments[0] = i; put (*s, a, 0, rack->notes[0], 0); CHECK (loud (renderOffline (s, R, false, 0, len (4)), 1) > 0.05f); send (*s, 0, b); auto x = renderOffline (s, R, false, 0, len (4)); CHECK (loud (x, 1) < 0.001f && loud (x, 1, 1) > 0.05f);
+    }
+    { // an LFO on the number: every note stays where it began
+        auto s = base(); const int a = s->layout[0], b = s->layout[1]; s->tracks[(size_t) a].params[pPan] = 0; s->tracks[(size_t) b].params[pPan] = 1; Lfo l; l.length = 8; l.shape.step = { 0, 1 }; l.to.push_back ({ 0, routeKey (0), routeValue (0), routeValue (1) }); s->lfos.push_back (l);
+        put (*s, a, 1, 60, 0); put (*s, a, 7, kOff, -1); put (*s, a, 12, 60, 0); auto x = renderOffline (s, R, false, 0, len (16)); CHECK (loud (x, 2) > 0.1f && loud (x, 6) > 0.1f && loud (x, 6, 1) < 0.001f && loud (x, 9) < 0.001f && loud (x, 14) < 0.001f && loud (x, 14, 1) > 0.1f);
+        s->lfos.clear(); auto p = std::make_shared<Pattern> (*s->patterns[0]); p->tracks[(size_t) a].curves[routeKey (0)] = { { 0, routeValue (0) }, { 9, routeValue (0) }, { 9.01, routeValue (1) } }; s->patterns[0] = p; x = renderOffline (s, R, false, 0, len (16)); CHECK (loud (x, 2) > 0.1f && loud (x, 14, 1) > 0.1f && loud (x, 14) < 0.001f); // and by automation
+        CHECK (routePos (0) == -1); for (int k = 0; k < kTracks; ++k) CHECK (routePos (routeValue (k)) == k);
+    }
+    for (int demo = 0; demo < 5; ++demo) // songs sound the same whatever the order of their instruments
+    {
+        auto s = demoSong (demo); if (! s || s->instruments.size() < 2) continue; auto z = std::make_shared<Song> (*s); const int n = (int) s->instruments.size(); std::vector<InstPtr> was = s->instruments; moveInstrument (*z, 0, n - 1); CHECK (z->instruments[(size_t) n - 1] && z->instruments[(size_t) n - 1]->name == was[0]->name); moveInstrument (*z, n / 2, 0); moveInstrument (*z, 0, 60); CHECK (z->instruments.size() == 61);
+        bool synths = false; for (auto& i : s->instruments) if (i && i->synth) synths = true; auto x = renderOffline (s, R, true, 0, (juce::int64) R * 6), again = renderOffline (s, R, true, 0, (juce::int64) R * 6), y = renderOffline (z, R, true, 0, (juce::int64) R * 6); const float noise = differ (x, again), d = differ (x, y); std::printf ("  song %d: %d instruments, differs by %g, twice the same by %g\n", demo, n, d, noise); CHECK (x.getMagnitude (0, x.getNumSamples()) > 0.01f && d <= noise * 1.5f + 1.0e-5f); juce::ignoreUnused (synths);
+        moveInstrument (*z, 60, 0); moveInstrument (*z, 0, n / 2); moveInstrument (*z, n - 1, 0); bool same = true; for (int k = 0; k < n; ++k) same &= (z->instruments[(size_t) k] == nullptr) == (was[(size_t) k] == nullptr) && (! was[(size_t) k] || z->instruments[(size_t) k]->name == was[(size_t) k]->name); for (size_t q = 0; q < s->patterns.size(); ++q) for (size_t t = 0; t < kTracks; ++t) for (size_t c = 0; c < s->patterns[q]->tracks[t].cells.size(); ++c) same &= s->patterns[q]->tracks[t].cells[c].inst == z->patterns[q]->tracks[t].cells[c].inst; CHECK (same);
+    }
+    for (const bool back : { false, true }) // moved while it plays, and undone: nothing is heard of it
+    {
+        auto s = base(); const int a = s->layout[0], b = s->layout[1]; s->instruments.push_back (std::make_shared<Instrument> (*makeSynth (3))); s->instruments.push_back (std::make_shared<Instrument> (*makeSynth (0))); put (*s, a, 0, 60, 0); put (*s, b, 0, 48, 1); put (*s, a, 6, 64, -1); put (*s, b, 7, 50, -1); auto z = std::make_shared<Song> (*s); moveInstrument (*z, 0, 2);
+        auto play = [&] (bool move) { auto e = std::make_unique<Engine>(); e->prepare (R, 512); e->setSong (s); e->editPattern = 0; e->songMode = false; juce::AudioBuffer<float> out (2, 512 * 110), in (0, 512); juce::MidiBuffer none; { juce::AudioBuffer<float> w (2, 512); e->process (w, in, none, {}); } e->play(); for (int k = 0; k < 110; ++k) { if (move && k == 30) e->setSong (z); if (move && back && k == 50) e->setSong (s); float* at[] = { out.getWritePointer (0, k * 512), out.getWritePointer (1, k * 512) }; juce::AudioBuffer<float> w (at, 2, 512); e->process (w, in, none, {}); } return out; };
+        const auto x = play (false), y = play (true); CHECK (x.getMagnitude (0, 512 * 100, 512 * 10) > 0.01f && differ (x, play (false)) == 0 && differ (x, y) < 1.0e-5f);
+    }
+    { // everything that names a slot
+        auto s = base(); s->instruments.resize (5); s->ccMap.push_back ({ 1, -1, synKey (0, 1, 2) }); Lfo l; l.to.push_back ({ 0, routeKey (0), 0, 1 }); s->lfos.push_back (l); s->padFx[padChain (0, 3)].push_back (makeFx (fxFilter, s->newFx (fxFilter))); s->boards.push_back ({ "x", 0, 0, true }); s->tracks[0].synth.plays = 0; moveInstrument (*s, 0, 3);
+        CHECK (s->ccMap[0].param == synKey (3, 1, 2) && s->lfos[0].to[0].key == routeKey (3) && s->padFx.count (padChain (3, 3)) == 1 && s->padFx.count (padChain (0, 3)) == 0 && s->boards[0].inst == 3 && s->tracks[0].synth.plays == 3 && s->instruments[3]);
+    }
+}
 int main (int argc, char** argv)
 {
     void reportCrashes(); reportCrashes();
     std::cout << std::unitbuf; // so that a crash leaves its last words
+    if (argc > 1 && juce::String (argv[1]) == "--channels") { testChannels(); std::printf ("%d failed\n", failures); return failures; }
     if (argc > 4 && juce::String (argv[1]) == "--demo") return playDemo (juce::String (argv[2]).getIntValue(), juce::File (argv[3]), juce::String (argv[4]).getDoubleValue(), argc > 5);
     if (argc > 3 && juce::String (argv[1]) == "--savedemo") { juce::File o (argv[3]); o.deleteFile(); juce::FileOutputStream f (o); saveSong (*demoSong (juce::String (argv[2]).getIntValue()), f); return 0; }
     if (argc > 2 && juce::String (argv[1]) == "--demomix") { demoMix (juce::String (argv[2]).getIntValue()); return 0; }
@@ -1140,7 +1184,7 @@ int main (int argc, char** argv)
     if (argc > 1 && juce::String (argv[1]) == "--twins") { testTwins(); std::cout << (failures ? "FAILURES" : "All passed") << "\n"; return failures; }
     if (argc > 2 && juce::String (argv[1]) == "--songs") { void writeSongs (const juce::File&); writeSongs (juce::File::getCurrentWorkingDirectory().getChildFile (argv[2])); return 0; }
     if (argc > 1 && juce::String (argv[1]) == "--guitar") { testGuitarSynth(); std::cout << (failures ? "FAILURES" : "All passed") << "\n"; return failures; }
-    if (argc > 1 && juce::String (argv[1]) == "--points") { testMutes(); testRendering(); testPatternText(); testMidiIn(); testTracks (false); testGenerators(); testLoopsAndHand(); testRepeats(); testSending(); testPoints(); testLfo(); std::cout << (failures ? "FAILURES" : "All passed") << "\n"; return failures; }
+    if (argc > 1 && juce::String (argv[1]) == "--points") { testMutes(); testRendering(); testPatternText(); testMidiIn(); testTracks (false); testGenerators(); testLoopsAndHand(); testRepeats(); testSending(); testPoints(); testLfo(); testChannels(); std::cout << (failures ? "FAILURES" : "All passed") << "\n"; return failures; }
     if (argc > 1 && juce::String (argv[1]) == "--notes") { testNoteFx(); testSlices(); std::cout << (failures ? "FAILURES" : "All passed") << "\n"; return failures; }
     if (argc > 1 && juce::String (argv[1]) == "--commands") { testCommands(); std::cout << (failures ? "FAILURES" : "All passed") << "\n"; return failures; }
     if (argc > 1 && juce::String (argv[1]) == "--guides") { testGuides(); std::cout << (failures ? "FAILURES" : "All passed") << "\n"; return failures; }
