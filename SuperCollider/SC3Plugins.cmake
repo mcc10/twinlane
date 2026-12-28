@@ -2,11 +2,11 @@
 # The sources are fetched, not copied here. They are GPL-2.0-or-later (the Synthesis ToolKit inside is MIT style).
 # Left out: LadspaUGen (loads other programs' plug-ins), PitchDetection and NCAnalysisUGens (need FFTW),
 # HOAUGens, NovaDiskIO, AYUGens, BetablockerUGens and StkInst.
-set (SC3_DIR "" CACHE PATH "Unpacked sc3-plugins 3.13.0 source (empty: download it)")
+set (SC3_DIR "" CACHE PATH "Unpacked sc3-plugins 3.14.1 source (empty: download it)")
 if (NOT SC3_DIR)
     FetchContent_Declare (sc3plugins
-        URL https://github.com/supercollider/sc3-plugins/releases/download/Version-3.13.0/sc3-plugins-3.13.0-Source.tar.bz2
-        URL_HASH SHA256=f8deeb861d402e2a72db51d40b48c443690261b5a53af78983d4cf7ba76717a2
+        URL https://github.com/supercollider/sc3-plugins/releases/download/Version-3.14.1/sc3-plugins-3.14.1-Source.tar.bz2
+        URL_HASH SHA256=4e16a3d178cc2e728c613880dc72b62e4f314dc20e3a19d1da8494798d122af2
         SOURCE_SUBDIR do-not-build)
     FetchContent_MakeAvailable (sc3plugins)
     set (SC3_DIR ${sc3plugins_SOURCE_DIR})
