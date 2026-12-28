@@ -420,9 +420,17 @@ static void testGuitarSynth()
     std::vector<float> two; pluck (two, 0.1, 1.0, 45, 0.7f); pluck (two, 1.1, 1.0, 52, 0.7f); two.resize (48000 * 5 / 2, 0.0f);
     for (int k = 14; k < synthPresetNames().size(); ++k)
     {
-        auto b = play (base (k), two); const double by = k == 15 ? 0.25 : 1, a = hz (b, 24000, 24, 400), c = hz (b, 72000, 24, 400); bool good = true; for (int i = 0; i < b.getNumSamples(); ++i) good &= std::isfinite (b.getSample (0, i)); const float loud = b.getMagnitude (0, 9600, 86400), late = b.getMagnitude (0, 114000, 5000);
+        auto b = play (base (k), two); const double by = k == 15 || k == 17 || k == 20 ? 0.25 : k == 21 ? 0.5 : 1, a = hz (b, 24000, 24, 400), c = hz (b, 72000, 24, 400); bool good = true; for (int i = 0; i < b.getNumSamples(); ++i) good &= std::isfinite (b.getSample (0, i)); const float loud = b.getMagnitude (0, 9600, 86400), late = b.getMagnitude (0, 114000, 5000);
         std::printf ("        %-16s peak %.3f, after the end %.4f, %.1f and %.1f Hz\n", synthPresetNames()[k].toRawUTF8(), loud, late, a, c); CHECK (good && loud > 0.05f && loud < 1.5f && late < (k == 19 ? 0.1f : 0.02f));
-        if (k == 14 || k == 15 || k == 18) { const double wa = 110 * by, wc = 164.81 * by; auto near = [] (double x, double w) { const double r = std::log2 (x / w); return std::abs (r - std::round (r)) < 0.03 && std::abs (r) < 2.1; }; CHECK (near (a, wa) && near (c, wc)); }
+        if (k != 19) { const double wa = 110 * by, wc = 164.81 * by; auto near = [] (double x, double w) { const double r = std::log2 (x / w); return std::abs (r - std::round (r)) < 0.03 && std::abs (r) < 2.1; }; CHECK (near (a, wa) && near (c, wc)); }
+    }
+    { // the locked patches hold still: with another string ringing along, every piece of a held note is made of your note, its multiples and its divisions
+        std::vector<float> x; pluck (x, 0.1, 1.6, 45, 0.7f); pluck (x, 0.12, 1.6, 52, 0.09f); pluck (x, 1.7, 1.6, 57, 0.7f); pluck (x, 1.72, 1.6, 50, 0.09f); x.resize (48000 * 7 / 2, 0.0f); juce::Random d (5); for (auto& v : x) v += 0.002f * (d.nextFloat() - 0.5f);
+        for (int k : { 14, 15, 16, 20 })
+        {
+            const auto b = play (base (k), x); double least = 1; const float* p2 = b.getReadPointer (0); for (int part = 0; part < 8; ++part) { const bool second = part >= 4; const double f = (second ? 220 : 110) / 4.0; const int period = (int) std::lround (R / f), at = (int) (R * (second ? 1.95 : 0.35)) + (part % 4) * 14000; double same = 0, all = 1.0e-9; for (int i = 0; i < period * 2; ++i) { const double u = p2[at + i], v = p2[at + i + period]; same += u * v; all += 0.5 * (u * u + v * v); } least = std::min (least, same / all); } // it repeats itself after four turns of the string
+            std::printf ("        %-16s repeats itself: %.3f at the least\n", synthPresetNames()[k].toRawUTF8(), least); CHECK (least > 0.9);
+        }
     }
     { // bypass is the clean guitar and nothing else; at the left of the mix too, and in the middle both
         auto off = base (14); off->tracks[(size_t) off->layout[0]].synth.on = false; const auto dry = play (off, two); auto same = [&] (const juce::AudioBuffer<float>& b) { float d = 0; for (int i = 4800; i < b.getNumSamples(); ++i) d = std::max (d, std::abs (b.getSample (0, i) - dry.getSample (0, i))); return d; };
@@ -1147,6 +1155,11 @@ int main (int argc, char** argv)
     void reportCrashes(); reportCrashes();
     std::cout << std::unitbuf; // so that a crash leaves its last words
     if (argc > 1 && juce::String (argv[1]) == "--channels") { testRates(); testChannels(); std::printf ("%d failed\n", failures); return failures; }
+    if (argc > 4 && juce::String (argv[1]) == "--guitarwav") // a guitar recording through one of the guitar patches: number in.wav out.wav
+    {
+        const auto d = loadAudioFile (juce::File (argv[3]), 0); if (! d) return 1; auto s = std::make_shared<Song>(); s->addTrack (0); s->instruments = { makeSynth (juce::String (argv[2]).getIntValue()) }; s->patterns = { std::make_shared<Pattern> (64) }; s->order = { 0 }; auto& t = s->tracks[(size_t) s->layout[0]]; t.synth.on = true; t.synth.inst = 0; t.params[pGuitar] = 1;
+        auto e = std::make_unique<Engine>(); e->prepare (d->rate, 128); e->setSong (s); e->monitor[(size_t) s->layout[0]] = true; juce::AudioBuffer<float> all (2, d->length()), in (2, 128), out (2, 128); all.clear(); juce::MidiBuffer m; for (int i = 0; i + 128 <= d->length(); i += 128) { for (int c = 0; c < 2; ++c) in.copyFrom (c, 0, d->audio, std::min (c, d->audio.getNumChannels() - 1), i, 128); e->process (out, in, m, {}); for (int c = 0; c < 2; ++c) all.copyFrom (c, i, out, c, 0, 128); } return writeWav (juce::File (argv[4]), all, d->rate) ? 0 : 1;
+    }
     if (argc > 4 && juce::String (argv[1]) == "--demo") return playDemo (juce::String (argv[2]).getIntValue(), juce::File (argv[3]), juce::String (argv[4]).getDoubleValue(), argc > 5);
     if (argc > 3 && juce::String (argv[1]) == "--savedemo") { juce::File o (argv[3]); o.deleteFile(); juce::FileOutputStream f (o); saveSong (*demoSong (juce::String (argv[2]).getIntValue()), f); return 0; }
     if (argc > 2 && juce::String (argv[1]) == "--demomix") { demoMix (juce::String (argv[2]).getIntValue()); return 0; }

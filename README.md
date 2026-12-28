@@ -680,8 +680,10 @@ Your guitar plays a synth, live. Select the track, open the **Channel** tab and 
 - **Bypass** leaves only your clean guitar, straight away. Every setting is kept.
 - **Clean / synth** goes from the clean guitar to the synth, with both at full in the middle. Alt+click to automate it.
 - **Patch** has new ones and the synths of your song:
-  - *Guitar lead, sub, harmony*: PLLs, oscillators that lock on to the sound of the string, at the same pitch, octaves below, or with a fifth and an octave.
-  - *Guitar growl*: a slow, loose PLL that slips, chases and growls.
+  - *Guitar lead, sub, harmony*: one oscillator locks on to the string, and the other voices are exact multiples and divisions of it, so they stay in tune with each other: an octave below, one and two octaves below, or a fifth and an octave above.
+  - *Guitar growl*: low and dirty, and it slides from note to note.
+  - *Guitar machine*: a square fuzz with an octave above and one and two octaves below.
+  - *Guitar siren*: your note and its octave with a vibrato, over a steady octave below.
   - *Guitar slide, pad*, and any other synth: take the note, its bends and how hard you pick.
 - **Sensitivity**: how softly you can pick and still start a note.
 - The button shows the note that it hears. It follows one note at a time. Damp the other strings; chords confuse it, except in patches made from **Audio in** alone, such as Guitar filter.
@@ -696,7 +698,7 @@ Your guitar plays a synth, live. Select the track, open the **Channel** tab and 
 | | |
 |---|---|
 | In | what it chases, usually `audio` |
-| Pitch | where it starts looking. `keys` keeps it close to your note; empty lets it wander |
+| Pitch | where it starts looking. `keys` keeps it close to your note; empty lets it wander. With only this connected it just follows: wire another PLL's `.pitch` to it for a voice that is always in tune with that one |
 | Ratio | its pitch against yours, from a quarter to eight times, with thirds, fourths and fifths |
 | Speed, Damping | how fast it catches up, and how much it swings past. Slow and little damping: swoops and wobbles |
 | Range | how far from its start it may go |

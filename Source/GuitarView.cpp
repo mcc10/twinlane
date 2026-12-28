@@ -6,10 +6,10 @@ using namespace tl; using juce::String; using juce::Rectangle; using juce::Popup
 // so nothing here is a second set of settings: the patch itself is on the Sound tab, with everything that is not shown here.
 namespace
 {
-constexpr int kFirst = 14, kSounds = 6; // among synthPresetNames()
-const char* const shortNames[kSounds] = { "Lead", "Sub", "Harmony", "Growl", "Slide", "Pad" };
+constexpr int kFirst = 14, kSounds = 8; // among synthPresetNames()
+const char* const shortNames[kSounds] = { "Lead", "Sub", "Harmony", "Growl", "Slide", "Pad", "Machine", "Siren" };
 const char* const about[kSounds] = { "Two oscillators lock on to your string: your note, and an octave below. Pick harder and it gets louder and brighter.", "One and two octaves below what you play. Single low notes work best.", "Your note, a fifth above it and an octave above. One string becomes a chord.",
-    "It chases your string loosely, so it slips, swoops and growls. Hold a note and wait for it. No two picks are the same.", "An ordinary synth that plays the notes it hears. It slides from one to the next, and bends with you.", "A slow, wide synth that plays the notes it hears and rings on after you stop." };
+    "Low and dirty, with an octave and two below. It slides from each note to the next, and a hard pick makes it growl.", "An ordinary synth that plays the notes it hears. It slides from one to the next, and bends with you.", "A slow, wide synth that plays the notes it hears and rings on after you stop.", "A square fuzz of your guitar with an octave above and one and two octaves below, all locked to your string. Play one note at a time.", "Your note and its octave with a fast vibrato, over an octave below that stands still." };
 String apart (int semis, const char* fine) { return semis == 0 ? String ("your note") : String (fine) + (semis < 0 ? " below" : " above"); }
 String ratioWords (float v)
 {
@@ -118,7 +118,7 @@ struct GuitarView : juce::Component, private juce::Timer
             case 1: return { sHear, "Look at the big note name while you play. Try a few notes, one at a time. If it jumps about, damp the other strings with your hand." };
             case 2: return { sOut, "Turn Clean / synth all the way right. Now you hear only the synth. Then find the blend you like." };
             case 3: return { sVoices, "Turn Voice 1 to an octave below, then to a fifth above. Play the same note each time and hear what it adds." };
-            case 4: return pll ? std::pair<int, String> { sHear, "Turn Grip down slowly while a note rings. It starts to slip and swoop. Turn Wobble up too. That is what a PLL is for." } : std::pair<int, String> { sHear, "Turn Slide up and play two notes far apart. Then try the Growl sound at the top, which works in another way." };
+            case 4: return pll ? std::pair<int, String> { sHear, "Turn Reach up and Grip down while a note rings. It starts to slip and swoop. That is what a PLL is for. Put it back makes it steady again." } : std::pair<int, String> { sHear, "Turn Slide up and play two notes far apart. Then try the Growl sound at the top, which locks on to the string itself." };
             case 5: return { sTone, "Turn Brightness down and Pick opens it up. Play softly, then hard." };
             case 6: return { sOut, "Press Bypass, play, and press it again. That is your clean guitar, any time, and no setting is lost." };
             default: return { sOut, "To record, press Rec: in+notes here, then Rec / edit and Play in the main window. The clean guitar is kept, and the notes come when you stop." };
@@ -140,7 +140,7 @@ struct GuitarView : juce::Component, private juce::Timer
     void resized() override
     {
         port.setBounds (getLocalBounds()); const int w = std::max (720, port.getWidth() - 12); int y = 12; power.setBounds (w - 120, y, 106, 28); findB.setBounds (w - 212, y, 86, 28); y += 38;
-        for (int k = 0; k < kSounds; ++k) sounds[k]->setBounds (14 + k * 92, y, 88, 28); patchB.setBounds (w - 14 - 128, y, 128, 28); again.setBounds (w - 14 - 128 - 96, y, 92, 28); y += 64; const int left = 206, mid = 200;
+        const int each = std::min (92, (w - 14 - 240) / kSounds); for (int k = 0; k < kSounds; ++k) sounds[k]->setBounds (14 + k * each, y, each - 4, 28); patchB.setBounds (w - 14 - 128, y, 128, 28); again.setBounds (w - 14 - 128 - 96, y, 92, 28); y += 64; const int left = 206, mid = 200;
         for (int s = 0; s < kSteps; ++s)
         {
             const int h = std::max (96, rowsOf (s) * kRow + 14); strips[(size_t) s] = { 10, y, w - 20, h }; const int across = s == sVoices ? 3 : 2, x0 = s == sVoices ? left + 20 : left + mid + 20, cw = (w - 24 - x0) / across; int k = 0; for (int i = 0; i < knobs.size(); ++i) if (where[(size_t) i] == s) { knobs[i]->nameW = 70; knobs[i]->valueW = 90; knobs[i]->setBounds (x0 + (k % across) * cw, y + 8 + (k / across) * kRow, cw - 12, kRow - 2); ++k; }

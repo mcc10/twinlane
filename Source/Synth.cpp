@@ -264,8 +264,8 @@ void SynthVoice::render (const SynthPlan& plan, const SynthKnobs& target, const 
                     const double centre = 261.6255653 * std::exp2 (on[1] ? juce::jlimit (-10.0, 10.0, 4.0 * in[1][i]) + ext.bend : -0.75), wn = 2 * pi * pllSpeed (juce::jlimit (0.0f, 1.0f, v[2] + in[3][i]));
                     double hz = juce::jlimit (centre / range, centre * range, centre + s.p[2] + 2 * damp * wn * s.f[5]); hz = juce::jlimit (8.0, rate * 0.2, hz);
                     // The sound is made into a square: its low part, and whether that is up or down.
-                    const float a = (float) (1 - std::exp (-2 * pi * juce::jlimit (120.0, 5000.0, 1.6 * hz) / rate)); s.f[0] += a * (in[0][i] - s.f[0]); s.f[1] += a * (s.f[0] - s.f[1]); const float x = s.f[1]; s.f[2] = std::max (std::abs (x), (float) (s.f[2] * fallE));
-                    const bool heard = s.f[2] > 0.0008f; const float was = s.f[3]; if (heard) { if (x > 0.15f * s.f[2]) s.f[3] = 1; else if (x < -0.15f * s.f[2]) s.f[3] = -1; }
+                    const float a = (float) (1 - std::exp (-2 * pi * juce::jlimit (120.0, 5000.0, (on[1] ? 1.15 * centre : 1.6 * hz)) / rate)); s.f[0] += a * (in[0][i] - s.f[0]); s.f[1] += a * (s.f[0] - s.f[1]); if (on[1]) { s.f[8] += a * (s.f[1] - s.f[8]); s.f[9] += a * (s.f[8] - s.f[9]); } const float x = on[1] ? s.f[9] : s.f[1]; /* it knows the note: only the string's own pitch gets through, not its overtones */ s.f[2] = std::max (std::abs (x), (float) (s.f[2] * fallE));
+                    const bool heard = s.f[2] > 0.0008f; const float was = s.f[3]; if (heard) { const float gap = on[1] ? 0.3f : 0.15f; if (x > gap * s.f[2]) s.f[3] = 1; else if (x < -gap * s.f[2]) s.f[3] = -1; }
                     const double before = s.p[0]; s.p[0] += hz / rate; const bool turned = s.p[0] >= 1; if (turned) s.p[0] -= 1; juce::ignoreUnused (before);
                     double e = 0; // how far it is behind, in cycles
                     if (! heard) s.f[4] = 0; else if (edge) { if (was < 0 && s.f[3] > 0) s.f[4] = std::min (1.0f, s.f[4] + 1); if (turned) s.f[4] = std::max (-1.0f, s.f[4] - 1); e = s.f[4]; } else e = ((s.f[3] > 0) != (s.p[0] < 0.5) ? 0.25 : -0.25);
@@ -274,7 +274,7 @@ void SynthVoice::render (const SynthPlan& plan, const SynthKnobs& target, const 
                     s.f[7] += 0.0006f * ((edge ? std::abs (s.f[5]) * 4 : std::abs (s.f[5]) * 8) - s.f[7]); s.f[6] += 0.002f * ((heard ? juce::jlimit (0.0f, 1.0f, 1.3f - 2 * s.f[7]) : 0.0f) - s.f[6]);
                     const double dt = std::min (0.45, hz * ratio / rate); double ph = s.p[1] + (on[2] ? 2.0 * in[2][i] : 0.0); ph -= std::floor (ph); float y;
                     if (wave == 0) y = (float) std::sin (2 * pi * ph); else if (wave == 1) y = (float) (4 * std::abs (ph - 0.5) - 1); else if (wave == 2) y = (float) (2 * ph - 1) - blep (ph, dt); else { double q = ph - 0.5; if (q < 0) q += 1; y = (ph < 0.5 ? 1.0f : -1.0f) + blep (ph, dt) - blep (q, dt); }
-                    s.p[1] += dt; s.p[1] -= std::floor (s.p[1]); o[i] = y; lo[i] = s.f[6]; pi2[i] = (float) (std::log2 (hz / 261.6255653) / 4); er[i] = s.f[5];
+                    s.p[1] += dt; s.p[1] -= std::floor (s.p[1]); o[i] = y; lo[i] = on[0] ? s.f[6] : 1.0f; pi2[i] = (float) (std::log2 (std::max (8.0, centre + s.p[2]) / 261.6255653) / 4); er[i] = s.f[5];
                 }
                 break;
             }
@@ -318,7 +318,7 @@ float shp (int s) { return step (s, 5); }
 
 const juce::StringArray& synthPresetNames()
 {
-    static const juce::StringArray n { "All-purpose", "Bass", "Reese", "Pad", "Pluck", "Lead", "FM bell", "Plucked string", "Kick", "Snare", "Hat", "Guitar filter", "Guitar ring", "Empty", "Guitar lead", "Guitar sub", "Guitar harmony", "Guitar growl", "Guitar slide", "Guitar pad" };
+    static const juce::StringArray n { "All-purpose", "Bass", "Reese", "Pad", "Pluck", "Lead", "FM bell", "Plucked string", "Kick", "Snare", "Hat", "Guitar filter", "Guitar ring", "Empty", "Guitar lead", "Guitar sub", "Guitar harmony", "Guitar growl", "Guitar slide", "Guitar pad", "Guitar machine", "Guitar siren" };
     return n;
 }
 
@@ -371,15 +371,29 @@ InstPtr makeSynth (int preset)
             b.wire (in, rg, 0); b.wire (os, rg, 1); b.wire (in, mx, 0); b.wire (rg, mx, 1); b.wire (mx, v, 0); b.wire (e, v, 1); b.wire (v, o, 0); break;
         }
         case 13: b.add (mKeys); b.add (mOut); break;
-        // Played by a guitar. The first four hear its sound: oscillators that lock on to it, opened by how loud it is.
-        case 14: case 15: case 16: case 17:
+        // Played by a guitar. One oscillator locks on to the string; every other voice counts along with it, so they are always in tune with each other. How
+        // it is built comes from the PLL guitar pedals: a square of the guitar, a locked voice above, a divided one below, and slides or vibrato on top.
+        case 14: case 15: case 16: case 17: case 20: case 21:
         {
-            enum { q4 = 0, half = 2, one = 5, fifth = 8, two = 9 }; auto ratio = [] (int k) { return step (k, 14); }; const bool wild = preset == 17;
-            const int k = b.add (mKeys, { { 1, 1 } }), in = b.add (mAudioIn, { { 0, 0.7f }, { 1, 0.5f } }), a = b.add (mPll, { { 0, step (preset == 15 ? 3 : 2, 4) }, { 1, ratio (preset == 15 ? half : wild ? fifth : one) }, { 2, wild ? 0.42f : 0.72f }, { 3, wild ? 0.2f : 0.75f }, { 4, wild ? 0.95f : 0.4f }, { 5, wild ? 0.25f : 0.75f } }),
-                      c = b.add (mPll, { { 0, step (3, 4) }, { 1, ratio (preset == 15 ? (int) q4 : preset == 16 ? (int) fifth : half) }, { 2, wild ? 0.3f : 0.72f }, { 3, wild ? 0.1f : 0.75f }, { 4, wild ? 0.95f : 0.4f } }), mx = b.add (mMixer, { { 0, 0.55f }, { 1, preset == 14 ? 0.3f : 0.45f }, { 2, preset == 16 ? 0.35f : 0 }, { 3, 0 } }),
-                      f = b.add (mFilter, { { 1, preset == 15 ? 0.3f : wild ? 0.5f : 0.45f }, { 2, wild ? 0.5f : 0.3f }, { 3, 0.2f }, { 4, 0.2f } }), v = b.add (mVca), o = b.add (mOut, { { 0, 0.62f }, { 2, 0 } });
-            b.wire (in, a, 0); b.wire (in, c, 0); if (! wild) { b.wire (k, a, 1); b.wire (k, c, 1); } b.wire (a, mx, 0); b.wire (c, mx, 1); if (preset == 16) { const int d = b.add (mPll, { { 0, step (2, 4) }, { 1, ratio (two) }, { 2, 0.72f }, { 3, 0.75f }, { 4, 0.4f } }); b.wire (in, d, 0); b.wire (k, d, 1); b.wire (d, mx, 2); }
-            b.wire (mx, f, 0); b.wire (in, f, 1, preset == 15 ? 0.2f : 0.35f, 1); b.wire (f, v, 0); b.wire (in, v, 1, 1, 1); b.wire (v, o, 0); break;
+            enum { q4 = 0, half = 2, one = 5, fifth = 8, two = 9, saw4 = 2, square4 = 3 }; struct Voice { int wave, ratio; float level; bool shakes; }; struct Plan { std::vector<Voice> voices; float fuzz, cut, reso, drive, opens, glide, shake; }; Plan q;
+            switch (preset)
+            {
+                case 14: q = { { { saw4, one, 0.5f, false }, { square4, half, 0.3f, false } }, 0, 0.47f, 0.25f, 0.2f, 0.3f, 0, 0 }; break;
+                case 15: q = { { { square4, half, 0.45f, false }, { square4, q4, 0.5f, false } }, 0, 0.33f, 0.2f, 0.2f, 0.15f, 0, 0 }; break;
+                case 16: q = { { { saw4, one, 0.45f, false }, { saw4, fifth, 0.38f, false }, { square4, two, 0.22f, false } }, 0, 0.48f, 0.2f, 0.15f, 0.3f, 0, 0 }; break;
+                case 17: q = { { { saw4, half, 0.5f, false }, { square4, q4, 0.35f, false } }, 0.3f, 0.3f, 0.6f, 0.55f, 0.45f, 0.3f, 0 }; break;
+                case 20: q = { { { square4, two, 0.3f, false }, { square4, half, 0.35f, false }, { square4, q4, 0.35f, false } }, 0.3f, 0.6f, 0.15f, 0.3f, 0.2f, 0, 0 }; break;
+                default: q = { { { square4, half, 0.35f, false }, { saw4, one, 0.4f, true }, { saw4, two, 0.35f, true } }, 0.15f, 0.52f, 0.3f, 0.2f, 0.25f, 0.2f, 0.012f }; break;
+            }
+            const int k = b.add (mKeys, { { 0, q.glide }, { 1, 1 } }), in = b.add (mAudioIn, { { 0, 0.7f }, { 1, 0.55f } }), mx = b.add (mMixer, { { 0, 0 }, { 1, 0 }, { 2, 0 }, { 3, q.fuzz } }), lf = q.shake > 0 ? b.add (mLfo, { { 0, 0.75f } }) : -1; int lock = -1;
+            for (size_t n = 0; n < q.voices.size(); ++n)
+            {
+                const auto& x = q.voices[n]; const int v = b.add (mPll, { { 0, step (x.wave, 4) }, { 1, step (x.ratio, 14) }, { 2, 0.55f }, { 3, 0.8f }, { 4, 0.12f }, { 5, 0.75f } }); b.p.find (mx)->v[n] = x.level; if (lock < 0) { b.wire (in, v, 0); b.wire (k, v, 1); lock = v; } else b.wire (lock, v, 1, 1, 2); // the first listens, the others count along
+                if (x.shakes && lf >= 0) b.wire (lf, v, 1, q.shake); b.wire (v, mx, (int) n);
+            }
+            if (q.fuzz > 0) { const int sh = b.add (mShaper, { { 0, 0.95f }, { 1, step (1, 3) } }); b.wire (in, sh, 0); b.wire (sh, mx, 3); }
+            const int f = b.add (mFilter, { { 1, q.cut }, { 2, q.reso }, { 3, q.drive }, { 4, 0.3f } }), e = b.add (mEnv, { { 0, 0.03f }, { 2, 1 }, { 3, 0.22f } }), v = b.add (mVca), o = b.add (mOut, { { 0, 0.62f }, { 2, 0 } });
+            b.wire (mx, f, 0); b.wire (in, f, 1, q.opens, 1); b.wire (f, v, 0); b.wire (e, v, 1, 0.5f); b.wire (in, v, 1, 0.5f, 1); b.wire (v, o, 0); break;
         }
         // The last two only take the notes from it, so they play the same from the grid.
         case 18: classic ({ { 0, shp (saw) } }, { { 0, shp (square) }, { 1, oct (-1) }, { 3, 0.54f } }, { { 0, 0.5f }, { 1, 0.4f }, { 2, 0 }, { 3, 0 } }, { { 1, 0.42f }, { 2, 0.45f }, { 3, 0.3f }, { 4, 0.4f } }, { { 0, 0.05f }, { 1, 0.4f }, { 2, 0.3f }, { 3, 0.3f } }, 0.3f, { { 0, 0.04f }, { 1, 0.5f }, { 2, 0.8f }, { 3, 0.25f } }, { { 0, 0.72f } }, 0, 0, { { 0, 0.32f }, { 1, 1 } }, 0.55f); break;
