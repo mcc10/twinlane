@@ -391,6 +391,20 @@ Five built-in speaker cabinets with mic position and distance, or your own impul
 
 For guitar, put Drive before Cab, choose **In 1** or **In 2** under the instrument list, and turn on **hear in** for the track.
 
+## Patchbay: a guitar synth with cables
+A whole wall of modules, patched with cables, played by your guitar or by the notes in the grid. It is Matt's own SuperCollider guitar synth, made into an instrument.
+
+- **As an instrument:** Sound > New > **Patchbay instrument**. It plays the notes of its track, and a keyboard. For your guitar, choose the track and press **Hear my guitar** in its window (or *hear in* on the track). The last pick or key wins.
+- **As an effect:** Add effect > **Portal: Patchbay**, on the track with your guitar. It takes what is on the track, live or recorded, so you can record first and change the patch afterwards. Exports have it.
+- **Patching:** drag from socket to socket. Drag a plug out to move it, or drop it in the open to unplug it. Click a plugged input to choose its cable, and set how much goes through at the top. Right-click a socket to empty it. Several cables may share a socket, and loops are allowed.
+- **Knobs:** drag up and down, Shift for fine steps, double-click to reset, right-click to type a value.
+- **As text** shows the patch as lines like `vco1.saw > mix.in1` and `vcf1.cutoff = 900`. Patches saved by the SuperCollider version open here too: drop the .txt on the window.
+- **Beef**, on the output: more bottom, a compressor, soft saturation and width. At 0 the synth is as it was.
+- **Your patches** has the nine of the original. **Beefed up** has seven new ones, with the saw stack, the amp and the ensemble.
+- Your input settings (gain, gate, sensitivity, pick, master) stay when you choose another patch.
+- It hears one note at a time. **Fuzz amp** and **Fuzz octaves** follow the string itself, so they take chords and have no delay.
+- **Test string** plays a built-in string, to try patches without a guitar. SuperCollider does not have to be installed.
+
 ## Video
 **Video**, at the top right, or Tab + V, opens a video editor in place of the grid: layers of videos, pictures, text, colours and phone cameras, and a video synth, on a timeline that counts in beats.
 

@@ -1,0 +1,21 @@
+# group: Beefed up
+gtr.out > track.in
+gtr.out > out.clean
+# only the string: instant, and chords work too
+gtr.out > divide.in
+divide.fuzz > mix.in1
+divide.up > mix.in2
+divide.sub1 > mix.in3
+gtr.out > mix.in4
+mix.out > amp.in
+amp.cab > ens.l
+ens.l > out.l
+ens.r > out.r
+mix.in2 = 0.4
+mix.in3 = 0.5
+amp.drive = 40
+amp.bass = 4
+amp.mid = -2
+ens.mix = 0.25
+out.beef = 0.7
+out.blend = 0.9

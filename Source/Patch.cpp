@@ -9,7 +9,7 @@ float PatchKnob::value (float k) const
 }
 float PatchKnob::knob (float v) const { if (hi == lo) return 0; return juce::jlimit (0.0f, 1.0f, log && lo > 0 && hi > 0 && v > 0 ? std::log (v / lo) / std::log (hi / lo) : (v - lo) / (hi - lo)); }
 
-const std::vector<PatchLanguage>& patchLanguages() { static const std::vector<PatchLanguage> all { scLanguage(), pdLanguage(), csLanguage(), ckLanguage() }; return all; }
+const std::vector<PatchLanguage>& patchLanguages() { static const std::vector<PatchLanguage> all { scLanguage(), pdLanguage(), csLanguage(), ckLanguage(), bayLanguage() }; return all; }
 const PatchLanguage* patchLanguage (const String& key) { for (auto& l : patchLanguages()) if (l.key == key) return &l; return nullptr; }
 static const char* const kMark = "\n#--- another file: ";
 std::vector<PatchFile> patchFiles (const String& b)
@@ -24,7 +24,7 @@ juce::PopupMenu patchMenu (const PatchLanguage& l, bool ins, std::function<void 
     juce::PopupMenu m, group; String now; const auto* q = patchLanguage (l.key); auto flush = [&] { if (now.isNotEmpty()) m.addSubMenu (now, group); group = {}; };
     m.addItem (l.program.isEmpty() ? "Blank: write your own code" : "Blank patch", [q, chosen, ins] { chosen (PatchPlug::describe (*q, "New patch", {}, ins)); }); m.addSeparator();
     for (auto& e : l.examples()) if (e.instrument == ins) { if (e.group != now) { flush(); now = e.group; } group.addItem (e.name, [q, chosen, n = e.name, ins] { chosen (PatchPlug::describe (*q, n, n, ins)); }); } flush(); m.addSeparator();
-    juce::PopupMenu mine; const auto root = patchFolder (l); std::map<String, juce::PopupMenu> folders; for (auto& f : ownPatches (l)) { const bool i = l.isInstrument (f.loadFileAsString()); if (i != ins) continue; const auto dir = f.getParentDirectory(); auto go = [q, chosen, f, ins] { chosen (PatchPlug::describe (*q, f.getFileNameWithoutExtension(), f.getFullPathName(), ins)); }; if (dir == root || dir.getFileName() == f.getFileNameWithoutExtension()) mine.addItem (f.getFileNameWithoutExtension(), go); else folders[dir.getRelativePathFrom (root)].addItem (f.getFileNameWithoutExtension(), go); }
+    juce::PopupMenu mine; const auto root = patchFolder (l); std::map<String, juce::PopupMenu> folders; for (auto& f : ownPatches (l)) { const bool i = l.isInstrument (f.loadFileAsString()); if (i != ins && ! l.either) continue; const auto dir = f.getParentDirectory(); auto go = [q, chosen, f, ins] { chosen (PatchPlug::describe (*q, f.getFileNameWithoutExtension(), f.getFullPathName(), ins)); }; if (dir == root || dir.getFileName() == f.getFileNameWithoutExtension()) mine.addItem (f.getFileNameWithoutExtension(), go); else folders[dir.getRelativePathFrom (root)].addItem (f.getFileNameWithoutExtension(), go); }
     for (auto& [n, sub] : folders) mine.addSubMenu (n, sub); m.addSubMenu ("My patches", mine, mine.getNumItems() > 0);
     m.addItem ("Open a file...", [q, chosen, ins] { chooser() = std::make_unique<juce::FileChooser> ("A " + q->name + " patch", patchFolder (*q), "*." + q->extension.replace (";", ";*.")); chooser()->launchAsync (juce::FileBrowserComponent::openMode | juce::FileBrowserComponent::canSelectFiles, [q, chosen, ins] (const juce::FileChooser& c) { if (const auto f = c.getResult(); f.existsAsFile()) chosen (PatchPlug::describe (*q, f.getFileNameWithoutExtension(), f.getFullPathName(), ins)); }); }); return m;
 }
@@ -64,6 +64,10 @@ const PatchKnob& PatchPlug::knob (int i) const { return knobs[(size_t) i]->k; } 
 
 void PatchPlug::load (const String& t, const String& name, const File& from, bool keep, bool mayAsk)
 {
+    if (lang->change && core && ! core->broken && madeAt == rate && lang->change (*core, t))
+    {
+        source = t; home = from; title = name; stamp = newest(); trouble = {}; { const juce::ScopedLock sl (getCallbackLock()); for (int i = 0; i < used; ++i) { auto& q = *knobs[(size_t) i]; q.k = core->knobs[(size_t) i]; if (! keep) { q.v = q.k.knob (q.k.start); q.fresh = true; } } } if (! keep) knobsChanged = true; ++version; return;
+    }
     if (lang->compile && mayAsk) lang->compile (t, false); // the answer comes later, and checkFile looks for it
     auto made = lang->make (t, from.getParentDirectory(), rate); source = t; home = from; title = name; stamp = newest(); if (made->waiting) { keepLater = waiting ? keepLater : keep; waiting = mayAsk; if (! mayAsk) made->problem = "This was saved without its sound. Press Run to compile it"; } else waiting = false; if (made->broken && (keep || made->waiting) && core && ! core->broken && madeAt == rate) { trouble = made->problem; ++version; return; } trouble = {}; madeAt = rate; std::map<String, float> was; if (keep) for (int i = 0; i < used; ++i) was[knobs[(size_t) i]->k.id] = knobs[(size_t) i]->v;
     juce::StringArray before, after; for (int i = 0; i < used; ++i) before.add (knobs[(size_t) i]->k.id); std::shared_ptr<PatchCore> old;

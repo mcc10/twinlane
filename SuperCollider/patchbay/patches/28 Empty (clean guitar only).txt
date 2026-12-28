@@ -1,0 +1,4 @@
+# group: Your patches
+gtr.out > track.in
+gtr.out > out.clean
+out.blend = 0

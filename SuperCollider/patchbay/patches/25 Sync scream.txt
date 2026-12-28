@@ -1,0 +1,23 @@
+# group: Your patches
+gtr.out > track.in
+gtr.out > out.clean
+track.pitch > vco1.pitch
+track.pitch > vco2.pitch
+vco1.sin > vco2.sync
+env2.out > vco2.pitch 1.6
+track.gate > env1.gate
+track.gate > env2.gate
+vco2.saw > mix.in1
+vco1.pulse > mix.in2
+mix.out > vcf1.in
+vcf1.lp > vca1.in
+env1.out > vca1.cv
+vca1.out > delay.in
+delay.l > out.l
+delay.r > out.r
+vco2.semis = 7
+env2.d = 1.2
+env2.s = 0.15
+vcf1.cutoff = 6000
+vcf1.res = 0.1
+delay.mix = 0.2

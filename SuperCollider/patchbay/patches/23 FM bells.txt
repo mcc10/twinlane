@@ -1,0 +1,27 @@
+# group: Your patches
+gtr.out > track.in
+gtr.out > out.clean
+track.pitch > vco1.pitch
+track.pitch > vco2.pitch
+track.gate > env1.gate
+track.gate > env2.gate
+track.vel > env1.vel
+track.vel > env2.vel
+vco2.sin > vca2.in
+env2.out > vca2.cv
+vca2.out > vco1.fm
+vco1.sin > vca1.in
+env1.out > vca1.cv
+vca1.out > reverb.l
+reverb.l > out.l
+reverb.r > out.r
+vco2.semis = 19
+vco2.fine = 0.03
+vco1.fm = 4
+env1.d = 2.5
+env1.s = 0
+env1.r = 2
+env2.d = 0.9
+env2.s = 0
+env2.r = 0.8
+reverb.mix = 0.35

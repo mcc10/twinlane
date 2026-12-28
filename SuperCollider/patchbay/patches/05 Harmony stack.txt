@@ -1,0 +1,37 @@
+# group: Beefed up
+gtr.out > track.in
+gtr.out > out.clean
+# three voices in E minor: change quant.root and quant.scale for your key
+track.pitch > quant.pitch
+quant.note > uni.pitch
+quant.harm1 > vco1.pitch
+quant.harm2 > vco2.pitch
+uni.l > mix.in1
+vco1.saw > mix.in2
+vco2.saw > mix.in3
+uni.r > mix2.in1
+vco1.pulse > mix2.in2
+vco2.pulse > mix2.in3
+mix.out > vcf1.in
+mix2.out > vcf2.in
+track.gate > env1.gate
+track.env > vcf1.cv
+track.env > vcf2.cv
+vcf1.lp > vca1.in
+vcf2.lp > vca2.in
+env1.out > vca1.cv
+env1.out > vca2.cv
+vca1.out > reverb.l
+vca2.out > reverb.r
+reverb.l > out.l
+reverb.r > out.r
+quant.scale = 2
+quant.root = 4
+uni.detune = 0.25
+vcf1.cutoff = 1300
+vcf2.cutoff = 1300
+env1.a = 0.01
+env1.s = 1
+reverb.mix = 0.25
+out.beef = 0.6
+out.blend = 0.6

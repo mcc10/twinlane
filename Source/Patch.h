@@ -25,6 +25,7 @@ struct PatchLanguage
     std::function<std::shared_ptr<PatchCore> (const juce::String& text, const juce::File& home, double rate)> make; // home: the folder the patch came from, for what lies beside it
     std::function<std::vector<PatchExample>()> examples; std::function<juce::String (const juce::String& text, const juce::File& folder)> gather; // gather: adds the other files the patch is made of, so that a song holds all of it
     std::function<bool (const juce::String& text)> isInstrument; std::function<juce::String (const juce::String& text)> block; std::function<std::vector<BlockExample>()> blocks; std::function<std::shared_ptr<PatchCore> (const juce::String& text, double rate)> makeBlock; /* if it differs: not a sample of it may have run yet */ std::function<bool (const juce::String& text)> holds; /* it plays notes, so as a block it is given one to hold */ juce::String blankBlock; // as a block of code in a channel: what to add to it before it is read, and what to start from
+    bool either = false, listens = false; std::function<bool (PatchCore&, const juce::String& text)> change; // either: every patch can be an instrument or an effect. listens: as an instrument it wants the live input too. change: turns one that plays into another without a stop; false when it cannot
     // For a language that compiles elsewhere, and later: ask for it, is the answer there, and what was compiled, to keep in songs.
     std::function<void (const juce::String& text, bool again)> compile; std::function<bool (const juce::String& text)> known; std::function<juce::MemoryBlock (const juce::String& text)> compiled; std::function<void (const juce::String& text, const juce::MemoryBlock&)> learn;
 };
@@ -35,7 +36,7 @@ struct PatchFile { juce::String name, text; }; std::vector<PatchFile> patchFiles
 std::vector<juce::File> ownPatches (const PatchLanguage&);
 juce::PopupMenu patchMenu (const PatchLanguage&, bool instruments, std::function<void (juce::PluginDescription)> chosen);
 std::vector<BlockExample> blockFiles (const char* end, const std::vector<PatchExample>&, const juce::String& comment); // those that come with the program, and the patches that suit: effects, and instruments that play by themselves
-PatchLanguage pdLanguage(), csLanguage(), scLanguage(), ckLanguage(); juce::File pdLibrary(); // the folder with tl-knob, for Pd itself
+PatchLanguage pdLanguage(), csLanguage(), scLanguage(), ckLanguage(), bayLanguage(); juce::File pdLibrary(); // the folder with tl-knob, for Pd itself
 
 class PatchPlug : public juce::AudioPluginInstance
 {
@@ -45,7 +46,7 @@ public:
     static std::unique_ptr<PatchPlug> create (const juce::PluginDescription&, double rate, juce::String& error);
     ~PatchPlug() override;
 
-    const PatchLanguage& language() const { return *lang; } juce::String text() const { return source; } juce::File file() const { return home; } bool older() const { return trouble.isNotEmpty(); } /* what is written has a mistake, and what worked before it still plays */ juce::String problem() const { return trouble.isNotEmpty() ? trouble : core ? core->problem : juce::String ("Nothing is loaded"); } int knobCount() const { return used; }
+    const PatchLanguage& language() const { return *lang; } juce::String text() const { return source; } PatchCore* playing() const { return core.get(); } /* message thread */ juce::File file() const { return home; } bool older() const { return trouble.isNotEmpty(); } /* what is written has a mistake, and what worked before it still plays */ juce::String problem() const { return trouble.isNotEmpty() ? trouble : core ? core->problem : juce::String ("Nothing is loaded"); } int knobCount() const { return used; }
     void load (const juce::String& newText, const juce::String& newName, const juce::File& from, bool keepKnobs, bool mayAsk = true); /* mayAsk: another program may be given the text to compile. Not when it came out of a song */ bool isWaiting() const { return waiting; } bool saveAs (const juce::File&); bool reload(); // reload: from its file
     juce::File workingCopy();                                             // for its own editor: the file it has, or a new one among the user's
     std::vector<PatchCore::Ports> ports (const std::vector<int>& path) const { return core ? core->ports (path) : std::vector<PatchCore::Ports>(); } void poke (const std::vector<int>& path, int box, bool bang, float v) { const juce::ScopedLock sl (getCallbackLock()); if (core) core->poke (path, box, bang, v); } void moved (const juce::String& t) { source = t; } // moved: the same patch, drawn differently

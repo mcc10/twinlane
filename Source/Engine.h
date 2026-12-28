@@ -87,7 +87,7 @@ struct PluginBox
     static constexpr int kBlock = 64; virtual ~PluginBox() = default;
     virtual void midi (int offset, int status, int a, int b) = 0;      // for the next block
     virtual void run (float* l, float* r, double bpm, double beat, bool playing) = 0; // an effect changes them, an instrument fills them
-    virtual void set (int knob, float v) = 0; virtual int latency() const = 0;
+    virtual void set (int knob, float v) = 0; virtual int latency() const = 0; virtual bool listens() const { return false; } // listens: an instrument that wants the live input as well
     int track = -1; int bus = 0; /* not 0: the lane of a drum pad with effects of its own */ std::array<std::atomic<float>, kPlugKnobs> sent {}; // sent: what each knob was last set to, by us or by its own window
 };
 struct PluginShelf { virtual ~PluginShelf() = default; virtual std::shared_ptr<PluginBox> box (int id) = 0; }; // message thread
@@ -126,6 +126,7 @@ public:
     std::array<std::atomic<bool>, kTracks> armed {}, monitor {}; // armed: recording goes to the twinlane, not the note lane
     std::array<std::atomic<int>, kTracks> touched {};  // bit per param: a hand is on the knob
 
+    std::array<std::atomic<int>, kMaxInst> listenOn; juce::AudioBuffer<float> plugLive { 2, PluginBox::kBlock }, plugLiveWas { 2, PluginBox::kBlock }; std::array<bool, kTracks> taken {}; // listenOn: the track whose "hear in" feeds an instrument that listens. taken: that track passes its input on to one, and not to the speakers as well
     std::atomic<bool> codeBusy { false }, waiting { false }; // codeBusy: code is playing in time, so Play waits for its next bar
     SongPlace whereNow() { const juce::SpinLock::ScopedLockType l (placeLock); return place; }
     std::array<std::atomic<float>, kLfos> lfoDepth {}, lfoValue {}, lfoPlace {}; // each LFO now: its height, and how far through its cycle
