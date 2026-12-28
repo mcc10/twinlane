@@ -363,7 +363,7 @@ public:
     LaneBar (Processor&, PatternView&); void paint (juce::Graphics&) override; void resized() override; void refresh();
 private:
     void sendMenu (bool audio), send (bool audio, int pattern, int track), clear (bool audio), say (const juce::String&);
-    Processor& p; Btn notes { "Send notes to..." }, noNotes { "Clear grid" }, audio { "Send audio to..." }, noAudio { "Clear twinlane" }, every { "Lock audio", col::audio }, noEvery { "Clear audio in all" }; PatternView& view; juce::Rectangle<int> name;
+    Processor& p; Btn notes { "Send notes to..." }, noNotes { "Clear grid" }, audio { "Send audio to..." }, noAudio { "Clear twinlane" }, textB { "Text" }, every { "Lock audio", col::audio }, noEvery { "Clear audio in all" }; PatternView& view; juce::Rectangle<int> name;
 };
 class ClipView : public juce::Component
 {
@@ -403,7 +403,7 @@ private:
     Btn run { "Run  (Ctrl+Enter)", col::code }, stop { "Stop" }, when { "" }, after { "" }, power { "" }, examples { "Examples" }, insts { "Guide" }, loadB { "Load" }, saveB { "Save" }, close { "Back to the grid" }; std::unique_ptr<juce::FileChooser> chooser; void loadMenu(), saveBlock(), loadFile (const juce::File&);
 };
 
-constexpr int helpWindow = 5, scoreWindow = 6, sampleWindow = 7, keysWindow = 8, commandWindow = 9, guitarWindow = 10; juce::Component* makeGuitarView (Processor&); void switchGuitar (Processor&, int track, bool on); bool isMidiFile (const juce::String& path); juce::String midiSays (const juce::File&); void dropMidi (Processor&, const juce::StringArray& files, int track); juce::Component* makeCommandsView (Processor&); juce::Component* makeKeysView(); juce::Component* makeSampleView (Processor&); juce::Component* makeTerminal (Processor&); void editSample (Processor&, int layer = 0); juce::Component* makeScoreView (Processor&); juce::Component* makeHelpView (Processor&); void showHelp (Processor&, const juce::String& word, int language = 0); std::function<void (const juce::String& word, int language)>& helpFromPatch(); /* the windows of patches do not know the program they are in */ juce::StringArray codeNames (Processor&);
+constexpr int helpWindow = 5, scoreWindow = 6, sampleWindow = 7, keysWindow = 8, commandWindow = 9, guitarWindow = 10, textWindow = 11; juce::Component* makePatternTextView (Processor&); juce::Component* makeGuitarView (Processor&); void switchGuitar (Processor&, int track, bool on); bool isMidiFile (const juce::String& path); juce::String midiSays (const juce::File&); void dropMidi (Processor&, const juce::StringArray& files, int track); juce::Component* makeCommandsView (Processor&); juce::Component* makeKeysView(); juce::Component* makeSampleView (Processor&); juce::Component* makeTerminal (Processor&); void editSample (Processor&, int layer = 0); juce::Component* makeScoreView (Processor&); juce::Component* makeHelpView (Processor&); void showHelp (Processor&, const juce::String& word, int language = 0); std::function<void (const juce::String& word, int language)>& helpFromPatch(); /* the windows of patches do not know the program they are in */ juce::StringArray codeNames (Processor&);
 void showExport (Processor&); std::unique_ptr<juce::DocumentWindow>& exportWindow(); // which tracks and patterns to write as files
 juce::DocumentWindow* openWindow (Processor&, int which); // see windowNames()
 const juce::StringArray& windowNames(); void closeWindows (Processor&); bool windowIsOpen (Processor&, int which);

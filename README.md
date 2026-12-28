@@ -628,6 +628,29 @@ Each note has four fields: note, instrument, volume (00-7F), delay (00-FF of a l
 
 Right-click a trigger lane for "Type pattern as text" (`x..xX.or`), bounce to audio, slices and note columns. For audio clips see Editing audio in the twinlane. Drop audio files on a twinlane or on the sampler.
 
+## Pattern text
+
+**Text**, under the grid (also under Windows), opens the pattern as text. What you type is on the grid a moment later, and what you change on the grid is in the text. It shows every channel, or with **Only this channel** the one you are on.
+
+```
+[1 Drums]
+kick   x... x..x ..x. x...
+snare  .... X... .... X..o
+closedhat every 2 vel 60-100 fill last
+[4 Bass]
+notes  C2 - . C2 | Eb2 - - .
+[5 Keys]
+notes  Cm7 - - - - - - -  Fm9 - - - - - - -
+```
+
+- **[4 Bass]** begins a channel. The number counts.
+- **Drums:** the name of a pad, or of a drum when a drum plug-in such as DrumGizmo plays the channel, then its steps. `x` is a hit, `X` loud, `o` soft, `1` to `9` set how loud, `.` is nothing. A pitch works the same way: `C3 x..x`.
+- **Notes:** one word for each step. `C4`, `F#2`, `Eb3@80` with a velocity, `C4+E4+G4` together, or a chord by name: `Cm7`, `F4maj7`, `Gsus4`, `Adom7`. `-` holds the note, `.` is a rest.
+- Spaces and `|` are only there to read by. A line shorter than the pattern begins again until it is full.
+- **Rules** work out the steps: `every 4`, `euclid 5 16`, `random` (with a key for notes: `random C minor every 2`). After them `vel 60-100`, `chance 70`, `shift 2`, `octave 2-4` and `fill last`. **Roll again** gives another. They write ordinary notes: once you change those on the grid, or go to another pattern and back, the text shows the notes.
+- A mistake is underlined and explained at the bottom. That channel plays on as it was.
+- Late notes, slides, pan and the other step settings stay with every step whose text you do not change. What you type in one go is one Undo.
+
 ## MIDI files
 
 Drop a `.mid` file on a channel, from the Files tab or from Windows, or use **File > Import MIDI onto this channel**.

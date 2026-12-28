@@ -5,7 +5,7 @@ using namespace tl; using juce::String; using juce::PopupMenu;
 // ---------------------------------------------------------------- all of a track's notes or audio in this pattern, sent to another track or cleared
 LaneBar::LaneBar (Processor& pr, PatternView& v) : p (pr), view (v)
 {
-    for (auto* b : { &notes, &noNotes, &audio, &noAudio, &every, &noEvery }) addAndMakeVisible (b);
+    for (auto* b : { &textB, &notes, &noNotes, &audio, &noAudio, &every, &noEvery }) addAndMakeVisible (b);
     notes.onClick = [this] { sendMenu (false); }; audio.onClick = [this] { sendMenu (true); }; noNotes.onClick = [this] { clear (false); }; noAudio.onClick = [this] { clear (true); };
     notes.setTooltip ("Puts all the notes of this track in this pattern on another track, with their settings and step commands"); audio.setTooltip ("Puts all the audio on this track's twinlane in this pattern on another track's twinlane");
     every.setTooltip ("Locks each twinlane together over the patterns. Take any clip, and all the audio of its channel comes along, in every pattern, or in the patterns you have chosen in the song row. Drag it to another channel and it keeps its time. Delete, Mute, volume and the other settings reach all of it too. Press again to work on single clips");
@@ -14,6 +14,7 @@ LaneBar::LaneBar (Processor& pr, PatternView& v) : p (pr), view (v)
         const bool on = ! view.locked(); settings().setValue ("twinLock", on); view.key (juce::KeyPress (juce::KeyPress::escapeKey)); if (! on) { say ("Unlocked: clips move one at a time again"); return p.sendChangeMessage(); }
         if (! p.ui.master) view.chooseEverywhere (p.ui.track); say ("Locked " + (view.everyPatterns() > 0 ? "in the " + String (view.everyPatterns()) + " patterns you chose" : String ("in all patterns")) + ". Drag any clip to another channel, and the rest of its twinlane goes with it"); p.sendChangeMessage();
     };
+    textB.setTooltip ("The pattern as text, in a window: type drums, notes, chords and rules, and they are on the grid"); textB.onClick = [this] { openWindow (p, textWindow); };
     noEvery.setTooltip ("Takes all the audio off this track's twinlane in every pattern of the song. Undo brings it back");
     noEvery.onClick = [this] { if (p.ui.master) return; const int t = p.ui.track; int k = 0; const auto ids = clipsEverywhere (p.song(), t, &k); p.edit ([&] (Song& s) { takeEverywhere (s, ids, t); }); say (p.song().tracks[(size_t) t].name + ": twinlane cleared in " + String (k) + (k == 1 ? " pattern" : " patterns") + ". Undo brings it back"); };
     noNotes.setTooltip ("Takes all the notes and step commands of this track out of this pattern. Its code clips, automation and audio stay. Undo brings them back"); noAudio.setTooltip ("Takes all the audio off this track's twinlane in this pattern. Undo brings it back");
@@ -26,8 +27,8 @@ void LaneBar::refresh()
 }
 void LaneBar::resized()
 {
-    auto r = getLocalBounds().reduced (8, 3); name = r.removeFromLeft (juce::jlimit (0, 150, r.getWidth() - 660)); const int w = std::min (140, (r.getWidth() - 48) / 6);
-    for (auto* b : { &notes, &noNotes, &audio, &noAudio, &every, &noEvery }) { b->setBounds (r.removeFromLeft (w)); r.removeFromLeft (b == &noNotes || b == &noAudio ? 14 : 4); }
+    auto r = getLocalBounds().reduced (8, 3); name = r.removeFromLeft (juce::jlimit (0, 120, r.getWidth() - 700)); const int w = std::min (140, (r.getWidth() - 48 - 56) / 6);
+    for (auto* b : { &textB, &notes, &noNotes, &audio, &noAudio, &every, &noEvery }) { b->setBounds (r.removeFromLeft (b == &textB ? 52 : w)); r.removeFromLeft (b == &noNotes || b == &noAudio ? 14 : 4); }
 }
 void LaneBar::paint (juce::Graphics& g)
 {

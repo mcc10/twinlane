@@ -14,6 +14,7 @@
 #include "../Source/SynthLibrary.h"
 #include "../Source/ClipEdit.h"
 #include "../Source/MidiIn.h"
+#include "../Source/PatternText.h"
 #include <thread>
 #include <chrono>
 #include <iostream>
@@ -464,6 +465,41 @@ static void testMidiIn()
     { // several channels in one track; no tempo; not MIDI at all
         const auto m = file (0, { { 1, 0, 1, 60, 90 }, { 2, 0, 1, 40, 90 }, { 10, 0, 1, 36, 90 } }); CHECK (m.bpm == 0 && m.parts.size() == 3 && m.parts[2].drums && together (m.parts).notes.size() == 3 && ! together (m.parts).drums); juce::MemoryInputStream junk ("hello there", 11, false); MidiSong x; CHECK (! readMidi (junk, x));
         std::vector<std::tuple<int, double, double, int, int>> many; for (int i = 0; i < 12; ++i) many.push_back ({ 1, 0, 1, 40 + i, 90 }); auto s = song(); const auto r = placeMidi (s, file (90, many).parts[0], s.layout[0], 0, 0); CHECK (r.notes == kCols && r.lost == 12 - kCols);
+    }
+}
+static void testPatternText()
+{
+    std::printf ("Patterns as text\n"); using juce::String; Song s; s.lpb = 4; for (int i = 0; i < 3; ++i) s.addTrack (i); const int d = s.layout[0], b = s.layout[1], k = s.layout[2]; s.tracks[(size_t) d].name = "Drums"; s.tracks[(size_t) b].name = "Bass"; s.patterns = { std::make_shared<Pattern> (16) }; s.order = { 0 }; s.instruments = { makeSynth (0), makeRack (true) };
+    auto put = [&] (Song& x, const String& text, const String& before = {}, int inst = 0, juce::uint32 dice = 1) { std::vector<TextError> e; const bool c = writePatternText (x, 0, text, before, inst, dice, e); for (auto& q : e) std::printf ("        line %d: %s\n", q.line, q.what.toRawUTF8()); return std::pair (c, (int) e.size()); };
+    auto cell = [&] (const Song& x, int t, int l, int c) -> const Cell& { return x.patterns[0]->tracks[(size_t) t].cell (l, c); }; auto hits = [&] (const Song& x, int t, int note) { int n = 0; for (int l = 0; l < 16; ++l) for (int c = 0; c < kCols; ++c) n += cell (x, t, l, c).note == note; return n; };
+    CHECK (noteNamed ("C4") == 60 && noteNamed ("F#2") == 42 && noteNamed ("Eb3") == 51 && noteNamed ("C-4") == 60 && noteNamed ("H2") < 0 && noteNamed ("C") < 0 && noteNamed ("kick") < 0);
+    const auto& rack = *s.instruments[1]->rack; auto pad = [&] (int gm) { return rack.notes[(size_t) drumPad (rack, gm)]; };
+    { // drums by name, a short line again and again, how loud
+        auto x = s; CHECK (put (x, "[1 Drums]\nkick x... x..x\nsnare ....X..o ....9...\nhat x.x.\n", {}, 1) == std::pair (true, 0)); CHECK (hits (x, d, pad (36)) == 6 && hits (x, d, pad (38)) == 3 && hits (x, d, pad (42)) == 8 && x.tracks[(size_t) d].cols == 3); int v = 0; for (int c = 0; c < kCols; ++c) if (cell (x, d, 4, c).note == pad (38)) v = cell (x, d, 4, c).vol; CHECK (v == 124 && cell (x, d, 0, 0).inst == 1);
+        const auto t = patternText (x, 0); CHECK (t.contains ("[1 Drums]") && t.contains ("kick") && t.contains ("x... x..x") && t.contains ("[2 Bass]")); auto y = x; CHECK (put (y, t, {}, 1) == std::pair (false, 0)); // its own text changes nothing
+        const auto p1 = x.patterns[0]; auto q = std::make_shared<Pattern> (*x.patterns[0]); for (int c = 0; c < kCols; ++c) if (q->tracks[(size_t) d].cell (0, c).note == pad (36)) { q->tracks[(size_t) d].cell (0, c).delay = 33; q->tracks[(size_t) d].cell (0, c).step.pan = 0.5f; } x.patterns[0] = q; const auto was = patternText (x, 0); CHECK (put (x, was.replace ("x... x..x", "x.x. x..x"), was, 1).first); bool kept = false; for (int c = 0; c < kCols; ++c) kept |= cell (x, d, 0, c).delay == 33 && cell (x, d, 0, c).step.pan == 0.5f; CHECK (kept && hits (x, d, pad (36)) == 8); // the steps that stay keep all they had
+        CHECK (put (x, "[1]\n", was, 1).first && hits (x, d, pad (36)) == 0); CHECK (put (x, "[1] kick x...\n", {}, 1).first && hits (x, d, pad (36)) == 4);
+    }
+    { // notes: held, rests, velocity, chords; and back
+        auto x = s; CHECK (put (x, "[2 Bass]\nnotes C2 - . Eb2@80 | F2 G2 - -\n[3]\nnotes Cm7 - - - C4+E4 - . .  // two\n") == std::pair (true, 0)); CHECK (cell (x, b, 0, 0).note == 36 && cell (x, b, 0, 0).step.len == 2 && cell (x, b, 3, 0).note == 39 && cell (x, b, 3, 0).vol == 80 && cell (x, b, 3, 0).step.len == 0 && cell (x, b, 8, 0).note == 36);
+        CHECK (cell (x, k, 0, 0).note == 48 && cell (x, k, 0, 3).note == 58 && cell (x, k, 4, 1).note == 64 && x.tracks[(size_t) k].cols == 4 && cell (x, k, 4, 0).step.len == 2); const auto t = patternText (x, 0); std::printf ("%s", t.toRawUTF8()); auto y = x; CHECK (put (y, t) == std::pair (false, 0)); Song z = s; CHECK (put (z, t).first); CHECK (patternText (z, 0) == t); for (int l = 0; l < 16; ++l) CHECK (cell (z, b, l, 0).note == cell (x, b, l, 0).note);
+        auto q = std::make_shared<Pattern> (*x.patterns[0]); q->tracks[(size_t) b].cell (3, 0).delay = 50; x.patterns[0] = q; const auto was = patternText (x, 0); CHECK (put (x, was.replaceFirstOccurrenceOf ("C2", "D2"), was).first && cell (x, b, 0, 0).note == 38 && cell (x, b, 3, 0).delay == 50 && cell (x, b, 3, 0).note == 39);
+        CHECK (patternText (x, 0, b).startsWith ("[2 Bass]") && ! patternText (x, 0, b).contains ("[3"));
+    }
+    { // strings that ring over each other get a line each
+        auto x = s; auto q = std::make_shared<Pattern> (*x.patterns[0]); auto& t = q->tracks[(size_t) k]; t.cell (0, 0) = { 60, 0 }; t.cell (0, 0).step.len = 8; t.cell (4, 1) = { 64, 0 }; t.cell (4, 1).step.len = 2; x.tracks[(size_t) k].cols = 2; x.patterns[0] = q; const auto a = patternText (x, 0, k); CHECK (a.indexOf ("notes") != a.lastIndexOf ("notes")); auto y = x; CHECK (put (y, a) == std::pair (false, 0)); Song z = s; CHECK (put (z, a).first && cell (z, k, 4, 1).note == 64 && cell (z, k, 0, 0).step.len == 8);
+    }
+    { // rules
+        auto x = s; CHECK (put (x, "[1]\nkick euclid 5 16\nhat every 2 vel 60-100\nsnare every 8 shift 4 fill last\n[2]\nnotes random C minor every 2 octave 2-3\n[3]\nC3 every 4\n", {}, 1) == std::pair (true, 0)); CHECK (hits (x, d, pad (36)) == 5 && hits (x, d, pad (42)) == 8 && hits (x, d, pad (38)) == 5 && hits (x, k, 48) == 4); int n = 0; for (int l = 0; l < 16; ++l) if (const int v = cell (x, b, l, 0).note; v >= 0) { ++n; const int c = v % 12; CHECK ((c == 0 || c == 2 || c == 3 || c == 5 || c == 7 || c == 8 || c == 10) && v >= 36 && v < 60); } CHECK (n == 8);
+        auto y = s, z = s; const String r ("[2]\nnotes random C minor every 1\n"); put (y, r, {}, 0, 5); put (z, r, {}, 0, 6); CHECK (patternText (y, 0) != patternText (z, 0)); z = s; put (z, r, {}, 0, 5); CHECK (patternText (y, 0) == patternText (z, 0));
+    }
+    { // mistakes: said where, and only that channel stays as it was
+        auto x = s; put (x, "[1]\nkick x...\n", {}, 1); const auto was = patternText (x, 0); for (auto* bad : { "[1]\nkikc x...\n", "[1]\nkick x..q\n", "[1]\nkick every\n", "[1]\nkick euclid 9 4\n", "[2]\nnotes C2 H9\n", "[2]\nnotes random C happy\n", "[99]\n", "kick x\n", "[1]\nkick x\nkick .\n", "[1]\nkick xxxxxxxxxxxxxxxxx\n", "[2]\nfoo x..\n", "[3]\nnotes C4@200\n" }) { auto y = x; const auto r = put (y, bad, was, 1); CHECK (! r.first && r.second == 1 && y.patterns[0] == x.patterns[0]); }
+        auto y = x; const auto r = put (y, "[1]\nkikc x\n[2]\nnotes C2 . . .\n", was, 1); CHECK (r.first && r.second == 1 && hits (y, d, pad (36)) == 4 && cell (y, b, 0, 0).note == 36);
+    }
+    { // anything at all, and never a crash; text made from a pattern always reads back as the same pattern
+        juce::Random r (4); const String some ("[]1234567890xXo.-| \nCDEFGABbm#@+notes kick every euclid random chance vel /"); for (int i = 0; i < 3000; ++i) { String t ("[" + String (1 + r.nextInt (3)) + "]\n"); for (int n = r.nextInt (60); --n >= 0;) t << String::charToString (some[r.nextInt (some.length())]); auto x = s; std::vector<TextError> e; writePatternText (x, 0, t, {}, r.nextInt (2), 3, e); }
+        for (int i = 0; i < 300; ++i) { auto x = s; auto q = std::make_shared<Pattern> (16); for (int n = r.nextInt (14); --n >= 0;) { auto& c = q->tracks[(size_t) b].cell (r.nextInt (16), r.nextInt (3)); c = { 30 + r.nextInt (50), 0, r.nextInt (3) ? -1 : r.nextInt (128) }; if (r.nextInt (2)) c.step.len = 0.5f + r.nextInt (6); if (r.nextInt (8) == 0) c = { kOff, -1 }; } x.tracks[(size_t) b].cols = 3; x.patterns[0] = q; auto y = x; std::vector<TextError> e; const auto t = patternText (x, 0); if (writePatternText (y, 0, t, {}, 0, 1, e) || ! e.empty()) { std::printf ("%s", t.toRawUTF8()); CHECK (false); break; } }
     }
 }
 static void testRepeats()
@@ -1014,13 +1050,13 @@ int main (int argc, char** argv)
     if (argc > 1 && juce::String (argv[1]) == "--twins") { testTwins(); std::cout << (failures ? "FAILURES" : "All passed") << "\n"; return failures; }
     if (argc > 2 && juce::String (argv[1]) == "--songs") { void writeSongs (const juce::File&); writeSongs (juce::File::getCurrentWorkingDirectory().getChildFile (argv[2])); return 0; }
     if (argc > 1 && juce::String (argv[1]) == "--guitar") { testGuitarSynth(); std::cout << (failures ? "FAILURES" : "All passed") << "\n"; return failures; }
-    if (argc > 1 && juce::String (argv[1]) == "--points") { testMidiIn(); testRepeats(); testSending(); testPoints(); testLfo(); std::cout << (failures ? "FAILURES" : "All passed") << "\n"; return failures; }
+    if (argc > 1 && juce::String (argv[1]) == "--points") { testPatternText(); testMidiIn(); testRepeats(); testSending(); testPoints(); testLfo(); std::cout << (failures ? "FAILURES" : "All passed") << "\n"; return failures; }
     if (argc > 1 && juce::String (argv[1]) == "--notes") { testNoteFx(); testSlices(); std::cout << (failures ? "FAILURES" : "All passed") << "\n"; return failures; }
     if (argc > 1 && juce::String (argv[1]) == "--commands") { testCommands(); std::cout << (failures ? "FAILURES" : "All passed") << "\n"; return failures; }
     if (argc > 1 && juce::String (argv[1]) == "--guides") { testGuides(); std::cout << (failures ? "FAILURES" : "All passed") << "\n"; return failures; }
     if (argc > 1 && juce::String (argv[1]) == "--code") { testCode(); std::cout << (failures ? "FAILURES" : "All passed") << "\n"; return failures; }
     const double sr = 48000; // 120 bpm, 4 lines per beat -> 6000 samples per line
-    testSampleEdit(); testChords(); testArp(); testLimits(); testTune(); testRun(); testCues(); testLfo(); testGuitarSynth(); testMidiIn(); testRepeats(); testSending(); testPoints(); testScore(); testPads(); testTwins(); testCommands(); testNoteFx(); testSlices(); testPlugins();
+    testSampleEdit(); testChords(); testArp(); testLimits(); testTune(); testRun(); testCues(); testLfo(); testGuitarSynth(); testPatternText(); testMidiIn(); testRepeats(); testSending(); testPoints(); testScore(); testPads(); testTwins(); testCommands(); testNoteFx(); testSlices(); testPlugins();
     std::cout << "Names, hints and help for code\n";
     {
         auto n = Symbols::read ("C Object\t\nS new\tmaxSize = 0\nC UGen\tObject\nM lpf\tfreq = 440, rq = 1\nM range\tlo = 0, hi = 1\nC SinOsc\tUGen\nS ar\tfreq = 440, phase = 0, mul = 1, add = 0\nS kr\tfreq = 440, phase = 0, mul = 1, add = 0\nC Saw\tUGen\nS ar\tfreq = 440, mul = 1, add = 0\nC Synth\tObject\nS new\tdefName, args, target, addAction = 'addToHead'\n");
