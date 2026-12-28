@@ -27,7 +27,7 @@ struct Frame // blue, green, red, alpha; the colours are already multiplied by t
     const juce::uint8* row (int y) const { return px.data() + (size_t) y * (size_t) w * 4; }
     std::shared_ptr<const Frame> half() const; // the same picture at half the size, kept once made
 private:
-    mutable std::mutex lock; mutable std::shared_ptr<const Frame> small;
+    mutable std::mutex lock; mutable std::shared_ptr<const Frame> halved;
 };
 using FramePtr = std::shared_ptr<const Frame>;
 juce::Image toImage (const Frame&);
@@ -50,7 +50,7 @@ struct ParamInfo { const char* id; const char* name; float lo, hi, def; const ch
 const ParamInfo& info (int p);
 String paramText (int p, float v);
 
-enum Kind { kVideo, kPicture, kText, kSynth, kColour, kAudio };
+enum Kind { kVideo, kPicture, kText, kSynth, kColour, kAudio, kCamera };
 enum Blend { bNormal, bAdd, bScreen, bMultiply, bDifference, bLighten, kBlends };
 extern const char* const blendNames[kBlends];
 enum Shape { sBars, sRings, sPlasma, sTunnel, sWeave, sMoire, sScope, sClouds, kShapes };

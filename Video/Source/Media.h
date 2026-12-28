@@ -23,7 +23,7 @@ public:
 
 struct Screen { String name; juce::Rectangle<int> area; };
 std::vector<Screen> screens();
-class ScreenGrabber { public: virtual ~ScreenGrabber() = default; virtual std::shared_ptr<Frame> grab() = 0; static std::unique_ptr<ScreenGrabber> create (const Screen&, int fps, String& error); };
+class ScreenGrabber { public: virtual ~ScreenGrabber() = default; virtual std::shared_ptr<const Frame> grab() = 0; static std::unique_ptr<ScreenGrabber> create (const Screen&, int fps, String& error); };
 
 class SoundTap // sound that arrives by itself, turned into 48000 a second
 {

@@ -23,14 +23,14 @@ ComThread::~ComThread()
 // ---------------------------------------------------------------- pictures
 FramePtr Frame::half() const
 {
-    const std::lock_guard<std::mutex> l (lock); if (small) return small;
+    const std::lock_guard<std::mutex> l (lock); if (halved) return halved;
     auto o = std::make_shared<Frame> (std::max (1, w / 2), std::max (1, h / 2));
     for (int y = 0; y < o->h; ++y)
     {
         const auto* a = row (std::min (h - 1, y * 2)); const auto* b = row (std::min (h - 1, y * 2 + 1)); auto* d = o->row (y); const int right = w > 1 ? 4 : 0;
         for (int x = 0; x < o->w; ++x, a += 8, b += 8, d += 4) for (int c = 0; c < 4; ++c) d[c] = (juce::uint8) ((a[c] + a[c + right] + b[c] + b[c + right] + 2) >> 2);
     }
-    return small = o;
+    return halved = o;
 }
 juce::Image toImage (const Frame& f)
 {
@@ -102,7 +102,7 @@ float Clip::fade (double b) const
 }
 bool Clip::has (int p) const
 {
-    if (p == pSound) return sounds(); if (kind == kAudio) return false; if (p == pKey) return kind == kVideo || kind == kPicture; if (p >= pTextSize && p <= pOutline) return kind == kText; if (p >= pFreqX) return kind == kSynth && source == 0; if (p == pPulseWarp) return kind == kSynth; return true;
+    if (p == pSound) return sounds(); if (kind == kAudio) return false; if (p == pKey) return kind == kVideo || kind == kPicture || kind == kCamera; if (p >= pTextSize && p <= pOutline) return kind == kText; if (p >= pFreqX) return kind == kSynth && source == 0; if (p == pPulseWarp) return kind == kSynth; return true;
 }
 
 // ---------------------------------------------------------------- time
@@ -173,7 +173,7 @@ bool Project::fromXml (const String& s, Project& p)
         Track t; t.id = e->getIntAttribute ("id"); t.name = e->getStringAttribute ("name"); t.mute = e->getBoolAttribute ("mute"); t.solo = e->getBoolAttribute ("solo"); t.opacity = (float) num (e->getDoubleAttribute ("opacity", 1), 0, 1, 1); t.tintBy = (float) num (e->getDoubleAttribute ("tintBy"), 0, 1, 0); t.tint = unhex (*e, "tint", t.tint); t.blend = juce::jlimit (0, kBlends - 1, e->getIntAttribute ("blend"));
         for (auto* k : e->getChildWithTagNameIterator ("CLIP"))
         {
-            Clip c; c.id = k->getIntAttribute ("id"); c.kind = (Kind) juce::jlimit (0, (int) kAudio, k->getIntAttribute ("kind")); c.name = k->getStringAttribute ("name"); c.file = k->getStringAttribute ("file"); c.start = num (k->getDoubleAttribute ("start"), 0, 1.0e6, 0); c.len = num (k->getDoubleAttribute ("len", 16), 0.01, 1.0e6, 16); c.in = num (k->getDoubleAttribute ("in"), 0, 1.0e7, 0); c.speed = num (k->getDoubleAttribute ("speed", 1), -16, 16, 1); c.spb = num (k->getDoubleAttribute ("spb", 0.5), 0.01, 60, 0.5); c.media = num (k->getDoubleAttribute ("media"), 0, 1.0e7, 0);
+            Clip c; c.id = k->getIntAttribute ("id"); c.kind = (Kind) juce::jlimit (0, (int) kCamera, k->getIntAttribute ("kind")); c.name = k->getStringAttribute ("name"); c.file = k->getStringAttribute ("file"); c.start = num (k->getDoubleAttribute ("start"), 0, 1.0e6, 0); c.len = num (k->getDoubleAttribute ("len", 16), 0.01, 1.0e6, 16); c.in = num (k->getDoubleAttribute ("in"), 0, 1.0e7, 0); c.speed = num (k->getDoubleAttribute ("speed", 1), -16, 16, 1); c.spb = num (k->getDoubleAttribute ("spb", 0.5), 0.01, 60, 0.5); c.media = num (k->getDoubleAttribute ("media"), 0, 1.0e7, 0);
             c.fadeIn = num (k->getDoubleAttribute ("fadeIn"), 0, c.len, 0); c.fadeOut = num (k->getDoubleAttribute ("fadeOut"), 0, c.len, 0); c.follow = k->getBoolAttribute ("follow"); c.loop = k->getBoolAttribute ("loop"); c.fill = k->getBoolAttribute ("fill"); c.guide = k->getBoolAttribute ("guide"); c.band = juce::jlimit (0, 3, k->getIntAttribute ("band", 1)); c.colour = unhex (*k, "colour", c.colour); c.tint = unhex (*k, "tint", c.tint); c.key = unhex (*k, "key", c.key);
             c.font = k->getStringAttribute ("font"); c.bold = k->getBoolAttribute ("bold", true); c.italic = k->getBoolAttribute ("italic"); c.align = juce::jlimit (0, 2, k->getIntAttribute ("align", 1)); if (auto* q = k->getChildByName ("TEXT")) c.text = q->getAllSubText(); c.shape = juce::jlimit (0, kShapes - 1, k->getIntAttribute ("shape", sPlasma)); c.source = juce::jlimit (0, 8, k->getIntAttribute ("source"));
             for (int i = 0; i < kParams; ++i) { const auto& n = info (i); c.v[(size_t) i] = (float) num (k->getDoubleAttribute (String ("p_") + n.id, n.def), n.lo, n.hi, n.def); }
@@ -200,7 +200,7 @@ bool Project::fromXml (const String& s, Project& p)
 // ---------------------------------------------------------------- making and cutting
 Clip makeClip (Project& p, Kind k, double start, double len)
 {
-    static const char* names[] = { "Video", "Picture", "Text", "Synth", "Colour", "Sound" }; Clip c; c.id = p.newId(); c.kind = k; c.name = names[k]; c.start = start; c.len = len; c.spb = 60 / p.bpm; if (k == kText) c.v[pTint] = 0; if (k == kColour) c.colour = 0xff000000; return c;
+    static const char* names[] = { "Video", "Picture", "Text", "Synth", "Colour", "Sound", "Camera" }; Clip c; c.id = p.newId(); c.kind = k; c.name = names[k]; c.start = start; c.len = len; c.spb = 60 / p.bpm; if (k == kText) c.v[pTint] = 0; if (k == kColour) c.colour = 0xff000000; return c;
 }
 static void shiftCurves (Clip& c, double by) { for (auto& [p, q] : c.curves) for (auto& k : q) k.beat += by; }
 void trimLeft (const Project& p, Clip& c, double to)

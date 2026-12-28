@@ -2,7 +2,7 @@
 namespace tv
 {
 using juce::Colour; using juce::PopupMenu; using juce::Graphics; using juce::MouseEvent;
-static Colour kindColour (Kind k) { static const Colour c[] = { Colour (0xff7db4ff), Colour (0xffa9bfe6), Colour (0xffeeeeee), Colour (0xffb58cff), Colour (0xffffb86b), Colour (0xff62d272) }; return c[k]; }
+static Colour kindColour (Kind k) { static const Colour c[] = { Colour (0xff7db4ff), Colour (0xffa9bfe6), Colour (0xffeeeeee), Colour (0xffb58cff), Colour (0xffffb86b), Colour (0xff62d272), Colour (0xffff8fb0) }; return c[k]; }
 Timeline::Timeline (VideoProcessor& q) : p (q) { setOpaque (true); }
 bool Timeline::curveShown (const Clip& c) const { return c.id == p.ui.clip && p.ui.param >= 0 && c.curves.count (p.ui.param) > 0; }
 int Timeline::high (int t) const { const auto q = p.project(); for (auto& c : q->tracks[(size_t) t].clips) if (curveShown (c)) return 104; return 50; }

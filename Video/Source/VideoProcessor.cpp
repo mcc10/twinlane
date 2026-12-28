@@ -15,7 +15,7 @@ VideoProcessor::VideoProcessor() : AudioProcessor (busesFor (isAlone())), alone 
     for (int i = 0; i < kHostKnobs; ++i) addParameter (knobs[(size_t) i] = new juce::AudioParameterFloat (juce::ParameterID { ks[i].id, 1 }, ks[i].name, juce::NormalisableRange<float> (ks[i].lo, ks[i].hi), ks[i].def));
     loader = std::make_unique<Loader>(); now = std::make_shared<Project> (starter()); mix = Mix::make (now, sounds); capThread.startThread(); startTimerHz (30);
 }
-VideoProcessor::~VideoProcessor() { stopTimer(); capture = off; exporter.reset(); recorder.reset(); mic.reset(); loader.reset(); capOut.reset(); capThread.stopThread (3000); masterReference.clear(); }
+VideoProcessor::~VideoProcessor() { stopTimer(); capture = off; obs.reset(); exporter.reset(); recorder.reset(); mic.reset(); loader.reset(); capOut.reset(); capThread.stopThread (3000); masterReference.clear(); }
 File VideoProcessor::folder (const char* sub) { auto f = File::getSpecialLocation (File::userMoviesDirectory); if (! f.isDirectory()) f = File::getSpecialLocation (File::userDocumentsDirectory); f = f.getChildFile ("Twinlane Video").getChildFile (sub); f.createDirectory(); return f; }
 
 // ---------------------------------------------------------------- the project
@@ -34,7 +34,7 @@ juce::Image VideoProcessor::thumb (const String& f) const { const auto i = thumb
 void VideoProcessor::need() // the sounds and small pictures of clips that have none yet
 {
     juce::WeakReference<VideoProcessor> me (this); std::set<String> used; for (auto& t : now->tracks) for (auto& c : t.clips) if (c.file.isNotEmpty()) used.insert (c.file); for (auto& u : past) if (past.size() < 60) for (auto& t : u->tracks) for (auto& c : t.clips) if (c.file.isNotEmpty()) used.insert (c.file); for (auto i = sounds.begin(); i != sounds.end();) if (! used.count (i->first)) { asked.erase (i->first); i = sounds.erase (i); } else ++i;
-    for (auto& t : now->tracks) for (auto& c : t.clips) if (c.file.isNotEmpty() && File::isAbsolutePath (c.file) && asked.insert (c.file).second)
+    for (auto& t : now->tracks) for (auto& c : t.clips) if (c.kind != kCamera && c.file.isNotEmpty() && File::isAbsolutePath (c.file) && asked.insert (c.file).second)
         work ([me, f = c.file, kind = c.kind] { SoundPtr s; juce::Image pic; if (kind != kPicture) s = loadSound (File (f)); FramePtr q; if (kind == kPicture) q = fromImage (juce::ImageFileFormat::loadFrom (File (f))); if (kind == kVideo) { String e; if (auto r = openVideo (File (f), e)) q = r->at (std::min (1.0, r->info.seconds * 0.2), 90); } if (q) { while (q->h > 180) q = q->half(); pic = toImage (*q); }
             juce::MessageManager::callAsync ([me, f, s, pic] { if (! me) return; --me->waiting; me->sounds[f] = s; if (pic.isValid()) me->thumbs[f] = pic; me->swapMix(); ++me->version; }); });
 }
@@ -52,9 +52,9 @@ void VideoProcessor::import (const juce::StringArray& files, double beat, int tr
             }); });
     }
 }
-void VideoProcessor::addRecording (const File& f, double beat)
+void VideoProcessor::addRecording (const File& f, double beat, const String& layer)
 {
-    juce::WeakReference<VideoProcessor> me (this); work ([me, f, beat] { const auto i = probe (f); juce::MessageManager::callAsync ([me, f, i, beat] { if (! me) return; --me->waiting; if (! i.video) { me->say ("The recording could not be opened: " + i.error); return; } int id = 0; me->edit ([&] (Project& p) { auto c = makeClip (p, kVideo, beat, 16); c.name = f.getFileNameWithoutExtension(); c.file = f.getFullPathName(); c.media = i.seconds; c.len = std::max (0.25, p.beatAt (p.secAt (beat) + i.seconds) - beat); if (! me->alone) c.v[pSound] = 0; id = c.id; p.add (p.freeTrack (c.start, c.end(), "Screen"), c); }); me->ui.clip = id; ++me->version; me->say ("Recorded. It is on the Screen layer, and in " + f.getParentDirectory().getFullPathName()); }); });
+    juce::WeakReference<VideoProcessor> me (this); work ([me, f, beat, layer] { const auto i = probe (f); juce::MessageManager::callAsync ([me, f, i, beat, layer] { if (! me) return; --me->waiting; if (! i.video) { me->say ("The recording could not be opened: " + i.error); return; } int id = 0; me->edit ([&] (Project& p) { auto c = makeClip (p, kVideo, beat, 16); c.name = f.getFileNameWithoutExtension(); c.file = f.getFullPathName(); c.media = i.seconds; c.len = std::max (0.25, p.beatAt (p.secAt (beat) + i.seconds) - beat); if (! me->alone) c.v[pSound] = 0; id = c.id; p.add (p.freeTrack (c.start, c.end(), layer), c); }); me->ui.clip = id; ++me->version; me->say ("Recorded. It is on the " + layer + " layer, and in " + f.getParentDirectory().getFullPathName()); }); });
 }
 
 // ---------------------------------------------------------------- time
@@ -94,7 +94,7 @@ void VideoProcessor::timerCallback()
     if (isPlaying && juce::Time::getMillisecondCounterHiRes() - stamp > 600) isPlaying = false; // the host stopped asking for sound
     if (capture == running && capTake) { const double b = beat(); if (b > capSeen + 0.001) { capSeen = b; const auto l = live(); SynthTake::Knobs k; k.beat = b; k.v.fill (0); k.v[0] = l.fade; for (size_t i = 0; i < 8; ++i) k.v[1 + i] = l.layer[i]; k.v[9] = l.hue; k.v[10] = l.sat; k.v[11] = l.synthWarp; k.v[12] = l.synthHue; if (capTake->knobs.empty() || capTake->knobs.back().v != k.v) capTake->knobs.push_back (k); for (int i = 0; i < 8; ++i) if (l.has[(size_t) i]) capTake->all.push_back ({ b, i + 1, l.synth[(size_t) i] }); } }
     if (capture == ended) finishCapture();
-    if (recorder && recorder->done) { const auto f = recorder->file; const auto e = recorder->error; recorder.reset(); mic.reset(); tapping = false; if (e.isNotEmpty()) say ("Recording stopped: " + e); else addRecording (f, recordFrom); }
+    if (recorder && recorder->done) { const auto f = recorder->file; const auto e = recorder->error, layer = recorder->layer; recorder.reset(); mic.reset(); tapping = false; if (e.isNotEmpty()) say ("Recording stopped: " + e); else addRecording (f, recordFrom, layer); }
 }
 
 // ---------------------------------------------------------------- keeping the host's song
@@ -114,19 +114,20 @@ void VideoProcessor::finishCapture()
         p.bpm = 60 / std::max (0.01, first); p.timing = keep.size() > 2 ? keep : std::vector<std::pair<double, double>>(); p.take = take; for (auto& t : p.tracks) t.clips.erase (std::remove_if (t.clips.begin(), t.clips.end(), [] (auto& c) { return c.guide; }), t.clips.end()); auto c = makeClip (p, kAudio, capBeat, capEnd - capBeat); c.guide = true; c.name = "The song"; c.file = f.getFullPathName(); c.media = secs; int t = -1; for (int i = 0; i < (int) p.tracks.size(); ++i) if (p.tracks[(size_t) i].name == "Song" && p.tracks[(size_t) i].clips.empty()) t = i; if (t < 0) { Track n; n.id = p.newId(); n.name = "Song"; p.tracks.push_back (n); t = (int) p.tracks.size() - 1; } p.add (t, c);
     }); say ("The song is captured, with its tempo and knobs. Export now has the sound"); capTake.reset();
 }
-bool VideoProcessor::startRecording (const Screen& s, int fps, bool computer, bool useMic, bool host)
+bool VideoProcessor::startRecording (ScreenRecorder::Source s, const String& layer, bool computer, bool useMic, bool host)
 {
     if (recorder) return false; std::vector<std::shared_ptr<SoundTap>> taps; if (computer) if (auto t = tapComputer()) { if (t->error.isNotEmpty()) say (t->error); else taps.push_back (t); } if (useMic) { mic = std::make_shared<Microphone>(); if (mic->error.isNotEmpty()) { say ("Microphone: " + mic->error); mic.reset(); } else taps.push_back (mic); } if (host && ! alone) { tapping = true; taps.push_back (hostTap); }
-    recordFrom = beat(); recorder = std::make_unique<ScreenRecorder> (s, fps, folder ("Recordings").getNonexistentChildFile ("Screen " + juce::Time::getCurrentTime().formatted ("%Y-%m-%d %H.%M.%S"), ".mp4", false), std::move (taps)); return true;
+    recordFrom = beat(); recorder = std::make_unique<ScreenRecorder> (std::move (s), 30, folder ("Recordings").getNonexistentChildFile (layer + " " + juce::Time::getCurrentTime().formatted ("%Y-%m-%d %H.%M.%S"), ".mp4", false), std::move (taps)); recorder->layer = layer; return true;
 }
+void VideoProcessor::setObs (bool on) { if (! on) { obs.reset(); return; } if (obs) return; obs = std::make_unique<ObsFeed> (*this); if (obs->error().isNotEmpty()) { say ("OBS: " + obs->error()); obs.reset(); } }
 void VideoProcessor::getStateInformation (juce::MemoryBlock& m)
 {
-    juce::MemoryOutputStream o (m, false); o.writeInt (0x31564c54); juce::GZIPCompressorOutputStream z (o, 6); juce::XmlElement x ("STATE"); for (auto* k : knobs) x.setAttribute (k->paramID, k->get()); x.setAttribute ("file", file.getFullPathName()); x.setAttribute ("w", ui.w); x.setAttribute ("h", ui.h); x.setAttribute ("tools", ui.tools); x.createNewChildElement ("P")->addTextElement (now->toXml()); z.writeString (x.toString());
+    juce::MemoryOutputStream o (m, false); o.writeInt (0x31564c54); juce::GZIPCompressorOutputStream z (o, 6); juce::XmlElement x ("STATE"); for (auto* k : knobs) x.setAttribute (k->paramID, k->get()); x.setAttribute ("file", file.getFullPathName()); x.setAttribute ("w", ui.w); x.setAttribute ("h", ui.h); x.setAttribute ("tools", ui.tools); x.setAttribute ("obs", obs != nullptr); x.createNewChildElement ("P")->addTextElement (now->toXml()); z.writeString (x.toString());
 }
 void VideoProcessor::setStateInformation (const void* d, int n)
 {
     juce::MemoryInputStream i (d, (size_t) std::max (0, n), false); if (i.readInt() != 0x31564c54) return; juce::GZIPDecompressorInputStream z (i); const auto x = juce::parseXML (z.readString()); if (! x) return; for (auto* k : knobs) if (x->hasAttribute (k->paramID)) *k = (float) x->getDoubleAttribute (k->paramID); Project p; auto* e = x->getChildByName ("P"); if (! e || ! Project::fromXml (e->getAllSubText(), p)) return;
-    auto go = [this, p = std::move (p), f = x->getStringAttribute ("file"), w = x->getIntAttribute ("w", 1180), h = x->getIntAttribute ("h", 760), t = x->getIntAttribute ("tools", 280)] () mutable { file = File::isAbsolutePath (f) ? File (f) : File(); ui.w = juce::jlimit (760, 4000, w); ui.h = juce::jlimit (480, 3000, h); ui.tools = juce::jlimit (150, 1500, t); set (std::move (p)); };
+    auto go = [this, p = std::move (p), f = x->getStringAttribute ("file"), w = x->getIntAttribute ("w", 1180), h = x->getIntAttribute ("h", 760), t = x->getIntAttribute ("tools", 280), ob = x->getBoolAttribute ("obs")] () mutable { setObs (ob); file = File::isAbsolutePath (f) ? File (f) : File(); ui.w = juce::jlimit (760, 4000, w); ui.h = juce::jlimit (480, 3000, h); ui.tools = juce::jlimit (150, 1500, t); set (std::move (p)); };
     if (juce::MessageManager::existsAndIsCurrentThread()) go(); else { juce::WeakReference<VideoProcessor> me (this); juce::MessageManager::callAsync ([me, go] () mutable { if (me) go(); }); }
 }
 } // namespace tv

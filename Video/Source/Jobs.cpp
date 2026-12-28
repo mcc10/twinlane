@@ -51,7 +51,7 @@ void Exporter::run()
             if (threadShouldExit()) { error = "Stopped"; break; } const auto until = (f + 1) * 48000 / set.fps; const int n = (int) (until - played); a.assign ((size_t) n, 0); b.assign ((size_t) n, 0);
             for (int i = 0; i < n; i += 128) { const int k = std::min (128, n - i); mix->add (p->beatAt (t0 + (double) (played + i) / 48000), p->beatAt (t0 + (double) (played + i + k) / 48000), a.data() + i, b.data() + i, k, 48000, true); } played = until;
             for (auto* v : { &a, &b }) for (auto& x : *v) x = juce::jlimit (-1.0f, 1.0f, x); ears.feed (a.data(), b.data(), n); if (set.sound && ! w->sound (a.data(), b.data(), n)) error = w->error;
-            const double beat = p->beatAt (t0 + (double) f / set.fps); Live live; recall (*p, beat, live); if (error.isEmpty() && ! w->picture (*r.render (*p, beat, set.w, set.h, ears.hear(), live))) error = w->error.isEmpty() ? String ("Writing stopped") : w->error; progress = (float) (f + 1) / (float) std::max<juce::int64> (1, frames);
+            const double beat = p->beatAt (t0 + (double) f / set.fps); Live live; live.cameras = false; recall (*p, beat, live); if (error.isEmpty() && ! w->picture (*r.render (*p, beat, set.w, set.h, ears.hear(), live))) error = w->error.isEmpty() ? String ("Writing stopped") : w->error; progress = (float) (f + 1) / (float) std::max<juce::int64> (1, frames);
         }
         if (error.isEmpty() && ! w->finish()) error = w->error.isEmpty() ? String ("The file could not be finished") : w->error;
     }
@@ -59,10 +59,10 @@ void Exporter::run()
 }
 
 // ---------------------------------------------------------------- recording the screen
-ScreenRecorder::ScreenRecorder (const Screen& s, int f, File out, std::vector<std::shared_ptr<SoundTap>> t) : juce::Thread ("screen recorder"), file (std::move (out)), screen (s), fps (f), taps (std::move (t)) { startThread (juce::Thread::Priority::high); }
+ScreenRecorder::ScreenRecorder (Source s, int f, File out, std::vector<std::shared_ptr<SoundTap>> t) : juce::Thread ("screen recorder"), file (std::move (out)), source (std::move (s)), fps (f), taps (std::move (t)) { startThread (juce::Thread::Priority::high); }
 void ScreenRecorder::run()
 {
-    ComThread com; auto g = ScreenGrabber::create (screen, fps, error); auto first = g ? g->grab() : nullptr; if (! first) { if (error.isEmpty()) error = "The screen could not be read"; done = true; return; } auto w = MovieWriter::create (file, first->w, first->h, fps, ! taps.empty(), 1.2, error); if (! w) { done = true; return; }
+    ComThread com; auto g = source (error); auto first = g ? g->grab() : nullptr; if (! first) { if (error.isEmpty()) error = "There is no picture to record"; done = true; return; } auto w = MovieWriter::create (file, first->w, first->h, fps, ! taps.empty(), 1.2, error); if (! w) { done = true; return; }
     for (auto& t : taps) { std::vector<float> a (48000 * 6), b (48000 * 6); t->take (a.data(), b.data(), (int) a.size()); } const double t0 = juce::Time::getMillisecondCounterHiRes(); juce::int64 frames = 0, sent = 0; begun = true; float a[480], b[480]; auto elapsed = [t0] { return (juce::Time::getMillisecondCounterHiRes() - t0) / 1000; };
     auto listen = [&] (juce::int64 until) { while (! taps.empty() && sent + 480 <= until && error.isEmpty()) { std::fill_n (a, 480, 0.0f); std::fill_n (b, 480, 0.0f); for (auto& t : taps) t->take (a, b, 480); for (int i = 0; i < 480; ++i) { a[i] = juce::jlimit (-1.0f, 1.0f, a[i]); b[i] = juce::jlimit (-1.0f, 1.0f, b[i]); } if (! w->sound (a, b, 480)) error = w->error; sent += 480; } };
     while (! threadShouldExit() && error.isEmpty())

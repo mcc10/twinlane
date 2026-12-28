@@ -1,6 +1,7 @@
 #pragma once
 #include "Jobs.h"
 #include "Link.h"
+#include "Obs.h"
 #include <juce_audio_processors/juce_audio_processors.h>
 #include <set>
 namespace tv
@@ -15,7 +16,7 @@ public:
     ProjectPtr project() const { const juce::SpinLock::ScopedLockType l (lock); return now; }
     void edit (const std::function<void (Project&)>&, bool step = true); // step false: part of the change before, for a drag
     void set (Project, bool keepUndo = false); void undo(); void redo(); bool canUndo() const { return ! past.empty(); } bool canRedo() const { return ! future.empty(); } int version = 0;
-    void import (const juce::StringArray& files, double beat, int track, std::function<void (int clip)> added = {}); void addRecording (const File&, double beat); // reads them in the background
+    void import (const juce::StringArray& files, double beat, int track, std::function<void (int clip)> added = {}); void addRecording (const File&, double beat, const String& layer); // reads them in the background
     SoundPtr sound (const String& file) const; juce::Image thumb (const String& file) const; bool busy() const { return waiting > 0; } String message; juce::uint32 messageAt = 0; void say (const String& s) { message = s; messageAt = juce::Time::getMillisecondCounter(); }
     std::shared_ptr<const Mix> mixNow() const { const juce::SpinLock::ScopedLockType l (lock); return mix; }
     // ---- time
@@ -23,7 +24,7 @@ public:
     Live live() const; Ears ears;
     // ---- keeping the host's song
     enum Capture { off, armed, running, ended }; std::atomic<int> capture { off }; bool startCapture(); void stopCapture(); double captured() const { return capSamples / std::max (1.0, rate); }
-    std::unique_ptr<Exporter> exporter; std::unique_ptr<ScreenRecorder> recorder; std::shared_ptr<SoundTap> hostTap; std::atomic<bool> tapping { false }; double recordFrom = 0; bool startRecording (const Screen&, int fps, bool computer, bool mic, bool host);
+    std::unique_ptr<Exporter> exporter; std::unique_ptr<ScreenRecorder> recorder; std::shared_ptr<SoundTap> hostTap; std::atomic<bool> tapping { false }; double recordFrom = 0; bool startRecording (ScreenRecorder::Source, const String& layer, bool computer, bool mic, bool host); std::unique_ptr<ObsFeed> obs; void setObs (bool);
     File file; bool dirty = false; static File folder (const char* sub);
     struct Ui { int clip = 0, param = pOpacity; double zoom = 14, from = 0; int top = 0, w = 1180, h = 760, tools = 280; bool snap = true; } ui;
 

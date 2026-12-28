@@ -42,7 +42,7 @@ std::unique_ptr<MovieWriter> MovieWriter::create (const File& f, int w, int h, i
     if (snd) { juce::WavAudioFormat wf; auto s = std::make_unique<juce::FileOutputStream> (o->wav); s->setPosition (0); s->truncate(); o->a.reset (wf.createWriterFor (s.get(), 48000, 2, 16, {}, 0)); if (o->a) s.release(); } return o;
 }
 std::vector<Screen> screens() { std::vector<Screen> v; int n = 0; for (auto& d : juce::Desktop::getInstance().getDisplays().displays) v.push_back ({ "Screen " + String (++n) + (d.isMain ? " (main)" : ""), (d.totalArea.toDouble() * d.scale).toNearestInt() }); return v; }
-struct PipeGrabber : ScreenGrabber { FILE* p = nullptr; int w = 0, h = 0; ~PipeGrabber() override { if (p) pclose (p); } std::shared_ptr<Frame> grab() override { auto f = std::make_shared<Frame> (w, h); return fread (f->px.data(), 1, f->px.size(), p) == f->px.size() ? f : nullptr; } };
+struct PipeGrabber : ScreenGrabber { FILE* p = nullptr; int w = 0, h = 0; ~PipeGrabber() override { if (p) pclose (p); } std::shared_ptr<const Frame> grab() override { auto f = std::make_shared<Frame> (w, h); return fread (f->px.data(), 1, f->px.size(), p) == f->px.size() ? f : nullptr; } };
 std::unique_ptr<ScreenGrabber> ScreenGrabber::create (const Screen& s, int fps, String& e)
 {
     auto g = std::make_unique<PipeGrabber>(); g->w = s.area.getWidth() & ~1; g->h = s.area.getHeight() & ~1; g->p = popen (("ffmpeg -v quiet -nostdin -f x11grab -framerate " + String (fps) + " -video_size " + String (g->w) + "x" + String (g->h) + " -i $DISPLAY+" + String (s.area.getX()) + "," + String (s.area.getY()) + " -f rawvideo -pix_fmt bgra - 2>/dev/null").toRawUTF8(), "r"); if (! g->p || ! g->grab()) { e = "The screen could not be read"; return nullptr; } return g;

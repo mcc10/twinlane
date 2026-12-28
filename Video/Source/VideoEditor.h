@@ -22,12 +22,19 @@ private:
     VideoProcessor& p; What what = nothing; int id = 0, key = 0, track = 0; bool first = true; Clip was; double grab = 0; std::array<juce::Rectangle<int>, 5> headBoxes (int t) const; // name, mute, solo, opacity, blend; the swatch is in blend
     juce::Rectangle<int> swatch (int t) const;
 };
+struct CameraPanel : juce::Component, juce::Timer // the phones on this network
+{
+    CameraPanel (std::function<void (String)> done, String only = {}); void paint (juce::Graphics&) override; void resized() override; void timerCallback() override; void join();
+    juce::SharedResourcePointer<Phones> phones; std::function<void (String)> ready; Phones::Known chosen; std::vector<Phones::Known> shown; std::vector<std::unique_ptr<Btn>> list; juce::TextEditor code, address; Btn go { "Connect" }, other { "Use its address" }; bool trying = false; String text, wrong;
+};
 struct Inspector : juce::Component
 {
     Inspector (VideoProcessor&, Painter&); void refresh(); void resized() override; void paint (juce::Graphics& g) override { g.fillAll (col::panel); }
 private:
     void build(); template <typename T> T* add (int h); void row (int param); void choice (const String& name, std::function<String (const Clip&)> value, std::function<void (juce::PopupMenu&, const Clip&)> fill); void colour (const String& name, juce::uint32 Clip::* which); void head (const String&); void note (const String&, bool wrong = false); void number (const String& name, float lo, float hi, float def, std::function<double (const Clip&)>, std::function<void (Project&, Clip&, float)>, std::function<String (float)>); void toggle (juce::PopupMenu&, const String& name, bool Clip::* which, const Clip&);
-    VideoProcessor& p; Painter& paintr; juce::Viewport port; juce::Component inner; std::vector<std::pair<std::unique_ptr<juce::Component>, int>> rows; std::vector<std::function<void (const Project&, const Clip*)>> updates; String built; juce::TextEditor* words = nullptr;
+    VideoProcessor& p; Painter& paintr; juce::Viewport port; juce::Component inner; std::vector<std::pair<std::unique_ptr<juce::Component>, int>> rows; std::vector<std::function<void (const Project&, const Clip*)>> updates; juce::SharedResourcePointer<Phones> phones; String built; juce::TextEditor* words = nullptr;
+public:
+    std::function<void (String id)> onRecordCamera, onPair;
 };
 struct Output : juce::Component // the picture over a whole screen
 {
@@ -36,9 +43,9 @@ struct Output : juce::Component // the picture over a whole screen
 class VideoEditor : public juce::AudioProcessorEditor, public juce::FileDragAndDropTarget, private juce::Timer
 {
 public:
-    VideoEditor (VideoProcessor&); ~VideoEditor() override; void resized() override; void paint (juce::Graphics&) override; bool keyPressed (const juce::KeyPress&) override; bool isInterestedInFileDrag (const juce::StringArray&) override { return true; } void filesDropped (const juce::StringArray&, int, int) override; void mouseDown (const juce::MouseEvent&) override; void mouseDrag (const juce::MouseEvent&) override; void mouseMove (const juce::MouseEvent&) override; Painter painter;
+    VideoEditor (VideoProcessor&); ~VideoEditor() override; void resized() override; void paint (juce::Graphics&) override; bool keyPressed (const juce::KeyPress&) override; bool isInterestedInFileDrag (const juce::StringArray&) override { return true; } void filesDropped (const juce::StringArray&, int, int) override; void mouseDown (const juce::MouseEvent&) override; void mouseDrag (const juce::MouseEvent&) override; void mouseMove (const juce::MouseEvent&) override; Painter painter; std::function<void()> testCamera() { return [this] { cameraPanel(); }; }
 private:
-    void timerCallback() override; void fileMenu(); void addClip (Kind, double beat, int track); void chooseFiles (double beat, int track, bool sound); void recordMenu(); void exportMenu(); void exportTo (double quality); void open (const File&); void save (bool as); void fullScreen (int display); void screenMenu(); void sure (std::function<void()>);
-    VideoProcessor& p; Look look; Btn fileB { "File" }, undoB { "Undo" }, redoB { "Redo" }, startB { "|<" }, playB { "Play", col::play }, loopB { "Loop" }, videoB { "+ Video" }, textB { "+ Text" }, synthB { "+ Synth" }, colourB { "+ Colour" }, soundB { "+ Sound" }, recB { "Record screen", col::rec }, capB { "Capture song", col::rec }, exportB { "Export" }, fullB { "Full screen" }, snapB { "Snap" }; Stage stage; Timeline line; Inspector inspector; std::unique_ptr<Output> output; std::unique_ptr<juce::FileChooser> chooser; int seen = -1, last = 0; String status, shownStatus; bool bad = false; bool sizing = false; juce::Rectangle<int> statusBox, timeBox; File exported; bool recComputer = true, recMic = false, recHost = true; juce::TooltipWindow tips { this, 600 };
+    void timerCallback() override; void fileMenu(); void addClip (Kind, double beat, int track); void chooseFiles (double beat, int track, bool sound); void recordMenu(); void soundMenu (juce::PopupMenu&, std::function<void()> again); void record (ScreenRecorder::Source, const String& layer); void cameraPanel(); void addCamera (const String& id); void obsMenu(); void exportMenu(); void exportTo (double quality); void open (const File&); void save (bool as); void fullScreen (int display); void screenMenu(); void sure (std::function<void()>);
+    VideoProcessor& p; Look look; Btn fileB { "File" }, undoB { "Undo" }, redoB { "Redo" }, startB { "|<" }, playB { "Play", col::play }, loopB { "Loop" }, videoB { "+ Video" }, textB { "+ Text" }, synthB { "+ Synth" }, colourB { "+ Colour" }, soundB { "+ Sound" }, cameraB { "+ Camera" }, obsB { "OBS", col::play }, recB { "Record screen", col::rec }, capB { "Capture song", col::rec }, exportB { "Export" }, fullB { "Full screen" }, snapB { "Snap" }; Stage stage; Timeline line; Inspector inspector; std::unique_ptr<Output> output; juce::SharedResourcePointer<Phones> phones; std::unique_ptr<juce::FileChooser> chooser; int seen = -1, last = 0; String status, shownStatus; bool bad = false; bool sizing = false; juce::Rectangle<int> statusBox, timeBox; File exported; bool recComputer = true, recMic = false, recHost = true; juce::TooltipWindow tips { this, 600 };
 };
 } // namespace tv

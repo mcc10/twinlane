@@ -20,9 +20,9 @@ private:
 class ScreenRecorder : private juce::Thread
 {
 public:
-    ScreenRecorder (const Screen&, int fps, File, std::vector<std::shared_ptr<SoundTap>>); ~ScreenRecorder() override { stopThread (20000); } void stop() { signalThreadShouldExit(); } bool running() const { return isThreadRunning(); } std::atomic<double> seconds { 0 }; std::atomic<bool> done { false }, begun { false }; String error; const File file;
+    using Source = std::function<std::unique_ptr<ScreenGrabber> (String& error)>; ScreenRecorder (Source, int fps, File, std::vector<std::shared_ptr<SoundTap>>); ~ScreenRecorder() override { stopThread (20000); } void stop() { signalThreadShouldExit(); } bool running() const { return isThreadRunning(); } std::atomic<double> seconds { 0 }; std::atomic<bool> done { false }, begun { false }; String error; const File file; String layer { "Screen" };
 private:
-    void run() override; Screen screen; int fps; std::vector<std::shared_ptr<SoundTap>> taps;
+    void run() override; Source source; int fps; std::vector<std::shared_ptr<SoundTap>> taps;
 };
 struct Microphone : SoundTap, juce::AudioIODeviceCallback // make and delete it on the message thread
 {

@@ -128,6 +128,7 @@ FramePtr Renderer::source (const Project& p, const Clip& c, double beat, int w, 
 {
     if (c.kind == kVideo) { const double t = p.source (c, beat); if (t < 0) return nullptr; const auto s = open (c); return s->reader ? s->reader->at (t, h) : nullptr; }
     if (c.kind == kPicture) { { const std::lock_guard<std::mutex> l (lock); if (const auto i = pictures.find (c.file); i != pictures.end()) return i->second; } FramePtr f = File::isAbsolutePath (c.file) ? fromImage (juce::ImageFileFormat::loadFrom (File (c.file))) : nullptr; const std::lock_guard<std::mutex> l (lock); return pictures[c.file] = f; }
+    if (c.kind == kCamera) return live.cameras ? phones->picture (c.file) : nullptr;
     if (c.kind == kText) return text (c, beat, w, h); if (c.kind == kColour) { auto f = std::make_shared<Frame> (w, h); const juce::uint8 q[4] = { (juce::uint8) c.colour, (juce::uint8) (c.colour >> 8), (juce::uint8) (c.colour >> 16), 255 }; for (size_t i = 0; i < f->px.size(); i += 4) std::memcpy (&f->px[i], q, 4); return f; }
     if (c.kind == kSynth)
     {
