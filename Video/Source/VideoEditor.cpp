@@ -250,7 +250,7 @@ void CameraPanel::paint (Graphics& g)
 }
 void VideoEditor::exportMenu()
 {
-    const auto q = p.project(); PopupMenu m; m.addSectionHeader (String (q->w) + " x " + String (q->h) + ", " + String (q->fps) + " pictures a second"); m.addItem ("Video, good quality...", q->end() > 0, false, [this] { exportTo (1); }); m.addItem ("Video, best quality (twice as big)...", q->end() > 0, false, [this] { exportTo (2.2); }); m.addSeparator(); m.addItem ("This picture (PNG)...", [this]
+    const auto q = p.project(); PopupMenu m; m.addSectionHeader (String (q->w) + " x " + String (q->h) + ", " + String (q->fps) + " pictures a second"); m.addItem ("Video, good quality...", q->end() > 0, false, [this] { exportTo (1); }); m.addItem ("Video, best quality (a bigger file)...", q->end() > 0, false, [this] { exportTo (2.2); }); m.addSeparator(); m.addItem ("This picture (PNG)...", [this]
     {
         chooser = std::make_unique<juce::FileChooser> ("Save the picture", VideoProcessor::folder ("Exports").getChildFile ("Picture.png"), "*.png"); chooser->launchAsync (juce::FileBrowserComponent::saveMode | juce::FileBrowserComponent::canSelectFiles | juce::FileBrowserComponent::warnAboutOverwriting, [this] (auto& x) { auto f = x.getResult(); if (f == File()) return; f = f.withFileExtension ("png"); const auto pr = p.project(); Renderer r; const auto i = toImage (*r.render (*pr, p.beat(), pr->w, pr->h, p.ears.hear(), p.live())); f.deleteFile(); juce::FileOutputStream o (f); if (o.openedOk() && juce::PNGImageFormat().writeImageToStream (i, o)) { exported = f; p.say ("Saved " + f.getFileName() + ". Click here to see it in its folder"); } else p.say ("It could not be saved there"); });
     });
