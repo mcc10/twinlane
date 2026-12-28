@@ -62,6 +62,11 @@ def web(p):
     try: r = urllib.request.urlopen("http://127.0.0.1:47801" + p, timeout=10); return r.status, r.read(60000)
     except urllib.error.HTTPError as e: return e.code, b""
 right(web(f"/obs?code={code}")[0] == 200, "the page for OBS opens"); right(web("/obs?code=1")[0] == 403, "but not without the code"); x = web(f"/video?code={code}")[1]; right(x.count(b"--twinlane") >= 1 and b"\xff\xd8" in x, "and has pictures"); s.close()
+s, _ = join(code); pictures = 0
+for i in range(24): # one connection has to live through all of it
+    s.sendall([b"HEIGHT 720\n", b"LENS 0\n", b"HEIGHT 1080\n", b"LENS 1\n"][i % 4]); t0 = time.time()
+    while time.time() - t0 < 2.5: pictures += part(s)[0] == b"TLJF"
+right(pictures > 60, f"24 changes on one connection, {pictures} pictures"); s.close()
 s, _ = join(code); s.sendall(f"HEIGHT 720\nLENS {st['lens']}\n".encode()); s.close(); time.sleep(2); subprocess.run(["timeout", "40", "google-chrome", "--headless=new", "--no-sandbox", "--disable-gpu", "--window-size=640,360", "--timeout=6000", "--screenshot=obs.png", f"http://127.0.0.1:47801/obs?code={code}"], capture_output=True)
 adb("shell", "input", "keyevent", "HOME"); gone = False
 for _ in range(15):
