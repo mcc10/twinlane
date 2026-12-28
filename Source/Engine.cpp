@@ -349,9 +349,10 @@ void Engine::ownSignals()
         zero += lines / inc; if (zero >= CodeSource::kBlock) return; o.last = -1; // the next pattern begins in this block
     }
 }
+void Engine::fireSignal (int id, float v) { const auto s = sigFifo.write (1); if (s.blockSize1 > 0) sigBuf[(size_t) s.startIndex1] = { id, v }; }
 void Engine::runCode()
 {
-    ownSignals();
+    ownSignals(); { const auto r = sigFifo.read (sigFifo.getNumReady()); r.forEach ([&] (int i) { Signals::all().fire (sigBuf[(size_t) i].first, 0, 0, sigBuf[(size_t) i].second, nullptr); }); }
     std::swap (codeIn, codeWas); codeIn.clear(); std::swap (codeLive, codeLiveWas); codeLive.clear();
     const float* in[kCodeChannels * 2] {}; float* out[kCodeChannels * 2] {};
     for (int t = 0; t < kTracks; ++t)
@@ -1318,6 +1319,7 @@ void Engine::gather (int t, int n, double endsAt)
         }
         say (ne);
     }
+    for (int k = 0; k < ts.numEvents; ++k) if (const auto& e = ts.events[(size_t) k]; e.type == 0 || e.type == 3) strikes[(size_t) t] = ((strikes[(size_t) t] >> 16) + 1) << 16 | (juce::uint32) (e.note & 127) << 8 | (juce::uint32) juce::jlimit (0, 127, e.vol);
     if (code) for (int i = 0; i < (int) song->layout.size() && own.taken > 0; ++i) if (song->layout[(size_t) i] == t && (own.hit[(size_t) i] >= 0 || own.note[(size_t) i] >= 0)) for (int k = 0; k < ts.numEvents; ++k) if (const auto& e = ts.events[(size_t) k]; e.type == 0 || e.type == 3) { const int at = std::min (CodeSource::kBlock - 1, codePos + e.offset); Signals::all().fire (own.note[(size_t) i], CodeSource::kBlock, at, (float) e.note, nullptr); Signals::all().fire (own.hit[(size_t) i], CodeSource::kBlock, at, e.vol / 127.0f, nullptr); }
     for (int id = 0; code && id < PatternRack::kPats; ++id) if (const auto& how = patterns->set[(size_t) id]; how.wanted && how.bangFrom == t && how.to != t) for (int i = 0; i < ts.numEvents; ++i) if (const auto& e = ts.events[(size_t) i]; e.type == 0) { bool made = false; for (int k = 0; k < numLive; ++k) made |= e.col < 0 && live_[(size_t) k].made && live_[(size_t) k].note == e.note && live_[(size_t) k].offset == e.offset; if (! made) patterns->noteBang (id, std::min (CodeSource::kBlock - 1, codePos + e.offset)); } // a note here is a bang for that pattern, unless a pattern played it: two could set each other off for ever
 }

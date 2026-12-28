@@ -17,7 +17,7 @@ SoundPtr loadSound (const File&); SoundPtr soundOfVideo (const File&); // the se
 class MovieWriter // H.264 and AAC in an MP4 file. Sound is 48000 a second, stereo
 {
 public:
-    virtual ~MovieWriter() = default; virtual bool picture (const Frame&) = 0; virtual bool sound (const float* l, const float* r, int n) = 0; virtual bool finish() = 0; String error;
+    virtual ~MovieWriter() = default; virtual bool picture (const Frame&) = 0; virtual bool sound (const float* l, const float* r, int n) = 0; virtual bool finish() = 0; String error; int most = 0; /* pictures that waited for the encoder at once */ static bool& patient() { static bool b = true; return b; } // false, for a test: never waits for the encoder
     static std::unique_ptr<MovieWriter> create (const File&, int w, int h, int fps, bool withSound, double quality, String& error); // quality: 1 is good, 2 is better
 };
 

@@ -203,9 +203,12 @@ void Processor::prepareTakes()
     engine.ensureTakes (armed * 3, (int) std::min (frames, rate() * 300));
 }
 
+void Processor::letBlender (bool b) { settings().setValue ("blender", b); bridge.reset(); if (b) bridge = std::make_unique<Bridge> (*this); }
+juce::String Processor::oscTo() { return settings().getValue ("oscTo", "127.0.0.1:" + juce::String (OscBridge::kSend)); }
+void Processor::letOsc (bool b) { settings().setValue ("osc", b); osc.reset(); if (b) osc = std::make_unique<OscBridge> (*this, oscTo()); }
 Processor::~Processor()
 {
-    stopTimer(); roomNow = nullptr; { const juce::ScopedLock sl (getCallbackLock()); } room.reset(); offlineShelf() = nullptr; plugins.closeAll(); if (plugins.vst) { runningMark().deleteFile(); recoveryFile().deleteFile(); } plugged.reset(); if (auto* d = boardsOn ? devices() : nullptr) for (auto& b : boards) if (b.id.isNotEmpty()) d->removeMidiInputDeviceCallback (b.id, &b);
+    bridge.reset(); osc.reset(); stopTimer(); roomNow = nullptr; { const juce::ScopedLock sl (getCallbackLock()); } room.reset(); offlineShelf() = nullptr; plugins.closeAll(); if (plugins.vst) { runningMark().deleteFile(); recoveryFile().deleteFile(); } plugged.reset(); if (auto* d = boardsOn ? devices() : nullptr) for (auto& b : boards) if (b.id.isNotEmpty()) d->removeMidiInputDeviceCallback (b.id, &b);
     code.shutdown();
 }
 // Each keyboard is heard on its own, so that two of them can play different tracks at once.
@@ -263,7 +266,7 @@ void Processor::claimKeyboard (const juce::String& name, int t, int inst, bool h
 void Processor::configureStandalone()
 {
    #if JucePlugin_Build_Standalone
-    if (wrapperType != wrapperType_Standalone) return;
+    if (wrapperType != wrapperType_Standalone) return; if (! bridge && settings().getBoolValue ("blender", false)) letBlender (true); if (! osc && settings().getBoolValue ("osc", false)) letOsc (true);
     if (auto* h = juce::StandalonePluginHolder::getInstance())
     {
         // JUCE mutes the input of standalone apps by default, which would record silence.

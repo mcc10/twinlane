@@ -1,4 +1,5 @@
 #pragma once
+#include "Bridge.h"
 #include <juce_audio_utils/juce_audio_utils.h>
 #include "Code.h"
 #include "Patch.h"
@@ -39,6 +40,7 @@ public:
     const tl::Pattern& pattern() const { return *model.patterns[(size_t) patternIndex()]; }
 
     // ---- transport, controls ----
+    std::unique_ptr<Bridge> bridge; void letBlender (bool); std::unique_ptr<OscBridge> osc; void letOsc (bool); static juce::String oscTo(); // the link to Blender, off unless switched on
     void togglePlay (double fromLine = 0); void toStart(); void goTo (int place, double line); /* a place in the song. What plays goes on from there */ VideoRoom& video(); VideoRoom* videoIfAny() const { return room.get(); } /* video: opens the video editor when it is not there yet */ void stopSong(); static bool clipsReset(); static void setClipsReset (bool); bool terminalOff = false; void setTerminalOff (bool); void cueCode(); bool stepped (int track, int clip) const; double cued[tl::kTracks] {}; juce::uint32 cuedEpoch = 0; enum StopMode { stopGrid, stopCodeOnly, stopBoth }; static int stopMode(); static void setStopMode (int); void spaceBar (double fromLine); void setHushed (bool); void applyHush() { code.hush (hushed, hushed || terminalOff); } bool hushed = false; // stopMode: what Space stops. hushed: Space silenced the code while the grid goes on
     void setRecording (bool);
     void setArmed (int track, bool);

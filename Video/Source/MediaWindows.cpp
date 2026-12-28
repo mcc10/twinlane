@@ -114,7 +114,17 @@ struct WinWriter : MovieWriter
         return send (vs, [&] (BYTE* d) // to NV12, by the BT.709 rules
         {
             pool->each ((h + 31) / 32, [&] (int band) { for (int y = band * 32; y < std::min (h, band * 32 + 32); ++y) { const auto* s = f.row (y); auto* o = d + (size_t) y * (size_t) w; for (int x = 0; x < w; ++x, s += 4) o[x] = (BYTE) (16 + ((s[2] * 11966 + s[1] * 40254 + s[0] * 4064 + 32768) >> 16)); if (y & 1) continue; const auto *p = f.row (y), *q = f.row (y + 1); auto* c = d + (size_t) w * (size_t) h + (size_t) (y / 2) * (size_t) w; for (int x = 0; x < w; x += 2, p += 8, q += 8) { const int B = p[0] + p[4] + q[0] + q[4], G = p[1] + p[5] + q[1] + q[5], R = p[2] + p[6] + q[2] + q[6]; c[x] = (BYTE) (128 + ((-6596 * R - 22189 * G + 28784 * B + 131072) >> 18)); c[x + 1] = (BYTE) (128 + ((28784 * R - 26145 * G - 2639 * B + 131072) >> 18)); } } });
-        }, (DWORD) (w * h * 3 / 2), (double) n / fps, (double) (n + 1) / fps);
+        }, (DWORD) (w * h * 3 / 2), (double) n / fps, (double) (n + 1) / fps) && breathe();
+    }
+    // Windows takes pictures much faster than it encodes them, and keeps all that wait in memory: 3 MB each at 1080p. A long film would fill the computer's memory, so here we wait for it.
+    bool breathe()
+    {
+        const auto room = (juce::int64) juce::jlimit (12.0, 240.0, 3.0e8 / (w * (double) h * 1.5)); juce::int64 before = -1; double since = 0;
+        for (;;)
+        {
+            MF_SINK_WRITER_STATISTICS s {}; s.cb = sizeof s; if (FAILED (k->GetStatistics (vs, &s))) return true; const auto wait = (juce::int64) s.qwNumSamplesReceived - (juce::int64) s.qwNumSamplesEncoded; most = std::max (most, (int) wait); if (! patient() || wait <= room) return true;
+            const double now = juce::Time::getMillisecondCounterHiRes(); if (const auto done = (juce::int64) s.qwNumSamplesEncoded; done != before) { before = done; since = now; } else if (now - since > 4000) return true; juce::Thread::sleep (2); // an encoder that wants to see more first gets more
+        }
     }
     bool pushSound (size_t n) { const auto at = samples; samples += (juce::int64) n; const bool ok = send (as, [&] (BYTE* d) { std::memcpy (d, held.data(), n * 4); }, (DWORD) (n * 4), (double) at / 48000, (double) samples / 48000); held.erase (held.begin(), held.begin() + (std::ptrdiff_t) n * 2); return ok; }
     bool sound (const float* l, const float* r, int n) override { if (! snd) return true; for (int i = 0; i < n; ++i) for (const float* c : { l, r }) held.push_back ((juce::int16) juce::roundToInt (juce::jlimit (-1.0f, 1.0f, c[i]) * 32767)); while (held.size() >= 2048) if (! pushSound (1024)) return false; return true; }

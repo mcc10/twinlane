@@ -118,7 +118,7 @@ public:
     // Commands (any thread)
     std::array<std::atomic<juce::uint8>, kMaxInst * 128> sliceLit {}; // goes up each time a slice is played, by instrument and slice
     void play (double fromLine = 0) { startLine = fromLine; command = 1; }
-    void stop() { command = 2; }
+    void stop() { command = 2; } void fireSignal (int id, float value); /* from another program: any thread but the audio one, one at a time */
     void panic() { panicFlag = true; }
 
     std::atomic<bool> playing { false }, recording { false }, songMode { false }, quantise { true }, metronome { false };
@@ -152,7 +152,7 @@ public:
     // Read-outs for the interface
     std::atomic<double> masterLine { 0 }, linesPerSample { 0 }, songLine { 0 }; std::atomic<TrackTap*> trackTap { nullptr }; // songLine: from the start of the song, also when a pattern goes round: then it is the first place of that pattern in the song
     std::array<std::atomic<double>, kTracks> trackLine {}, trackBpm {}, twinLine {};
-    std::array<std::atomic<float>, kTracks> level {};
+    std::array<std::atomic<float>, kTracks> level {}; std::array<std::atomic<juce::uint32>, kTracks> strikes {}; /* how many notes and pads it has played (16 bits), the last one and how hard (8 each) */
     std::array<std::atomic<float>, kGroups> groupLevel {};
     std::atomic<float> masterLevel { 0 }, inputLevel { 0 }; std::array<std::atomic<float>, kCodeChannels> gridLevel {}, codeLevel {}; /* of a channel's level, what comes from its notes and audio and what from its code */ std::array<std::atomic<float>, 2> masterPeak {};
     // The last second or so of the master channel, for the scopes. One writer, any number of readers.
@@ -293,7 +293,7 @@ private:
     void renderGuitar (int t, const PatternTrack&, float* l, float* r, int at, int n, double line, double linc, float lean); void synthKnobs (int t, const PatternTrack&, const SynthPlan&, int inst, double line, SynthKnobs&);
   
 
-    juce::AbstractFifo noteFifo { 4096 }, ccFifo { 512 };
+    juce::AbstractFifo noteFifo { 4096 }, ccFifo { 512 }, sigFifo { 256 }; std::array<std::pair<int, float>, 256> sigBuf;
     std::array<NoteEvent, 4096> noteBuf; void say (const NoteEvent&); std::array<CcEvent, 512> ccBuf;
 };
 

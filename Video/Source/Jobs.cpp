@@ -41,8 +41,11 @@ void recall (const Project& p, double beat, Live& l)
 }
 
 // ---------------------------------------------------------------- export
-Exporter::Exporter (ProjectPtr q, std::shared_ptr<const Mix> m, ExportSettings s) : juce::Thread ("video export"), set (std::move (s)), p (std::move (q)), mix (std::move (m)) { startThread (juce::Thread::Priority::low); }
-void Exporter::run()
+Exporter::Exporter (ProjectPtr q, std::shared_ptr<const Mix> m, ExportSettings s) : juce::Thread ("video export", 8 << 20), set (std::move (s)), p (std::move (q)), mix (std::move (m)) { startThread (juce::Thread::Priority::low); }
+// A film that does not fit in memory ends with a message, and not with the whole program.
+template <typename F> static void safely (String& error, F&& f) { try { f(); } catch (const std::bad_alloc&) { error = "The computer ran out of memory"; } catch (const std::exception& e) { error = String ("It stopped: ") + e.what(); } }
+void Exporter::run() { safely (error, [this] { make(); }); if (! done) { set.file.getSiblingFile (set.file.getFileNameWithoutExtension() + " (unfinished).mp4").deleteFile(); done = true; } }
+void Exporter::make()
 {
     ComThread com; const double t0 = p->secAt (set.from), t1 = p->secAt (set.to); const auto frames = (juce::int64) std::ceil ((t1 - t0) * set.fps - 1.0e-6); auto part = set.file.getSiblingFile (set.file.getFileNameWithoutExtension() + " (unfinished).mp4");
     {
@@ -62,8 +65,9 @@ void Exporter::run()
 }
 
 // ---------------------------------------------------------------- recording the screen
-ScreenRecorder::ScreenRecorder (Source s, int f, File out, std::vector<std::shared_ptr<SoundTap>> t, std::shared_ptr<Together> to) : juce::Thread ("screen recorder"), file (std::move (out)), source (std::move (s)), fps (f), taps (std::move (t)), with (std::move (to)) { startThread (juce::Thread::Priority::high); }
-void ScreenRecorder::run()
+ScreenRecorder::ScreenRecorder (Source s, int f, File out, std::vector<std::shared_ptr<SoundTap>> t, std::shared_ptr<Together> to) : juce::Thread ("screen recorder", 8 << 20), file (std::move (out)), source (std::move (s)), fps (f), taps (std::move (t)), with (std::move (to)) { startThread (juce::Thread::Priority::high); }
+void ScreenRecorder::run() { safely (error, [this] { record(); }); if (! done) done = true; }
+void ScreenRecorder::record()
 {
     struct Ready { std::shared_ptr<Together> t; void now() { if (auto x = std::exchange (t, nullptr)) --x->waiting; } ~Ready() { now(); } } ready { with }; ComThread com; auto g = source (error); auto first = g ? g->grab() : nullptr; if (! first) { if (error.isEmpty()) error = "There is no picture to record"; done = true; return; } auto w = MovieWriter::create (file, first->w, first->h, fps, ! taps.empty(), 1.2, error); if (! w) { done = true; return; }
     ready.now(); if (with) { for (int i = 0; i < 1500 && with->waiting > 0 && ! threadShouldExit(); ++i) wait (5); double none = -1; const double b2 = with->beat ? with->beat() : 0; if (with->from.compare_exchange_strong (none, b2)) with->t0 = juce::Time::getMillisecondCounterHiRes(); }
