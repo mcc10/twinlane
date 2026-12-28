@@ -530,7 +530,7 @@ The number after the name is what you get before anybody has set it. Try **Condu
 
 Twinlane fires some itself: `beat` (1 to 4), `bar`, `play`, `stop`, `tempo` (BPM), `ch3` for every note or pad on the third channel (its value is how hard, up to 1), `note3` for the same with the note's number, and `cc74` for that knob of your MIDI controller. So a trigger lane can fire code in all four languages at once. When the one that answers runs before the one that fires, or fires in SuperCollider, the answer is 64 samples late (1.3 ms), and always by the same amount.
 
-## Blender, Godot and ossia score
+## Blender, Godot, Processing and ossia score
 
 Off until you switch them on, both under **Windows**. They are links to programs you install yourself; Twinlane works the same without them.
 
@@ -542,7 +542,7 @@ Off until you switch them on, both under **Windows**. They are links to programs
 
 Blender's timeline then follows Twinlane, or Twinlane follows Blender's Play. Select an object, tick **Twinlane moves it**, and pick a channel: its notes or its loudness make the object grow, jump, move or turn. **Write keyframes** puts the notes of the whole song on the selected objects, so that the finished render is in time without Twinlane. For the sound of the render, export the song as WAV and add it in Blender. Only programs on your own computer can connect.
 
-**Godot, ossia score and anything else that takes OSC:** Windows > Godot, ossia score and OSC > **Send and take OSC**. For Godot there is a ready script in the same menu, tested with 4.4; its first lines show how to use it.
+**Godot, Processing, ossia score and anything else that takes OSC:** Windows > Godot, Processing and OSC > **Send and take OSC**. The same menu has a ready script for Godot (tested with 4.4) and a sketch for Processing (tested with 4.3, needs its oscP5 library); their first lines show how to use them. To send to several programs at once, choose **Send to** and give each a port of its own, with commas between.
 
 | Twinlane sends, to port 49318 | |
 |---|---|

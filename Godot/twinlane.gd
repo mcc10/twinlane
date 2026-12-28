@@ -1,6 +1,6 @@
 extends Node
 # Twinlane for Godot 4. What each channel of Twinlane plays arrives here as signals.
-# In Twinlane: Windows > Godot, ossia score and OSC > Send and take OSC.
+# In Twinlane: Windows > Godot, Processing and OSC > Send and take OSC.
 # In Godot: put this file in your project, then Project > Project Settings > Globals > Autoload, add it with the name Twinlane.
 # Then, in any script:
 #     func _ready():

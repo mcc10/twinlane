@@ -20,8 +20,8 @@ class OscBridge
 {
 public:
     static constexpr int kSend = 49318, kTake = 49319;
-    OscBridge (Processor&, const juce::String& to /* address:port */, int take = kTake); ~OscBridge(); // take: only programs on this computer can reach it
-    bool listening() const, sending() const; static bool saveScript (const juce::File&); // for Godot
+    OscBridge (Processor&, const juce::String& to /* address:port, or several with commas */, int take = kTake); ~OscBridge(); // take: only programs on this computer can reach it
+    bool listening() const, sending() const; static bool saveScript (const juce::File&), saveSketch (const juce::File&); // for Godot, for Processing
 private:
     struct Inside; std::unique_ptr<Inside> in;
 };

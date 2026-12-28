@@ -79,10 +79,10 @@ bool Bridge::saveAddOn (const juce::File& f) { return f.replaceWithData (BinaryD
 
 struct OscBridge::Inside : juce::Timer, juce::OSCReceiver::Listener<juce::OSCReceiver::MessageLoopCallback>
 {
-    Processor& p; juce::OSCSender out; juce::DatagramSocket door { false }; juce::OSCReceiver in; bool hears = false, sends = false, played = false; double bpm = -1; juce::int64 beat = -1; int turn = 0; std::array<juce::uint32, kTracks> seen {}; std::array<String, kTracks> names; std::array<float, kTracks> was {}; std::vector<int> order;
+    Processor& p; std::vector<std::unique_ptr<juce::OSCSender>> out; juce::DatagramSocket door { false }; juce::OSCReceiver in; bool hears = false, sends = false, played = false; double bpm = -1; juce::int64 beat = -1; int turn = 0; std::array<juce::uint32, kTracks> seen {}; std::array<String, kTracks> names; std::array<float, kTracks> was {}; std::vector<int> order;
     Inside (Processor& q, const String& to, int take) : p (q)
     {
-        const auto host = to.upToLastOccurrenceOf (":", false, false).trim(); const int port = to.fromLastOccurrenceOf (":", false, false).getIntValue(); sends = port > 0 && port < 65536 && out.connect (host.isEmpty() ? "127.0.0.1" : host, port);
+        sends = true; for (auto& one : juce::StringArray::fromTokens (to, ",; ", {})) if (one.isNotEmpty()) { const auto host = one.upToLastOccurrenceOf (":", false, false); const int port = one.fromLastOccurrenceOf (":", false, false).getIntValue(); auto o = std::make_unique<juce::OSCSender>(); if (port > 0 && port < 65536 && o->connect (host.isEmpty() ? "127.0.0.1" : host, port)) out.push_back (std::move (o)); else sends = false; } sends &= ! out.empty();
         hears = door.bindToPort (take, "127.0.0.1") && in.connectToSocket (door); in.addListener (this); for (int t = 0; t < kTracks; ++t) seen[(size_t) t] = p.engine.strikes[(size_t) t]; startTimerHz (100);
     }
     ~Inside() override { stopTimer(); in.removeListener (this); in.disconnect(); door.shutdown(); }
@@ -95,7 +95,7 @@ struct OscBridge::Inside : juce::Timer, juce::OSCReceiver::Listener<juce::OSCRec
     void oscBundleReceived (const juce::OSCBundle& b) override { for (auto& e : b) if (e.isMessage()) oscMessageReceived (e.getMessage()); else oscBundleReceived (e.getBundle()); }
     void timerCallback() override
     {
-        const auto& s = p.song(); const bool all = turn % 100 == 0, slow = turn % 4 == 0; ++turn; auto say = [&] (const String& a, auto... v) { if (sends) out.send (juce::OSCMessage (juce::OSCAddressPattern ("/twinlane/" + a), v...)); };
+        const auto& s = p.song(); const bool all = turn % 100 == 0, slow = turn % 4 == 0; ++turn; auto say = [&] (const String& a, auto... v) { if (out.empty()) return; const juce::OSCMessage m (juce::OSCAddressPattern ("/twinlane/" + a), v...); for (auto& o : out) o->send (m); };
         const bool on = p.engine.playing; if (on != played || all) say ("playing", (int) on); if (on != played) beat = -1; played = on; if (s.bpm != bpm || all) say ("bpm", (float) (bpm = s.bpm));
         if (slow) { say ("seconds", (float) (p.engine.songLine * linesIn (p))); say ("level", p.engine.masterLevel.load()); }
         if (on) { double line = p.engine.songLine; for (int k : s.order) { const double n = s.patterns[(size_t) k]->lines; if (line < n) break; line -= n; } if (const auto b = (juce::int64) std::floor (line / std::max (1, s.lpb) + 1.0e-6); b != beat) { beat = b; if (b % 4 == 0) say ("bar", (int) (b / 4 + 1)); say ("beat", (int) (b % 4 + 1)); } }
@@ -111,3 +111,4 @@ OscBridge::OscBridge (Processor& p, const String& to, int take) : in (std::make_
 OscBridge::~OscBridge() = default;
 bool OscBridge::listening() const { return in->hears; } bool OscBridge::sending() const { return in->sends; }
 bool OscBridge::saveScript (const juce::File& f) { return f.replaceWithData (BinaryData::twinlane_gd, (size_t) BinaryData::twinlane_gdSize); }
+bool OscBridge::saveSketch (const juce::File& f) { return f.replaceWithData (BinaryData::Twinlane_pde, (size_t) BinaryData::Twinlane_pdeSize); }

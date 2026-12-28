@@ -26,7 +26,7 @@ if(NOT NOTES EQUAL 30)
   message(FATAL_ERROR "The Piano folder should hold 30 samples, and has ${NOTES}")
 endif()
 file(GLOB PATCHES CONFIGURE_DEPENDS ${CMAKE_CURRENT_SOURCE_DIR}/PureData/lib/*.pd ${CMAKE_CURRENT_SOURCE_DIR}/PureData/examples/*.pd ${CMAKE_CURRENT_SOURCE_DIR}/Csound/examples/*.csd ${CMAKE_CURRENT_SOURCE_DIR}/ChucK/examples/*.ck ${CMAKE_CURRENT_SOURCE_DIR}/ChucK/blocks/*.ck ${CMAKE_CURRENT_SOURCE_DIR}/Csound/blocks/*.orc)
-juce_add_binary_data(TwinlaneData SOURCES ${PATCHES} Csound/csound-manual.zip Csound/csound-sounds.zip PureData/pd-manual.zip ChucK/chuck-manual.zip Verovio/score-fonts.zip Languages.txt SuperCollider/twinlane.scd Blender/twinlane_blender.py Godot/twinlane.gd SuperCollider/TwinlaneRoute.sc SuperCollider/workstation.scd SuperCollider/library/library.zip SuperCollider/library/code.zip SuperCollider/library/plugins.zip SuperCollider/patches/scpatches.zip SuperCollider/patchbay/patchbay.zip SuperCollider/patches/tl_copy.scsyndef ${PIANO})
+juce_add_binary_data(TwinlaneData SOURCES ${PATCHES} Csound/csound-manual.zip Csound/csound-sounds.zip PureData/pd-manual.zip ChucK/chuck-manual.zip Verovio/score-fonts.zip Languages.txt SuperCollider/twinlane.scd Blender/twinlane_blender.py Godot/twinlane.gd Processing/Twinlane/Twinlane.pde SuperCollider/TwinlaneRoute.sc SuperCollider/workstation.scd SuperCollider/library/library.zip SuperCollider/library/code.zip SuperCollider/library/plugins.zip SuperCollider/patches/scpatches.zip SuperCollider/patchbay/patchbay.zip SuperCollider/patches/tl_copy.scsyndef ${PIANO})
 set_target_properties(TwinlaneData PROPERTIES POSITION_INDEPENDENT_CODE ON)
 
 # SuperCollider's language with its classes and help, made by SuperCollider/Language.cmake.

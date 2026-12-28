@@ -62,7 +62,7 @@ OBS then shows the finished picture, all layers and effects included, also when 
 
 ## Known limits
 
-- It records whole screens, not single windows. Screens larger than 2600 x 1700 are recorded at half size.
+- Screens larger than 2600 x 1700 are recorded at half size.
 - "What the computer plays" cannot be recorded while a program has the sound card to itself (Windows Audio Exclusive Mode).
 - Which videos open depends on Windows: MP4 and MOV with H.264, and WMV, always do. HEVC (many phones) needs Microsoft's HEVC Video Extensions.
 - Export is MP4 (H.264 and AAC). Changing a clip's speed changes the pitch of its sound.
