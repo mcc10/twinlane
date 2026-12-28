@@ -3,6 +3,15 @@
 // The colours of Twinlane. Blue is chosen or on, green is playing, red is recording or wrong.
 namespace col { const juce::Colour bg { 0xff17181a }, panel { 0xff222326 }, raised { 0xff383a3f }, line { 0xff494c53 }, text { 0xffeeeeee }, dim { 0xff9a9ca2 }, bar { 0xff313338 }, play { 0xff35c46a }, blue { 0xff4d8dff }, rec { 0xffff4b55 }; }
 inline juce::Font sans (float h, bool bold = false) { return juce::Font (juce::FontOptions (h, bold ? juce::Font::bold : juce::Font::plain)); }
+inline bool& plainWanted() { static bool b = true; return b; } // tests turn it off
+inline void plainDrawing (juce::Component& c) // Windows: pictures made by the processor did not reach the screen through Direct2D, so these windows are drawn without it
+{
+   #if JUCE_WINDOWS
+    if (auto* p = c.getPeer(); p != nullptr && plainWanted() && p->getCurrentRenderingEngine() != 0) { p->setCurrentRenderingEngine (0); c.repaint(); }
+   #else
+    juce::ignoreUnused (c);
+   #endif
+}
 struct Look : juce::LookAndFeel_V4
 {
     Look()

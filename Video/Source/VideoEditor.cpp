@@ -146,6 +146,7 @@ void VideoEditor::mouseDown (const MouseEvent& e) { sizing = std::abs (e.y - lin
 void VideoEditor::mouseDrag (const MouseEvent& e) { if (sizing) { p.ui.tools = getHeight() - 22 - e.y; resized(); } }
 void VideoEditor::timerCallback()
 {
+    plainDrawing (*this); if (output) plainDrawing (*output);
     const auto a = stage.area(); const auto q = p.project(); float hh = std::max (90.0f, std::min (a.getHeight(), 540.0f)); if (output) hh = std::min (720.0f, (float) output->getHeight()); const int h = ((int) hh / 2) * 2, w = std::max (16, juce::roundToInt ((float) h * (float) q->w / (float) q->h) & ~1); painter.w = w; painter.h = h; painter.version = p.version; if (const int n = painter.shown; n != last) { last = n; stage.repaint(); if (output) output->stage.repaint(); }
     if (p.playing()) line.follow(); if (seen != p.version) { seen = p.version; line.repaint(); } inspector.refresh(); auto on = [] (Btn& b, bool v) { if (b.getToggleState() != v) b.setToggleState (v, juce::dontSendNotification); }; on (playB, p.playing()); playB.setButtonText (p.playing() ? "Stop" : "Play"); on (loopB, p.loop); on (snapB, p.ui.snap); on (fullB, output != nullptr); on (obsB, p.obs != nullptr); undoB.setEnabled (p.canUndo()); redoB.setEnabled (p.canRedo());
     status = {}; bad = false; if (p.recorder) { const double s = p.recorder->seconds; recB.setButtonText ("Stop   " + String ((int) s / 60) + ":" + String ((int) s % 60).paddedLeft ('0', 2)); status = "Recording: " + p.recorder->layer; } else recB.setButtonText ("Record screen"); on (recB, p.recorder != nullptr);
