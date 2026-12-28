@@ -11,7 +11,7 @@ struct SampleView : juce::Component, juce::Timer, juce::ScrollBar::Listener
 {
     explicit SampleView (Processor& q) : p (q)
     {
-        for (auto* b : { &playB, &loopB, &trimB, &cutB, &copyB, &pasteB, &quietB, &inB, &outB, &normB, &levelB, &revB, &monoB, &rateB, &marksB, &smoothB, &sliceB, &sendB, &saveB, &snapB, &allB, &minusB, &plusB, &undoB, &redoB, &layerB }) addAndMakeVisible (b);
+        for (auto* b : { &playB, &loopB, &trimB, &cutB, &copyB, &pasteB, &quietB, &inB, &outB, &normB, &levelB, &revB, &monoB, &rateB, &marksB, &lfoB, &smoothB, &sliceB, &sendB, &saveB, &snapB, &allB, &minusB, &plusB, &undoB, &redoB, &layerB }) addAndMakeVisible (b);
         addAndMakeVisible (bar); bar.setAutoHide (false); bar.addListener (this); setWantsKeyboardFocus (true); snapB.setToggleState (snap, juce::dontSendNotification);
         playB.setTooltip ("Plays the selection, or from the cursor on. Space does the same"); loopB.setTooltip ("Plays the selection round and round while you listen here"); trimB.setTooltip ("Keeps only the selection"); cutB.setTooltip ("Takes the selection out. Delete takes it out without keeping a copy"); copyB.setTooltip ("Ctrl+C"); pasteB.setTooltip ("Puts the copied sound at the cursor, or in place of the selection. It works between slots and pads. Ctrl+V");
         quietB.setTooltip ("Silences the selection without changing the length"); inB.setTooltip ("Over the selection, or from the beginning to the cursor"); outB.setTooltip ("Over the selection, or from the cursor to the end"); normB.setTooltip ("As loud as it goes without clipping: the selection, or everything"); levelB.setTooltip ("Louder or softer: the selection, or everything"); revB.setTooltip ("Turns the selection, or everything, back to front");
