@@ -62,17 +62,18 @@ void Exporter::run()
 }
 
 // ---------------------------------------------------------------- recording the screen
-ScreenRecorder::ScreenRecorder (Source s, int f, File out, std::vector<std::shared_ptr<SoundTap>> t) : juce::Thread ("screen recorder"), file (std::move (out)), source (std::move (s)), fps (f), taps (std::move (t)) { startThread (juce::Thread::Priority::high); }
+ScreenRecorder::ScreenRecorder (Source s, int f, File out, std::vector<std::shared_ptr<SoundTap>> t, std::shared_ptr<Together> to) : juce::Thread ("screen recorder"), file (std::move (out)), source (std::move (s)), fps (f), taps (std::move (t)), with (std::move (to)) { startThread (juce::Thread::Priority::high); }
 void ScreenRecorder::run()
 {
-    ComThread com; auto g = source (error); auto first = g ? g->grab() : nullptr; if (! first) { if (error.isEmpty()) error = "There is no picture to record"; done = true; return; } auto w = MovieWriter::create (file, first->w, first->h, fps, ! taps.empty(), 1.2, error); if (! w) { done = true; return; }
+    struct Ready { std::shared_ptr<Together> t; void now() { if (auto x = std::exchange (t, nullptr)) --x->waiting; } ~Ready() { now(); } } ready { with }; ComThread com; auto g = source (error); auto first = g ? g->grab() : nullptr; if (! first) { if (error.isEmpty()) error = "There is no picture to record"; done = true; return; } auto w = MovieWriter::create (file, first->w, first->h, fps, ! taps.empty(), 1.2, error); if (! w) { done = true; return; }
+    ready.now(); if (with) { for (int i = 0; i < 1500 && with->waiting > 0 && ! threadShouldExit(); ++i) wait (5); double none = -1; const double b2 = with->beat ? with->beat() : 0; if (with->from.compare_exchange_strong (none, b2)) with->t0 = juce::Time::getMillisecondCounterHiRes(); }
     for (auto& t : taps) { std::vector<float> a (48000 * 6), b (48000 * 6); t->take (a.data(), b.data(), (int) a.size()); } const double t0 = juce::Time::getMillisecondCounterHiRes(); juce::int64 frames = 0, sent = 0; begun = true; float a[480], b[480]; auto elapsed = [t0] { return (juce::Time::getMillisecondCounterHiRes() - t0) / 1000; };
     auto listen = [&] (juce::int64 until) { while (! taps.empty() && sent + 480 <= until && error.isEmpty()) { std::fill_n (a, 480, 0.0f); std::fill_n (b, 480, 0.0f); for (auto& t : taps) t->take (a, b, 480); for (int i = 0; i < 480; ++i) { a[i] = juce::jlimit (-1.0f, 1.0f, a[i]); b[i] = juce::jlimit (-1.0f, 1.0f, b[i]); } if (! w->sound (a, b, 480)) error = w->error; sent += 480; } };
     while (! threadShouldExit() && error.isEmpty())
     {
         const double t = elapsed(); seconds = t; const auto due = (juce::int64) std::floor (t * fps); if (frames > due) { listen ((juce::int64) ((t - 0.12) * 48000)); wait (std::max (1, (int) (((double) frames / fps - t) * 1000))); continue; }
         auto f = g->grab(); if (! f) { if (frames == 0) { error = "The screen could not be read"; break; } wait (15); continue; } // the lock screen, for one, cannot be read
-        const auto now = std::min<juce::int64> ((juce::int64) std::floor (elapsed() * fps), due + fps * 5); for (auto k = frames; k <= std::max (due, now) && error.isEmpty(); ++k) { if (! w->picture (*f)) error = w->error; ++frames; } listen ((juce::int64) ((elapsed() - 0.12) * 48000));
+        const auto now = std::min<juce::int64> ((juce::int64) std::floor (elapsed() * fps), due + fps * 5); if (frames > 0) late += (int) (std::max (due, now) - frames); for (auto k = frames; k <= std::max (due, now) && error.isEmpty(); ++k) { if (! w->picture (*f)) error = w->error; ++frames; } listen ((juce::int64) ((elapsed() - 0.12) * 48000));
     }
     if (error.isEmpty()) { listen (frames * 48000 / fps); if (! w->finish()) error = w->error; } seconds = (double) frames / fps; w.reset(); if (error.isNotEmpty()) file.deleteFile(); done = true;
 }

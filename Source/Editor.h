@@ -366,7 +366,7 @@ public:
     LaneBar (Processor&, PatternView&); void paint (juce::Graphics&) override; void resized() override; void refresh();
 private:
     void sendMenu (bool audio), send (bool audio, int pattern, int track), clear (bool audio), say (const juce::String&);
-    Processor& p; Btn genB { "Generate...", col::play }, renderB { "Render...", col::inst }, notes { "Send notes to..." }, noNotes { "Clear grid" }, audio { "Send audio to..." }, noAudio { "Clear twinlane" }, textB { "Text" }, every { "Lock audio", col::audio }, noEvery { "Clear audio in all" }; PatternView& view; juce::Rectangle<int> name;
+    Processor& p; Btn genB { "Generate...", col::play }, renderB { "Render...", col::inst }, notes { "Send notes to..." }, noNotes { "Clear grid" }, gridEvery { "Clear grid in all" }, audio { "Send audio to..." }, noAudio { "Clear twinlane" }, textB { "Text" }, every { "Lock audio", col::audio }, noEvery { "Clear audio in all" }; PatternView& view; juce::Rectangle<int> name;
 };
 class ClipView : public juce::Component
 {

@@ -55,6 +55,9 @@ static void changeLane (Song& s, Place a, const std::function<void (PatternTrack
 int notesOn (const Song& s, Place a) { int n = 0; if (there (s, a)) for (auto& c : s.patterns[(size_t) a.pattern]->tracks[(size_t) a.track].cells) n += c.note >= 0; return n; }
 int clipsOn (const Song& s, Place a) { return there (s, a) ? (int) s.patterns[(size_t) a.pattern]->tracks[(size_t) a.track].clips.size() : 0; }
 void clearNotes (Song& s, Place a) { changeLane (s, a, [] (PatternTrack& t, int) { std::fill (t.cells.begin(), t.cells.end(), Cell()); std::fill (t.fx.begin(), t.fx.end(), Fx()); }); }
+static bool gridOn (const PatternTrack& t) { for (auto& c : t.cells) if (! c.empty()) return true; for (auto& f : t.fx) if (f.any()) return true; return false; }
+bool gridAnywhere (const Song& s, int track) { for (auto& p : s.patterns) if (gridOn (p->tracks[(size_t) track])) return true; return false; }
+int clearNotesEverywhere (Song& s, int track) { int n = 0; for (int k = 0; k < (int) s.patterns.size(); ++k) if (gridOn (s.patterns[(size_t) k]->tracks[(size_t) track])) { clearNotes (s, { k, track }); ++n; } return n; }
 void clearClips (Song& s, Place a) { changeLane (s, a, [] (PatternTrack& t, int) { t.clips.clear(); }); }
 
 int sendNotes (Song& s, Place from, Place to, bool add, bool keep)

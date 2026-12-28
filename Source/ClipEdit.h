@@ -27,6 +27,7 @@ int notesOn (const Song&, Place), clipsOn (const Song&, Place);
 int sendNotes (Song&, Place from, Place to, bool add, bool keep);    // with their settings and the step commands. add: beside what is there, not in its place. keep: they stay where they were too
 int sendClips (Song&, Place from, Place to, bool add, bool keep);
 void clearNotes (Song&, Place), clearClips (Song&, Place);
+int clearNotesEverywhere (Song&, int track); bool gridAnywhere (const Song&, int track); // in every pattern; how many had any
 
 // The same for a track's audio in every pattern at once. Only the clips in 'ids' on that track are touched.
 std::set<int> clipsEverywhere (const Song&, int track, int* patterns = nullptr, const std::set<int>& in = {}); // in: only these patterns; none given: all of them

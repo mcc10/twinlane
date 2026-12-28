@@ -139,6 +139,30 @@ struct WinGrabber : ScreenGrabber
 };
 std::unique_ptr<ScreenGrabber> ScreenGrabber::create (const Screen& s, int, String& e) { auto g = std::make_unique<WinGrabber>(); g->a = s.area; if (s.area.getWidth() > 2600 || s.area.getHeight() > 1700) g->down = 2; if (! g->open() || ! g->grab()) { e = "Windows did not allow the screen to be read"; return nullptr; } return g; }
 
+// One window. Windows draws it for us, so it is whole also when others are in front of it. Its size may change: the film keeps the size it began with.
+static bool worthIt (HWND h) { if (! IsWindowVisible (h) || GetWindowTextLengthW (h) == 0 || (GetWindowLongPtrW (h, GWL_EXSTYLE) & WS_EX_TOOLWINDOW)) return false; DWORD pid = 0; GetWindowThreadProcessId (h, &pid); if (pid == GetCurrentProcessId()) return false; using Get = HRESULT (WINAPI*) (HWND, DWORD, PVOID, DWORD); static const auto get = (Get) (void*) GetProcAddress (LoadLibraryW (L"dwmapi.dll"), "DwmGetWindowAttribute"); DWORD cloaked = 0; return ! (get && SUCCEEDED (get (h, 14 /* cloaked */, &cloaked, sizeof cloaked)) && cloaked != 0); }
+static String titleOf (HWND h) { WCHAR t[512] {}; GetWindowTextW (h, t, 511); return String (t); }
+juce::StringArray windowTitles() { juce::StringArray v; EnumWindows ([] (HWND h, LPARAM p) -> BOOL { if (worthIt (h)) ((juce::StringArray*) p)->addIfNotAlreadyThere (titleOf (h)); return TRUE; }, (LPARAM) &v); return v; }
+struct WinWindow : ScreenGrabber
+{
+    HWND h = nullptr; HDC scr = nullptr, mem = nullptr; HBITMAP bmp = nullptr; HGDIOBJ was = nullptr; juce::uint8* bits = nullptr; int bw = 0, bh = 0, w = 0, hh = 0; std::shared_ptr<const Frame> last; ~WinWindow() override { drop(); if (scr) ReleaseDC (nullptr, scr); }
+    void drop() { if (mem) { SelectObject (mem, was); DeleteDC (mem); mem = nullptr; } if (bmp) { DeleteObject (bmp); bmp = nullptr; } bw = bh = 0; }
+    bool room (int x, int y) { if (x == bw && y == bh) return true; drop(); if (! scr) scr = GetDC (nullptr); mem = CreateCompatibleDC (scr); BITMAPINFO i {}; i.bmiHeader.biSize = sizeof (BITMAPINFOHEADER); i.bmiHeader.biWidth = x; i.bmiHeader.biHeight = -y; i.bmiHeader.biPlanes = 1; i.bmiHeader.biBitCount = 32; bmp = CreateDIBSection (mem, &i, DIB_RGB_COLORS, (void**) &bits, nullptr, 0); if (! bmp) { DeleteDC (mem); mem = nullptr; return false; } was = SelectObject (mem, bmp); bw = x; bh = y; return true; }
+    std::shared_ptr<const Frame> grab() override
+    {
+        RECT r {}, in {}; if (! IsWindow (h) || IsIconic (h) || ! GetWindowRect (h, &r)) return last; const int fw = r.right - r.left, fh = r.bottom - r.top; if (fw < 16 || fh < 16 || fw > 16000 || fh > 16000 || ! room (fw, fh) || ! PrintWindow (h, mem, 2 /* with what the graphics card drew */)) return last; GdiFlush();
+        using Get = HRESULT (WINAPI*) (HWND, DWORD, PVOID, DWORD); static const auto get = (Get) (void*) GetProcAddress (LoadLibraryW (L"dwmapi.dll"), "DwmGetWindowAttribute"); if (! get || FAILED (get (h, 9 /* without the shadow */, &in, sizeof in))) in = r; const int x0 = juce::jlimit (0, fw - 8, (int) (in.left - r.left)), y0 = juce::jlimit (0, fh - 8, (int) (in.top - r.top)), iw = juce::jlimit (8, fw - x0, (int) (in.right - in.left)), ih = juce::jlimit (8, fh - y0, (int) (in.bottom - in.top));
+        if (w == 0) { const int down = iw > 2600 || ih > 1700 ? 2 : 1; w = (iw / down) & ~1; hh = (ih / down) & ~1; } auto f = std::make_shared<Frame> (w, hh); const double k = std::max ((double) iw / w, (double) ih / hh); const int dw = std::min (w, (int) (iw / k)), dh = std::min (hh, (int) (ih / k)), ox = (w - dw) / 2, oy = (hh - dh) / 2;
+        for (int y = 0; y < hh; ++y) { auto* o = f->row (y); for (int x = 0; x < w; ++x) { o[x * 4] = o[x * 4 + 1] = o[x * 4 + 2] = 0; o[x * 4 + 3] = 255; } if (y < oy || y >= oy + dh) continue; const auto* s = bits + (size_t) (y0 + std::min (ih - 1, (int) ((y - oy) * k))) * (size_t) fw * 4 + (size_t) x0 * 4; if (k == 1) { std::memcpy (o + ox * 4, s, (size_t) dw * 4); for (int x = 0; x < dw; ++x) o[(ox + x) * 4 + 3] = 255; } else for (int x = 0; x < dw; ++x) std::memcpy (o + (ox + x) * 4, s + (size_t) std::min (iw - 1, (int) (x * k)) * 4, 3); }
+        last = f; return f;
+    }
+};
+std::unique_ptr<ScreenGrabber> ScreenGrabber::window (const String& title, void* own, String& e)
+{
+    auto g = std::make_unique<WinWindow>(); if (title.isEmpty()) g->h = own ? GetAncestor ((HWND) own, GA_ROOT) : nullptr; else { struct Look { String t; HWND h = nullptr, like = nullptr; } l; l.t = title; EnumWindows ([] (HWND h, LPARAM p) -> BOOL { auto& q = *(Look*) p; if (! worthIt (h)) return TRUE; const auto n = titleOf (h); if (n == q.t) { q.h = h; return FALSE; } const auto a = n.fromLastOccurrenceOf (" - ", false, false), b = q.t.fromLastOccurrenceOf (" - ", false, false); if (! q.like && a.isNotEmpty() && a == b) q.like = h; return TRUE; }, (LPARAM) &l); g->h = l.h ? l.h : l.like; } // the same program with another file open will do
+    if (! g->h) { e = "That window is not open"; return nullptr; } if (! g->grab()) { e = "Windows did not allow that window to be read. It may be minimised"; return nullptr; } return g;
+}
+
 // ---------------------------------------------------------------- webcams
 static std::vector<std::pair<String, ComPtr<IMFActivate>>> webcams()
 {

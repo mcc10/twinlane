@@ -86,7 +86,7 @@ struct Clip
     bool picture() const { return kind != kAudio; } bool sounds() const { return kind == kAudio || kind == kVideo; }
     bool has (int p) const;
 };
-struct Track { int id = 0; String name; bool mute = false, solo = false; float opacity = 1, tintBy = 0; juce::uint32 tint = 0xff4d8dff; int blend = bNormal; std::vector<Clip> clips; Clip moves; /* only its LFOs are used: they move the layer's opacity and tint. Project::find gives it for the layer's id with a minus */
+struct Track { int id = 0; String name, input; /* what it records when it is armed: nothing for what is live on it, or "screen|", "window|", "layer|" and which, or a camera's id */ bool arm = false, mute = false, solo = false; float opacity = 1, tintBy = 0; juce::uint32 tint = 0xff4d8dff; int blend = bNormal; std::vector<Clip> clips; Clip moves; /* only its LFOs are used: they move the layer's opacity and tint. Project::find gives it for the layer's id with a minus */
     float opacityAt (double beat, const Follow* f) const { return moves.lfos.empty() ? opacity : juce::jlimit (0.0f, 1.0f, opacity + moves.sway (pOpacity, beat, f)); } float tintAt (double beat, const Follow* f) const { return moves.lfos.empty() ? tintBy : juce::jlimit (0.0f, 1.0f, tintBy + moves.sway (pTint, beat, f)); } };
 
 // ---------------------------------------------------------------- the video synth, as the numbers it is drawn from

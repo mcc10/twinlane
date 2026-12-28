@@ -220,8 +220,15 @@ static void liveUpdate()
     std::cout << "        " << x.problem << "  done: " << x.done.joinIntoString (", ") << "  left: " << x.left.joinIntoString (", ") << "\n"; CHECK (x.problem.isEmpty() && x.done.contains (me.getFullPathName()) && x.left.isEmpty() && most == 1);
     CHECK (juce::SHA256 (me).toHexString() == r.files["Standalone/Twinlane.exe"] && me.getSiblingFile (me.getFileName() + ".old").getSize() == size);
 }
+#if JUCE_LINUX
+#include <dlfcn.h>
+static int pass (void*, void*) { return 0; } static void letXErrorsPass() { if (auto* l = dlopen ("libX11.so.6", RTLD_LAZY)) if (auto* f = reinterpret_cast<void* (*) (int (*) (void*, void*))> (dlsym (l, "XSetErrorHandler"))) f (pass); } // as JUCE does for a program that is an app
+#endif
 int main (int argc, char** argv)
 {
+   #if JUCE_LINUX
+    letXErrorsPass();
+   #endif
     void reportCrashes(); reportCrashes(); std::cout << std::unitbuf; juce::ScopedJuceInitialiser_GUI gui; if (argc > 1 && juce::String (argv[1]) == "--live-update") { liveUpdate(); return failures; } if (argc < 2 || juce::String (argv[1]) == "--updates") updates(); if (argc > 1 && juce::String (argv[1]) == "--updates") { std::cout << (failures ? "FAILURES" : "All passed") << "\n"; return failures; }
     {
         juce::AudioProcessor::setTypeOfNextNewPlugin (juce::AudioProcessor::wrapperType_Standalone); auto p = std::make_unique<Processor>(); juce::AudioProcessor::setTypeOfNextNewPlugin (juce::AudioProcessor::wrapperType_Undefined); p->setPlayConfigDetails (0, 2, 48000, 256); p->prepareToPlay (48000, 256); AppTest t { *p }; if (argc < 2 || juce::String (argv[1]) == "--eyes") { eyesTest (*p); finderTest(); } if (argc > 1 && juce::String (argv[1]) == "--eyes") {} else if (argc > 1 && juce::String (argv[1]) == "--restart") t.restart(); else if (argc > 1 && juce::String (argv[1]) == "--guitar") t.guitar(); else if (argc > 1 && juce::String (argv[1]) == "--patchbay") t.patchbay (argc > 2 ? juce::File::getCurrentWorkingDirectory().getChildFile (argv[2]) : juce::File()); else if (argc > 1 && juce::String (argv[1]) == "--video") { int runVideoInside (Processor&, juce::File); failures += runVideoInside (*p, juce::File::getCurrentWorkingDirectory().getChildFile (argc > 2 ? argv[2] : "video-inside")); } else if (argc > 3 && juce::String (argv[1]) == "--song") t.song (juce::File (argv[2]), juce::File (argv[3])); else { t.run(); t.patchbay ({}); }

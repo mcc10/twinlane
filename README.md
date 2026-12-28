@@ -156,7 +156,7 @@ For everything between the two, right-click the switch or a twinlane and choose 
 The bar right under the grid works on everything the track has in this pattern:
 
 - **Send notes to...** puts its notes, with their settings and step commands, on another track, also in another pattern. The menu has the choices: replace what is there or add to it, and keep the notes here too or move them.
-- **Clear grid** takes its notes and step commands out. Code clips, automation and audio stay.
+- **Clear grid** takes its notes and step commands out. Code clips, automation and audio stay. **Clear grid in all** does it in every pattern of the song.
 - **Send audio to...** and **Clear twinlane** do the same with the audio. The audio keeps its speed when the other track runs on another clock.
 
 - **Lock audio** holds each twinlane together over the patterns, and stays on until you press it again. Take any clip and all the audio of that channel comes along, in every pattern. With several patterns chosen in the song row (drag across them), it is only those. Drag it to another channel and everything keeps its time; up and down on its own channel moves it in time. Ctrl+drag copies it all. The arrow keys, Delete, Mute and the settings along the bottom reach all of it too. In a pattern where it cannot go so far, it goes as far as there is room.
@@ -448,7 +448,12 @@ A whole wall of modules, patched with cables, played by your guitar or by the no
 - **+ Hydra** makes pictures from code while it plays, with the real Hydra language. A channel can move its knobs.
 - **Saved with the song**, with Ctrl + S. Video files stay where they are on your disk, so keep them there.
 - **Export > The whole song** makes an MP4 with your mix as its sound. Live code only exists while it plays: capture the song as it plays first, in the same menu.
-- **OBS** shows the picture in OBS for streaming, and **Record screen** records your screen onto a layer.
+- **OBS** shows the picture in OBS for streaming.
+- **Record screen** records a whole screen, **Twinlane's window**, or the window of another program. A window is followed when you move it, and only it is in the film, also when something is in front of it. A minimised window stands still.
+- **Arm layers to record several things at once.** The ring beside a layer's name arms it, and right-clicking it chooses what the layer records: what is live on it (a camera), a screen, a window, a camera, or the picture of another layer. The record button then says **Record 2 layers**. All begin at the same moment, and each take lands on its own layer, in time with the song. The sound of the mixer goes with the first; the others are silent.
+- **Sync**, beside the record button, is for filming yourself while you play along. With it on, Record goes to the start of the song, starts the cameras, counts down, and plays. What was filmed before the first beat is trimmed off, so every take begins exactly with the song. When the song has more than one pattern, the recording stops by itself at its end. Right-click **Sync** for the countdown, and for **Camera is late by**: if your hands lag behind the sound, choose how much, and each new camera take is moved. To trim or move a take afterwards, drag its edges as with any clip.
+- **Record the video synth as video:** right-click its layer > **Output: record its picture onto** > a layer or **A new layer**. That layer is armed. Press Record and play: knobs, LFOs and notes are all in the take. The synth may be muted meanwhile. The take is 720 lines high at most and has black where the synth is see-through; set the layer's blend to Screen to lay it over others.
+- Every recording costs the processor a lot. If it says that pictures come late, record fewer layers at once.
 - Songs without video are not slowed down: the editor is not loaded until you open it. Twinlane also keeps a copy of your song first, in case a video driver crashes.
 - F1 in the Video view explains everything. The same editor is also a program and a plug-in of its own: see [Video](Video/README.md). The phone app is in [Camera](Camera/README.md).
 

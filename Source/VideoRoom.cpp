@@ -23,6 +23,7 @@ struct VideoRoom::In : tv::Host, juce::AudioPlayHead
     explicit In (Processor& q) : p (q), tap (ears) {}
     // ---- what the video editor asks of Twinlane
     void play (bool on) override { if (on != p.engine.playing.load()) p.togglePlay (startLine()); }
+    bool wholeSong() override { if (p.song().order.size() < 2) return false; p.engine.songMode = true; return true; }
     void seek (double b) override
     {
         const auto& s = p.song(); if (s.order.empty()) return; double line = std::max (0.0, b * s.lpb), from = 0; int k = 0;

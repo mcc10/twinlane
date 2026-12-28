@@ -23,7 +23,8 @@ public:
 
 struct Screen { String name; juce::Rectangle<int> area; };
 std::vector<Screen> screens();
-class ScreenGrabber { public: virtual ~ScreenGrabber() = default; virtual std::shared_ptr<const Frame> grab() = 0; static std::unique_ptr<ScreenGrabber> create (const Screen&, int fps, String& error); };
+class ScreenGrabber { public: virtual ~ScreenGrabber() = default; virtual std::shared_ptr<const Frame> grab() = 0; static std::unique_ptr<ScreenGrabber> create (const Screen&, int fps, String& error); static std::unique_ptr<ScreenGrabber> window (const String& title, void* own, String& error); /* one window, wherever it is moved. No title: the one it is given */ };
+juce::StringArray windowTitles(); // the windows of other programs
 
 juce::StringArray webcamNames(); // two of the same kind are told apart by a number
 class WebcamReader { public: virtual ~WebcamReader() = default; virtual FramePtr next() = 0; /* waits for the next picture; null: none came */ String error; };
