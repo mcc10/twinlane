@@ -1,3 +1,4 @@
+#include "Signals.h"
 #include "ProjectIO.h"
 #include "SynthLibrary.h"
 #include "Engine.h"
@@ -329,9 +330,28 @@ void Engine::shareLevel (int ch, float total)
 {
     auto& p = parts[(size_t) ch]; const float most = std::max (p[0], p[1]); const bool any = most > 1.0e-5f && code != nullptr; gridLevel[(size_t) ch] = any ? total * p[0] / most : code ? 0.0f : total; codeLevel[(size_t) ch] = any ? total * p[1] / most : 0.0f; for (auto& x : p) x *= 0.97f;
 }
+// What Twinlane itself tells all code, as signals: where the song is, the notes of each channel (by its place) and controllers. Only those that some code asked for.
+void Engine::ownSignals()
+{
+    auto& s = Signals::all(); s.next(); auto& o = own; if (const int now = s.taken(); now != o.taken)
+    {
+        o.taken = now; const char* const names[] { "beat", "bar", "play", "stop", "tempo" }; int* const to[] { &o.beat, &o.bar, &o.play, &o.stop, &o.tempo }; for (int i = 0; i < 5; ++i) *to[i] = s.known (names[i]);
+        char b[16]; for (int i = 0; i < kTracks; ++i) { std::snprintf (b, sizeof b, "ch%d", i + 1); o.hit[(size_t) i] = s.known (b); std::snprintf (b, sizeof b, "note%d", i + 1); o.note[(size_t) i] = s.known (b); } for (int i = 0; i < 128; ++i) { std::snprintf (b, sizeof b, "cc%d", i); o.cc[(size_t) i] = s.known (b); }
+    }
+    // The grid is heard a block late (see mixCode), and so are these.
+    constexpr int late = CodeSource::kBlock; const bool on = playing && lead <= 0; const float bpm = (float) (inc / song->lpb * rate * 60); if (on != o.on) { s.fire (on ? o.play : o.stop, late, 0, 1, nullptr); o.on = on; o.last = -1; o.bpm = 0; } if (! on) return;
+    if (std::abs (bpm - o.bpm) > 0.001f) { o.bpm = bpm; s.fire (o.tempo, late, 0, bpm, nullptr); } if (inc <= 0) return;
+    const double lines = song->patterns[(size_t) currentPattern()]->lines; double zero = -free / inc; // the sample its pattern began on
+    const bool fresh = o.last < 0 && zero > -CodeSource::kBlock; // it began within the last block, after this was asked
+    for (int turn = 0; turn < 2; ++turn)
+    {
+        for (auto k = fresh && turn == 0 ? (juce::int64) 0 : (juce::int64) std::max (0.0, std::ceil (-zero * inc / song->lpb - 1.0e-7)); (double) k * song->lpb < lines - 1.0e-6; ++k) { const int at = (int) std::ceil (zero + (double) k * song->lpb / inc - 1.0e-4); if (at >= CodeSource::kBlock) return; if (k == o.last) continue; o.last = k; if (k % 4 == 0) s.fire (o.bar, late, at, (float) (k / 4 + 1), nullptr); s.fire (o.beat, late, at, (float) (k % 4 + 1), nullptr); }
+        zero += lines / inc; if (zero >= CodeSource::kBlock) return; o.last = -1; // the next pattern begins in this block
+    }
+}
 void Engine::runCode()
 {
-    Signals::all().next();
+    ownSignals();
     std::swap (codeIn, codeWas); codeIn.clear(); std::swap (codeLive, codeLiveWas); codeLive.clear();
     const float* in[kCodeChannels * 2] {}; float* out[kCodeChannels * 2] {};
     for (int t = 0; t < kTracks; ++t)
@@ -441,6 +461,7 @@ void Engine::process (juce::AudioBuffer<float>& out, const juce::AudioBuffer<flo
         {
             const auto s = ccFifo.write (1);
             if (s.blockSize1 > 0) ccBuf[(size_t) s.startIndex1] = { m.getMessage().getControllerNumber(), m.getMessage().getControllerValue() };
+            if (code) Signals::all().fire (own.cc[(size_t) (m.getMessage().getControllerNumber() & 127)], 0, (codePos == 0 ? CodeSource::kBlock : codePos) + std::max (0, m.samplePosition), m.getMessage().getControllerValue() / 127.0f, nullptr);
         }
 
     // Sample recorder: note where the selected lane is as it starts.
@@ -1297,7 +1318,8 @@ void Engine::gather (int t, int n, double endsAt)
         }
         say (ne);
     }
-    for (int id = 0; code && id < PatternRack::kPats; ++id) if (const auto& how = patterns->set[(size_t) id]; how.wanted && how.bangFrom == t && how.to != t) for (int i = 0; i < ts.numEvents; ++i) if (const auto& e = ts.events[(size_t) i]; e.type == 0) { bool made = false; for (int k = 0; k < numLive; ++k) made |= e.col < 0 && live_[(size_t) k].made && live_[(size_t) k].note == e.note && live_[(size_t) k].offset == e.offset; if (! made) patterns->noteBang (id, e.offset); } // a note here is a bang for that pattern, unless a pattern played it: two could set each other off for ever
+    if (code) for (int i = 0; i < (int) song->layout.size() && own.taken > 0; ++i) if (song->layout[(size_t) i] == t && (own.hit[(size_t) i] >= 0 || own.note[(size_t) i] >= 0)) for (int k = 0; k < ts.numEvents; ++k) if (const auto& e = ts.events[(size_t) k]; e.type == 0 || e.type == 3) { const int at = std::min (CodeSource::kBlock - 1, codePos + e.offset); Signals::all().fire (own.note[(size_t) i], CodeSource::kBlock, at, (float) e.note, nullptr); Signals::all().fire (own.hit[(size_t) i], CodeSource::kBlock, at, e.vol / 127.0f, nullptr); }
+    for (int id = 0; code && id < PatternRack::kPats; ++id) if (const auto& how = patterns->set[(size_t) id]; how.wanted && how.bangFrom == t && how.to != t) for (int i = 0; i < ts.numEvents; ++i) if (const auto& e = ts.events[(size_t) i]; e.type == 0) { bool made = false; for (int k = 0; k < numLive; ++k) made |= e.col < 0 && live_[(size_t) k].made && live_[(size_t) k].note == e.note && live_[(size_t) k].offset == e.offset; if (! made) patterns->noteBang (id, std::min (CodeSource::kBlock - 1, codePos + e.offset)); } // a note here is a bang for that pattern, unless a pattern played it: two could set each other off for ever
 }
 
 void Engine::say (const NoteEvent& e) { const auto s = noteFifo.write (1); if (s.blockSize1 > 0) noteBuf[(size_t) s.startIndex1] = e; }

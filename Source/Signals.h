@@ -25,6 +25,8 @@ public:
         char n[kName] {}; for (int i = 0; i < kName - 1 && name[i] != 0; ++i) n[i] = name[i]; if (n[0] == 0) return -1;
         for (int i = 0; i < kNames; ++i) { auto& x = names[(size_t) i]; int was = 0; if (x.state == 0 && x.state.compare_exchange_strong (was, 1)) { std::memcpy (x.name, n, kName); x.state = 2; return i; } while (x.state == 1) {} if (std::memcmp (x.name, n, kName) == 0) return i; } return -1;
     }
+    int known (const char* name) const { for (int i = 0; i < kNames; ++i) { const auto& x = names[(size_t) i]; if (x.state == 2 && std::strncmp (x.name, name, kName - 1) == 0) return i; } return -1; } // -1: no code has asked for it
+    int taken() const { int n = 0; for (auto& x : names) n += x.state == 2; return n; }
     void next() { base += kBlock; } int64_t now() const { return base; } // at the start of every block
     void fire (int name, int ahead, int at, float value, const void* from) { if (name < 0) return; ring[(size_t) (count % kRing)] = { base, ahead, at, name, value, from }; ++count; ++lit[(size_t) name]; }
     std::array<std::atomic<uint32_t>, (size_t) kNames> lit {}; // goes up with each, for lights and tests
@@ -38,8 +40,8 @@ struct SignalEar
     // Calls f (which of its names, sample 0 to n - 1, value) for all that come in this run, in their order.
     template <typename F> void hear (const void* me, int ahead, int n, F&& f)
     {
-        if (names.empty()) return; auto& s = Signals::all(); if (seen < 0 || s.count - seen > Signals::kRing) seen = s.count; const int64_t zero = s.base + ahead;
-        for (; seen < s.count; ++seen) { const auto& x = s.ring[(size_t) (seen % Signals::kRing)]; if (x.from == me) continue; for (size_t k = 0; k < names.size(); ++k) if (names[k] == x.name && num < (int) held.size()) { const int64_t first = x.base + x.ahead - zero; held[(size_t) num++] = { x.base + x.ahead + x.at + (first < 0 ? -first : 0), (int) k, x.value }; } }
+        if (names.empty()) return; auto& s = Signals::all(); const bool fresh = seen < 0; if (fresh) { seen = s.count; while (seen > 0 && s.count - seen < Signals::kRing && s.ring[(size_t) ((seen - 1) % Signals::kRing)].base >= s.base - Signals::kBlock) --seen; } /* code that begins together with a signal hears it */ if (s.count - seen > Signals::kRing) seen = s.count; const int64_t zero = s.base + ahead;
+        for (; seen < s.count; ++seen) { const auto& x = s.ring[(size_t) (seen % Signals::kRing)]; if (x.from == me || (fresh && x.base + x.ahead + x.at < zero)) continue; for (size_t k = 0; k < names.size(); ++k) if (names[k] == x.name && num < (int) held.size()) { const int64_t first = x.base + x.ahead - zero; held[(size_t) num++] = { x.base + x.ahead + x.at + (first < 0 ? -first : 0), (int) k, x.value }; } }
         std::stable_sort (held.begin(), held.begin() + num, [] (auto& a, auto& b) { return a.at < b.at; }); int done = 0; while (done < num && held[(size_t) done].at < zero + n) { const auto d = held[(size_t) done++]; f (d.which, (int) std::max<int64_t> (0, d.at - zero), d.value); } std::copy (held.begin() + done, held.begin() + num, held.begin()); num -= done;
     }
 };

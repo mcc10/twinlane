@@ -1,5 +1,6 @@
 #include "Code.h"
 #include "Shared.h"
+#include "Signals.h"
 #include "Help.h"
 #include "Tracks.h"
 #include "Packet.h"
@@ -147,6 +148,7 @@ juce::MemoryBlock takePads (const char* d, int n, juce::int64 time, std::vector<
         if (tags[i] == 'i') v[got++] = (juce::int32) big32 (d + at); else if (tags[i] == 'f') { const auto b = big32 (d + at); float f; std::memcpy (&f, &b, 4); v[got++] = std::isfinite (f) ? f : 0; } else break;
         at += 4;
     }
+    if (address == "/twinlane/fire" && got >= 1) { PadCall c; c.time = time; c.signal = (int) juce::jlimit (0.0, 63.0, v[0]); c.seconds = got > 1 ? (float) v[1] : 1.0f; found.push_back (c); return rest; }
     if (address == "/twinlane/note" && got >= 4) // note, velocity, place of the channel or 0, pattern, seconds, instrument
     {
         PadCall c; c.time = time; c.note = juce::roundToInt (juce::jlimit (0.0, 127.0, v[0])); c.velocity = (int) juce::jlimit (0.0, 127.0, v[1]); c.track = (int) juce::jlimit (0.0, 1000.0, v[2]) - 1; c.pattern = (int) juce::jlimit (0.0, 11.0, v[3]); c.seconds = got > 4 ? (float) v[4] : -1.0f; c.inst = got > 5 ? (int) v[5] : -1; found.push_back (c); return rest;
@@ -169,6 +171,15 @@ struct CodeBridge::Session : CodeSource
     std::array<PadCall, 512> calls; int numCalls = 0; juce::SpinLock callLock; // pads waiting for their time (as a signed number, OSC time is below zero until 2036)
     juce::int64 osc = 0; // audio thread: the time of the next block
     static constexpr int kNetBus = 15000; struct Net { SharedLink link; float otherwise = 0; bool first = true; std::atomic<bool> on { false }; float told = 0; bool everTold = false; }; std::array<Net, (size_t) Shared::kSize> nets; // the shared values: each has a control bus
+
+    // Signals (see Signals.h). Each that SuperCollider names has two audio buses: what others fire comes in on one, what its own sounds fire goes out on the other.
+    static constexpr int kSigIn = 960, kSigOut = 896; struct Sig { int id = -1; std::atomic<bool> on { false }, told { false }; std::atomic<float> value { 1 }; std::atomic<juce::uint32> count { 0 }; juce::uint32 sent = 0; float last = 0; }; std::array<Sig, 64> sigs; SignalEar ear; std::array<int, 64> earOf {};
+    void signalsIn()
+    {
+        for (int k = 0; k < 64; ++k) if (auto& g = sigs[(size_t) k]; g.on) { if (std::find (ear.names.begin(), ear.names.end(), g.id) == ear.names.end() && ear.names.size() < 64) { earOf[ear.names.size()] = k; ear.names.push_back (g.id); } std::fill_n (server->audio (kSigIn + k), kBlock, 0.0f); server->touch (kSigIn + k); }
+        ear.hear (this, 0, kBlock, [this] (int w, int at, float v) { const int k = earOf[(size_t) w]; server->audio (kSigIn + k)[at] = v; auto& g = sigs[(size_t) k]; g.value = v; ++g.count; });
+    }
+    void signalsOut() { for (int k = 0; k < 64; ++k) if (auto& g = sigs[(size_t) k]; g.on) { if (! server->wrote (kSigOut + k)) { g.last = 0; continue; } const auto* x = server->audio (kSigOut + k); for (int i = 0; i < kBlock; ++i) { if (x[i] > 0 && g.last <= 0) Signals::all().fire (g.id, 0, i, x[i], nullptr); g.last = x[i]; } } }
 
     void say (const String& s) { std::lock_guard<std::mutex> l (textLock); lines.add (s); if (lines.size() > 4000) lines.removeRange (0, 1000); }
     void send (const juce::MemoryBlock& m) { const int p = langPort; if (p <= 0) return; std::lock_guard<std::mutex> l (sendLock); socket.write ("127.0.0.1", p, m.getData(), (int) m.getSize()); }
@@ -199,9 +210,9 @@ struct CodeBridge::Session : CodeSource
         const float* i[kCodeChannels * 2 + 2]; float* o[kCodeChannels * 2]; i[0] = live[0]; i[1] = live[1];
         for (int c = 0; c < kCodeChannels; ++c) for (int k = 0; k < 2; ++k) { i[2 + slot (c) * 2 + k] = in[c * 2 + k]; o[slot (c) * 2 + k] = out[c * 2 + k]; }
         for (int k = 0; k < Shared::kSize; ++k) if (nets[(size_t) k].on) { auto& w = nets[(size_t) k]; auto& bus = server->controls()[kNetBus + k]; float v; if (std::exchange (w.first, false)) bus = Shared::all().get (w.link.slot, w.otherwise), w.link.last = bus, w.link.any = true; else if (w.link.news (v)) bus = v; }
-        server->run (i, o, osc, rate); int n = 0; for (int k = 0; k < Shared::kSize; ++k) if (nets[(size_t) k].on) nets[(size_t) k].link.tell (server->controls()[kNetBus + k]);
+        signalsIn(); server->run (i, o, osc, rate); signalsOut(); int n = 0; for (int k = 0; k < Shared::kSize; ++k) if (nets[(size_t) k].on) nets[(size_t) k].link.tell (server->controls()[kNetBus + k]);
         // A block early: a track passes through its code cells, which takes a block, and this keeps pads together with code clips.
-        { const juce::SpinLock::ScopedTryLockType l (callLock); if (l.isLocked()) for (int k = 0; k < numCalls && n < kMaxHits / 2;) { const auto& c = calls[(size_t) k]; const bool atOnce = c.time == 0 || c.time == 1; if (! atOnce && c.time > osc + 2 * step - 1) { ++k; continue; } hits[n++] = { c.pattern >= 0 ? juce::jlimit (0, kBlock * 2, atOnce ? 0 : 4 + (int) ((double) (c.time - osc) / 4294967296.0 * rate)) /* these go the way of the grid's notes, which take that block as well */ : juce::jlimit (0, kBlock - 1, atOnce ? 0 : (int) ((double) (c.time - osc - step) / 4294967296.0 * rate)), c.pad, c.velocity, c.track, c.on, c.pattern, c.note, c.inst, c.seconds }; calls[(size_t) k] = calls[(size_t) --numCalls]; } }
+        { const juce::SpinLock::ScopedTryLockType l (callLock); if (l.isLocked()) for (int k = 0; k < numCalls && n < kMaxHits / 2;) { const auto& c = calls[(size_t) k]; const bool atOnce = c.time == 0 || c.time == 1; if (! atOnce && c.time > osc + 2 * step - 1) { ++k; continue; } if (c.signal >= 0) { if (const auto& g = sigs[(size_t) c.signal]; g.on) Signals::all().fire (g.id, 0, atOnce ? 0 : std::max (0, (int) std::floor ((double) (c.time - osc) / 4294967296.0 * rate + 0.001)), c.seconds, nullptr); calls[(size_t) k] = calls[(size_t) --numCalls]; continue; } hits[n++] = { c.pattern >= 0 ? juce::jlimit (0, kBlock * 2, atOnce ? 0 : 4 + (int) ((double) (c.time - osc) / 4294967296.0 * rate)) /* these go the way of the grid's notes, which take that block as well */ : juce::jlimit (0, kBlock - 1, atOnce ? 0 : (int) ((double) (c.time - osc - step) / 4294967296.0 * rate)), c.pad, c.velocity, c.track, c.on, c.pattern, c.note, c.inst, c.seconds }; calls[(size_t) k] = calls[(size_t) --numCalls]; } }
         osc += step; return n;
     }
 
@@ -217,10 +228,11 @@ struct CodeBridge::Session : CodeSource
                 {
                     langPort = from; std::vector<PadCall> found; const auto rest = takePads (buf.data(), n, 0, found);
                     if (rest.getSize() > 0) server->send ((const char*) rest.getData(), (int) rest.getSize());
-                    if (! found.empty()) { auto at = [this] (int t) { const juce::SpinLock::ScopedLockType o (orderLock); return t >= 0 && t < (int) order.size() ? order[(size_t) t] : -1; }; for (auto& c : found) if (c.pattern < 0) c.track = at (c.track); const juce::SpinLock::ScopedLockType l (callLock); for (auto& c : found) if (numCalls < (int) calls.size()) calls[(size_t) numCalls++] = c; }
+                    if (! found.empty()) { auto at = [this] (int t) { const juce::SpinLock::ScopedLockType o (orderLock); return t >= 0 && t < (int) order.size() ? order[(size_t) t] : -1; }; for (auto& c : found) if (c.pattern < 0 && c.signal < 0) c.track = at (c.track); const juce::SpinLock::ScopedLockType l (callLock); for (auto& c : found) if (numCalls < (int) calls.size()) calls[(size_t) numCalls++] = c; }
                 }
             }
             if (patterns != nullptr) for (int k = 0; k < PatternRack::kPats; ++k) if (const auto now2 = patterns->noteBangs[(size_t) k].load(); std::exchange (heardBangs[(size_t) k], now2) != now2) { Osc m ("/tl/patbang"); m << key << k << 0.0; send (m.message()); }
+            for (int k = 0; k < 64; ++k) if (auto& g = sigs[(size_t) k]; g.on) if (const auto now3 = g.count.load(); now3 != g.sent) { g.sent = now3; Osc m ("/tl/sig"); m << key << k << (double) g.value.load(); send (m.message()); }
             Shot s; { const juce::SpinLock::ScopedLockType l (shotLock); s = shot; }
             const auto ms = juce::Time::getMillisecondCounter(); if (s.time == 0 || (s.clock.epoch == seen && ms - last < 40)) continue;
             last = ms; seen = s.clock.epoch; Osc m ("/tl/clock"); m << key << (int) s.clock.epoch << (s.clock.running ? 1 : 0) << quant.load();
@@ -498,6 +510,7 @@ void CodeBridge::poll()
         const auto w = juce::StringArray::fromTokens (s, " ", ""); const auto what = w[1]; const int c = juce::jlimit (0, kCodeChannels - 1, w[2].getIntValue()), row = juce::jlimit (0, kCodeRows - 1, w[3].getIntValue()); const auto text = w.joinIntoString (" ", 4);
         if (what == "def" || what == "deferror") { if (onDef) onDef (w[2].getIntValue(), what == "def", text.startsWith ("Syntax") && place.isNotEmpty() ? text + ", line " + place : text); place = {}; if (what == "deferror") line ("ERROR in one of your synths: " + text); changed = true; continue; }
         if (what == "grid") { if (w[2] == "1") gridNotes.clear(); for (auto& q : juce::StringArray::fromTokens (text.fromFirstOccurrenceOf ("|", false, false), ";", "")) { const auto x = juce::StringArray::fromTokens (q, ",", ""); if (x.size() >= 4) gridNotes.push_back ({ x[0].getDoubleValue(), x[1].getDoubleValue(), x[2].getDoubleValue(), x[3].getDoubleValue() }); } if (w[3] == "1" && onGrid) onGrid (text.upToFirstOccurrenceOf ("|", false, false).trim(), gridNotes); continue; }
+        if (what == "sig") { if (const int k = w[2].getIntValue(); k >= 0 && k < 64 && ! session->sigs[(size_t) k].on) { session->sigs[(size_t) k].id = Signals::all().find (text.trim().toRawUTF8()); session->sigs[(size_t) k].on = true; } continue; }
         if (what == "net") { if (const int k = w[2].getIntValue(); k >= 0 && k < Shared::kSize && ! session->nets[(size_t) k].on) { auto& n = session->nets[(size_t) k]; n.link.slot = Shared::all().find (text.trim().toRawUTF8()); n.otherwise = w[3].getFloatValue(); n.on = true; } continue; }
         if (what == "pattern") { const int id = juce::jlimit (0, PatternRack::kPats - 1, w[2].getIntValue()); patternIs[(size_t) id] = w[3].getIntValue(); if (w[3].getIntValue() == PatternRack::broken) { patternError[(size_t) id] = text; line ("ERROR in a pattern: " + text); } changed = true; continue; }
         if (what == "patbang") { if (onPatternBang) onPatternBang (juce::jlimit (0, PatternRack::kPats - 1, w[2].getIntValue())); continue; }

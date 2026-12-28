@@ -10,10 +10,10 @@ void letThrough (void* window)
 bool letsThrough (void* window) { RECT r {}; auto h = (HWND) window; if (! h || ! GetWindowRect (h, &r)) return false; return WindowFromPoint ({ (r.left + r.right) / 2, (r.top + r.bottom) / 2 }) != h; }
 bool escapeIsDown() { return (GetAsyncKeyState (VK_ESCAPE) & 0x8001) != 0; } // also while another program has the keyboard; the low bit: it was, since the last time
 // The whole screen in negative, by Windows' own magnifier. Windows ends it by itself when the program ends, also after a crash.
-bool invertScreen (bool on)
+bool invertScreen (float a) // 0: as it is, 1: all the way round, and between them a mix of the two
 {
     struct Effect { float m[5][5]; }; static const auto lib = LoadLibraryW (L"Magnification.dll"); if (! lib) return false; using Plain = BOOL (WINAPI*)(); using Set = BOOL (WINAPI*) (Effect*); static const auto begin = (Plain) (void*) GetProcAddress (lib, "MagInitialize"); static const auto set = (Set) (void*) GetProcAddress (lib, "MagSetFullscreenColorEffect"); if (! begin || ! set) return false;
-    static const bool ready = begin() != 0; if (! ready) return false; Effect e {}; for (int k = 0; k < 5; ++k) e.m[k][k] = 1; if (on) for (int k = 0; k < 3; ++k) { e.m[k][k] = -1; e.m[4][k] = 1; } return set (&e) != 0;
+    static const bool ready = begin() != 0; if (! ready) return false; Effect e {}; for (int k = 0; k < 5; ++k) e.m[k][k] = 1; for (int k = 0; k < 3; ++k) { e.m[k][k] = 1 - 2 * a; e.m[4][k] = a; } return set (&e) != 0;
 }
 bool canInvertScreen() { return true; }
 #elif defined (__linux__)
@@ -36,7 +36,7 @@ bool letsThrough (void*) { return true; }
 #endif
 #if ! defined (_WIN32)
 #include <juce_gui_basics/juce_gui_basics.h>
-bool invertScreen (bool) { return false; }
+bool invertScreen (float) { return false; }
 bool canInvertScreen() { return false; }
 bool escapeIsDown() { return juce::KeyPress::isKeyCurrentlyDown (juce::KeyPress::escapeKey); }
 #endif

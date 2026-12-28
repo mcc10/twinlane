@@ -11,7 +11,7 @@ juce::String codeBlockAt (const juce::String& code, int line);
 juce::String codeToRun (const juce::String& code, int line, int& fromLine, int& toLine); // what Run runs there
 
 // A drum pad played by a message. pad and track count from 0 here; time is OSC time, 0 for at once.
-struct PadCall { juce::int64 time = 0; int pad = 0, velocity = 100, track = -1; bool on = true; int pattern = -1, note = 0, inst = -1; float seconds = -1; }; // pattern: a note of that one of the Patterns window, and not a pad
+struct PadCall { juce::int64 time = 0; int pad = 0, velocity = 100, track = -1; bool on = true; int pattern = -1, note = 0, inst = -1; float seconds = -1; int signal = -1; /* fires that one, with seconds as its value */ }; // pattern: a note of that one of the Patterns window, and not a pad
 // Takes those messages out of an OSC packet into `found` and returns the rest of it.
 juce::MemoryBlock takePads (const char* data, int size, juce::int64 time, std::vector<PadCall>& found, int depth = 0);
 

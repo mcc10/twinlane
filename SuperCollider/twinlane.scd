@@ -7,6 +7,7 @@ var outs = channels * 2, ins = outs + 2;                 // the first pair of in
 var chans, shared = Environment.new, pool = IdentityDictionary.new, defCount = 0;
 var epoch = -1, running = false, quantBars = 1, masterGroup, options, tell, evalCode, make, prepare, start, launch;
 var setClock, toGrid, portal, netOf, nets = IdentityDictionary.new, netSeen = Array.newClear(64), sendNet, getNet, dest, route, stop, applyFx, busOf, dryOf, makeGroups, regionOf, receive, cue, hush, hushes, busy = false, terms = IdentityDictionary.new, termGroup, evalIn, termsOff = 0, sortFx, looses = IdentityDictionary.new, loosen, clipsOff = 0, unplayed, evalLoose;
+var sigs = IdentityDictionary.new, sigWhen = IdentityDictionary.new, sigOf, fireSig, onSig;
 var pats = Array.newClear(12), patOf = IdentityDictionary.new, patMake, patTime, patStart, patStop, patBang, patPlay, patNotes, patLoop, plainNote;
 
 // Channel 32 is the master and sits on outputs 0 and 1, so a plain { }.play goes there.
@@ -26,8 +27,21 @@ getNet = { |name, other = 0|
 	if(UGen.buildSynthDef.notNil) { In.kr(15000 + k) } { netSeen[k] ? other }
 };
 
+// Events that all languages share, each on its own sample. ~fire.(\hit) or ~fire.(\hit, 0.8) anywhere in code or a pattern; in a sound, ~fire.(\hit, Impulse.ar(4)).
+// In a sound, ~on.(\hit) is a trigger: EnvGen.ar(Env.perc, ~on.(\hit)). In code, ~on.(\hit, { |value| ... }) runs that, a few milliseconds late.
+sigOf = { |name| name = name.asSymbol; sigs[name] ?? { var k = sigs.size; if(k > 63) { Error("There are more than 64 events").throw }; sigs[name] = k; tell.("sig", k, 0, name); k } };
+fireSig = { |name, value = 1|
+	var k = sigOf.(name);
+	if(UGen.buildSynthDef.notNil) { var x = value.asArray[0]; Out.ar(896 + k, case { x.isKindOf(UGen).not } { Impulse.ar(0) * x } { x.rate == \audio } { x } { Trig1.ar(K2A.ar(x), SampleDur.ir) * K2A.ar(x) }) } { s.sendBundle(s.latency, ["/twinlane/fire", k, value.asFloat]) };
+	value
+};
+onSig = { |name, func|
+	var k = sigOf.(name);
+	if(UGen.buildSynthDef.notNil) { In.ar(960 + k) } { if(sigWhen[k].isNil) { sigWhen[k] = IdentityDictionary.new }; if(func.isNil) { sigWhen[k].removeAt(currentEnvironment) } { sigWhen[k][currentEnvironment] = func }; nil }
+};
+
 // Notes for the grid: ~toGrid.("Drums", [[36, 110, 0], [38, 100, 1, 0.25]])  - note, velocity, beat, length - or a pattern and how many beats of it:
-// ~toGrid.("Bass", Pbind(\\degree, Pseq([0, 3, 5], inf), \\dur, 0.5), 16). The channel is a name or a number; a name that is not there gets a new one.
+// ~toGrid.("Bass", Pbind(\degree, Pseq([0, 3, 5], inf), \dur, 0.5), 16). The channel is a name or a number; a name that is not there gets a new one.
 toGrid = { |to, notes, beats = 16|
 	var list, parts;
 	if(notes.isKindOf(Pattern)) {
@@ -436,7 +450,7 @@ make = {
 		var ch = IdentityDictionary.new;
 		ch[\clock] = TempoClock(2).permanent_(true);
 		ch[\token] = 0; ch[\gen] = 0; ch[\cues] = IdentityDictionary.new;
-		ch[\env] = Environment.new; ch[\env].put(\send, sendNet).put(\get, getNet).put(\toGrid, toGrid); topEnvironment.put(\send, sendNet).put(\get, getNet).put(\toGrid, toGrid);
+		ch[\env] = Environment.new; ch[\env].put(\send, sendNet).put(\get, getNet).put(\fire, fireSig).put(\on, onSig).put(\toGrid, toGrid); topEnvironment.put(\send, sendNet).put(\get, getNet).put(\fire, fireSig).put(\on, onSig).put(\toGrid, toGrid);
 		ch[\env].use {
 			~track = c; ~bus = Bus(\audio, busOf.(c), 2, s); ~clock = ch[\clock]; ~song = shared;
 			~buf = { |name| pool[name.asSymbol] !? { pool[name.asSymbol][\buf] } };
@@ -494,7 +508,7 @@ make = {
 		var p = pats[m[0]], code = File.readAllString(m[1].asString), atOnce = m[2] == 1, waits = m[2] == 2, bangToo = m[3] > 0;
 		AppClock.sched(0, {
 			var env = Environment.new, was = TempoClock.default, bare = unplayed.(code), func, res, err, k = chans[p[\src]][\clock], beat;
-			env.put(\send, sendNet).put(\get, getNet).put(\toGrid, toGrid).put(\clock, p[\clock]).put(\song, shared).put(\master, chans[master][\clock]);
+			env.put(\send, sendNet).put(\get, getNet).put(\fire, fireSig).put(\on, onSig).put(\toGrid, toGrid).put(\clock, p[\clock]).put(\song, shared).put(\master, chans[master][\clock]);
 			env.put(\note, { |note = 60, vel = 100, beats = 0.25, track = 0| (midinote: note, velocity: vel, sustain: beats, track: track).play });
 			func = (bare ? code).compile;
 			if(func.isNil) { err = "Syntax error. The lines above say where" } {
@@ -560,6 +574,7 @@ make = {
 		};
 		tell.(if(err.isNil) { "def" } { "deferror" }, id, 0, err ? "");
 	});
+	receive.('/tl/sig', { |m| sigWhen[m[0].asInteger] !? { |all| all.copy.keysValuesDo { |env, f| env.use { var r = f.value(m[1]); if(r.isKindOf(Pattern) or: { r.isKindOf(Event) }) { r.play(~clock) } } } } });
 	receive.('/tl/net', { |m| netSeen[m[0]] = m[1] });
 	receive.('/tl/patch', { |m|                         // a function or a SynthDef from a patch window, compiled for Twinlane's own server
 		var err, def, func = File.readAllString(m[1].asString).compile;
@@ -582,6 +597,7 @@ make = {
 
 	// Ctrl+. frees everything; put the groups back so the next clip works.
 	CmdPeriod.add({
+		sigWhen.clear;
 		hushes.do { |h| h.do { |x| x[2].free } }; hushes = [nil, nil]; pats.do { |p| p !? { p[\on] = false; patStop.(p); tell.("pattern", p[\id], 0) } };
 		chans.do { |ch, c| ch[\token] = ch[\token] + 1; ch[\gen] = ch[\gen] + 1; ch[\player] = nil; ch[\synth] = nil; ch[\fx] = IdentityDictionary.new; ch[\want] = nil; ch[\made] = nil };
 		AppClock.sched(0.1, { s.bind { makeGroups.value }; nil });

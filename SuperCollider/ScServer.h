@@ -21,6 +21,7 @@ public:
     // Audio thread: one block of kBlock samples that begins at `oscTime` (NTP units).
     // Unused channels may be null.
     void perform (int offset, const char* data, int size); // audio thread: an OSC message carried out within the next block
+    float* audio (int bus); bool wrote (int bus) const; void touch (int bus); // audio thread: one audio bus, whether something played into it in the block that just ran, and to say that it holds something for the next
     float* controls(); int numControls() const; // audio thread: the control buses
     void run (const float* const* in, float* const* out, int64_t oscTime, double sampleRate);
 

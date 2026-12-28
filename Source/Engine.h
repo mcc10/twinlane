@@ -220,7 +220,7 @@ private:
 
     void locate (double absLines, int blockSize);
     double laneInc (int t) const;
-    std::array<Event, 512> arpIn; void arpeggiate (int t, int n); void noteEffects (int t, int n); void clearArps (bool alsoLive); void stopNow(); void followSpeed (int t); void runCode(); void startCode (bool now); void applyShape (Shape&, const float* l, const float* r, float* toL, float* toR, int n) const; static void setShape (Shape&, const Step&);
+    std::array<Event, 512> arpIn; void arpeggiate (int t, int n); void noteEffects (int t, int n); void clearArps (bool alsoLive); void stopNow(); void followSpeed (int t); void runCode(); void ownSignals(); struct Own { int taken = -1, beat = -1, bar = -1, play = -1, stop = -1, tempo = -1; std::array<int, kTracks> hit, note; std::array<int, 128> cc; bool on = false; juce::int64 last = -1; float bpm = 0; } own; void startCode (bool now); void applyShape (Shape&, const float* l, const float* r, float* toL, float* toR, int n) const; static void setShape (Shape&, const Step&);
     void segment (juce::AudioBuffer<float>& out, const juce::AudioBuffer<float>& in, const juce::MidiBuffer&, int pos, int n, double endsAt);
     void renderTrack (int t, juce::AudioBuffer<float>& out, const juce::AudioBuffer<float>& in, int pos, int n, double endsAt);
     void collect (int t, const PatternTrack&, int len, double scanEnd, double linc, int n);

@@ -518,6 +518,18 @@ In the Code view, **+ Block** adds an instrument or an effect in **SuperCollider
 
 The number after the name is what you get before anybody has set it. Try **Conductor** (ChucK) on one channel and **Filter that listens to another block** (SuperCollider, under Examples) on another.
 
+**Events between languages:** one piece of code fires a name, and any other code, in any language and channel, answers on that very sample.
+
+| | fire | answer |
+|---|---|---|
+| ChucK | `TL.fire("hit");` or `TL.fire("hit", 0.8);` | `TL.on("hit") => now;`, then `TL.value("hit")` |
+| Pure Data | `s !hit` | `r !hit` |
+| Csound | `chnset k(0.8), "!hit"` | `instr on_hit`, with the value in `p4` |
+| SuperCollider, in code or a pattern | `~fire.(\hit, 0.8)` | `~on.(\hit, { \|value\| ... })`, a few milliseconds late |
+| SuperCollider, in a sound | `~fire.(\hit, Impulse.ar(4))` | `EnvGen.ar(Env.perc, ~on.(\hit))` |
+
+Twinlane fires some itself: `beat` (1 to 4), `bar`, `play`, `stop`, `tempo` (BPM), `ch3` for every note or pad on the third channel (its value is how hard, up to 1), `note3` for the same with the note's number, and `cc74` for that knob of your MIDI controller. So a trigger lane can fire code in all four languages at once. When the one that answers runs before the one that fires, or fires in SuperCollider, the answer is 64 samples late (1.3 ms), and always by the same amount.
+
 ## Patterns: code that plays the instruments
 
 **Patterns**, under the grid (also under Windows, or Tab+P), is a code window whose patterns play the instruments of your song: samples, synths, drum racks, the piano and VSTs. Each tab is a pattern in **SuperCollider**, **Pure Data**, **Csound** or **ChucK**. The first button switches the language, and its menu has ready-made patterns in all four. Up to twelve play at once.
@@ -615,7 +627,7 @@ Click a file to hear it, use the arrow keys to go through a folder, and double-c
 - **Opacity:** turn the mouse wheel over an eye, or right-click it. The line below the eye shows how much. At 50% the closed eye only dims the screen.
 - **Tint:** right-click the closed eye to give it a colour instead of black, one from the list or your own. Amber at 30%, locked, makes a warm screen for the night.
 - Both can be on together: the picture then lies over the dark or the tint.
-- **Negative**, the half-filled circle after the eyes, turns the colours of the whole screen round, in every program. It is also in the menu of either eye. It is a switch of its own and does not end when the mouse moves. (Windows only.)
+- **Negative**, the half-filled circle after the eyes, turns the colours of the whole screen round, in every program. It is also in the menu of either eye. It is a switch of its own and does not end when the mouse moves. The wheel over it, or a right-click, sets its opacity: 60% is a soft negative, 40% and less only washes the colours out. It steps over 50%, where a picture and its negative add up to plain grey. (Windows only.)
 - **Lock**, the padlock beside each: locked, the eye stays, and you can work through it as if it were not there. Not locked, moving the mouse or pressing a key ends it.
 - To end a locked eye, click it again. A locked black screen leaves the two eyes in view. **Esc twice, quickly,** closes both and ends the negative, also from another program.
 - **What the open eye shows:** right-click it and choose **What it shows**, or Windows > **Eyes**. It is made of layers, up to eight, one over another or in strips. The idea is that of [Sonic Visualiser](https://www.sonicvisualiser.org). **+ Layer** has a spectrogram, a melodic range, peak frequencies, a spectrum with note names, a waveform and a stereo picture.

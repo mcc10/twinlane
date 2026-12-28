@@ -196,6 +196,9 @@ ScServer::~ScServer()
 }
 bool ScServer::send (const char* d, int n) { return deliver (impl->world, d, n, &Impl::onReply, impl.get()); }
 void ScServer::perform (int offset, const char* d, int n) { impl->driver->perform (offset, d, n); }
+float* ScServer::audio (int b) { auto* w = impl->world; return w->mAudioBus + b * w->mBufLength; }
+bool ScServer::wrote (int b) const { auto* w = impl->world; return w->mAudioBusTouched[b] == w->mBufCounter - 1; }
+void ScServer::touch (int b) { auto* w = impl->world; w->mAudioBusTouched[b] = w->mBufCounter; }
 float* ScServer::controls() { return impl->world->mControlBus; }
 int ScServer::numControls() const { return (int) impl->world->mNumControlBusChannels; }
 void ScServer::run (const float* const* in, float* const* out, int64_t t, double r) { impl->driver->run (in, out, (int64) t, r); }
