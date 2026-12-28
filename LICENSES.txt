@@ -1,0 +1,43 @@
+Twinlane itself: GNU Affero General Public License, version 3 or later (AGPL-3.0-or-later). See LICENSE.
+
+Twinlane contains:
+
+JUCE 8 (AGPLv3)                          https://github.com/juce-framework/JUCE
+SuperCollider 3.14.1, server and UGens   https://github.com/supercollider/supercollider   (GPL-3.0-or-later)
+Pure Data 0.56 (BSD-3-Clause)              https://github.com/pure-data/pure-data   by Miller Puckette and others
+libpd (BSD-3-Clause)                      https://github.com/libpd/libpd   by Peter Brinkmann and others
+Csound 7 (LGPL-2.1-or-later)              https://github.com/csound/csound   by Barry Vercoe, John ffitch and many others
+Csound manual (GFDL-1.3)                  https://github.com/csound/manual   its pages are in the help window; the licence is inside csound-manual.zip, the sounds of its examples in csound-sounds.zip
+ChucK (MIT or GPL-2.0-or-later, your choice)  https://github.com/ccrma/chuck   by Ge Wang, Perry R. Cook and others, with the Synthesis ToolKit
+Signalsmith Stretch 1.3.2 and Signalsmith Linear (MIT)   https://github.com/Signalsmith-Audio/signalsmith-stretch   by Geraint Luff, Signalsmith Audio; changes the speed of audio without its pitch
+FST, Free Studio Technology (GPL-3.0)      https://git.iem.at/zmoelnig/FST   by IOhannes m zmoelnig; describes the older VST plug-in kind, by reverse engineering, without Steinberg's files. In the Fst folder, with small changes that are marked
+Verovio 6.4.1 (LGPL-3.0)                  https://github.com/rism-digital/verovio   by RISM Digital and others; engraves the sheet music
+  Music fonts from Verovio: Leipzig (Etienne Darbellay, Jean-Francois Marti, Laurent Pugin, Klaus Rettinghaus and others), Bravura and Petaluma (Steinberg), all SIL Open Font License 1.1
+libsndfile 1.2.2 (LGPL-2.1-or-later)     https://github.com/libsndfile/libsndfile
+Hydra (hydra-synth 1.4.0, AGPL-3.0)       https://github.com/hydra-synth/hydra-synth   by Olivia Jack and others; its generator, without the browser parts, is Video/Hydra/hydra.js
+QuickJS (MIT) by Fabrice Bellard and Charlie Gordon, and CHOC (ISC) by Tracktion, both as a part of JUCE: they run that code
+Boost (Boost Software License)           https://www.boost.org
+sc3-plugins 3.13.0 (GPL-2.0-or-later)    https://github.com/supercollider/sc3-plugins      (by many authors, named in each folder)
+Synthesis ToolKit 4 (MIT style)          inside sc3-plugins; by Perry R. Cook and Gary P. Scavone
+TLSF (GPL / LGPL)                        inside the SuperCollider source
+
+The effects in the Faust folder are Twinlane's own code, using parts of the Faust libraries   https://github.com/grame-cncm/faustlibraries
+  by Grame, Julius O. Smith III and others (LGPL-2.1-or-later with an exception for compiled code, and STK-4.3, MIT style).
+  Tone stacks from the Guitarix project (LGPL). Old synth filters by Eric Tarr and Dario Sanfilippo. Plate by Jakob Zerbian. Hall: zita-rev1 by Fons Adriaensen, in Faust by Julius O. Smith III.
+  The Faust compiler itself is not in Twinlane.
+
+The synth library (SuperCollider/library, sources and licences in its sources folder):
+  SCLOrkSynths (GPL-3.0), by Bruno Ruviaro and the SCLOrk contributors   https://github.com/SCLOrk/SCLOrkSynths
+  SuperDirt synths (GPL-2.0-or-later), by Julian Rohrhuber and contributors   https://github.com/musikinformatik/SuperDirt
+  Sonic Pi synths (MIT and GPL-3.0; some designs from Overtone, used under its GPL-2.0-or-later option), by Sam Aaron and contributors   https://github.com/sonic-pi-net/sonic-pi
+  Compiled for Twinlane, levelled, and a few changed: a shorter look-ahead in Sonic Pi's synths so notes land on time.
+  The same synths as editable code are in SuperCollider/patches/scpatches.zip, under the same licences. Those written in Overtone were turned
+  into SuperCollider code from their compiled form by SuperCollider/patches/decompile.py.
+
+Piano samples: Salamander Grand Piano V3, by Alexander Holm (Yamaha C5)
+  Creative Commons Attribution 3.0, https://creativecommons.org/licenses/by/3.0/
+  Changed for Twinlane: one velocity layer, thirty notes, shortened, levelled and compressed to Ogg Vorbis.
+
+The starter drum sounds are made by Twinlane itself (Source/Kits.cpp).
+
+If you give the built program to someone else, give them its source code too, under these terms.
