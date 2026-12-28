@@ -2,6 +2,7 @@
 #include "SynthLibrary.h"
 #include "Engine.h"
 #include "Blocks.h"
+#include "Patterns.h"
 
 namespace tl
 {
@@ -18,7 +19,7 @@ static inline float hermite (const float* d, int len, double pos)
 static bool runsOver (const Clip&, int len);
 
 Engine::~Engine() = default;
-Engine::Engine() : blocks (std::make_unique<BlockRack>()) { for (auto& x : padMap) x = -1; for (auto& x : listenOn) x = -1; padScratch.ensureSize (8192); setSong (std::make_shared<Song>()); std::swap (graph, pending); hasPending = false; song = graph->song; prepare (44100, 512); }
+Engine::Engine() : blocks (std::make_unique<BlockRack>()), patterns (std::make_unique<PatternRack>()) { for (auto& x : padMap) x = -1; for (auto& x : listenOn) x = -1; padScratch.ensureSize (8192); setSong (std::make_shared<Song>()); std::swap (graph, pending); hasPending = false; song = graph->song; prepare (44100, 512); }
 
 void Engine::prepare (double newRate, int block)
 {
@@ -336,7 +337,8 @@ void Engine::runCode()
     codeClock.used[kMaster] = true; codeClock.beat[kMaster] = masterLines / song->lpb; codeClock.perSecond[kMaster] = inc * rate / song->lpb;
     for (int c = kMaster * 2; c < kMaster * 2 + 2; ++c) { in[c] = codeWas.getReadPointer (c); out[c] = codeOut.getWritePointer (c); }
     const float* live[] { codeLiveWas.getReadPointer (0), codeLiveWas.getReadPointer (1) }; 
-    numCodeHits = std::min (numCodeHits, CodeSource::kMaxHits / 2); std::array<CodeSource::PadHit, CodeSource::kMaxHits> hits; const float* through[kCodeChannels * 2]; std::copy_n (in, kCodeChannels * 2, through); blocks->begin (codeClock, through, live, rate); const int got = code->run (through, out, live, codeClock, hits.data()); blocks->finish (in, out); for (int i = 0; i < got && numCodeHits < CodeSource::kMaxHits; ++i) codeHits[(size_t) numCodeHits++] = hits[(size_t) i];
+    numCodeHits = std::min (numCodeHits, CodeSource::kMaxHits / 2); std::array<CodeSource::PadHit, CodeSource::kMaxHits> hits; const float* through[kCodeChannels * 2]; std::copy_n (in, kCodeChannels * 2, through); blocks->begin (codeClock, through, live, rate); const int got = code->run (through, out, live, codeClock, hits.data()); blocks->finish (in, out);
+    for (int i = 0; i < got; ++i) { const auto& h = hits[(size_t) i]; if (h.pattern >= 0) { if (h.pattern < PatternRack::kPats) patterns->add ({ h.offset, h.pattern, h.note, h.velocity, h.track + 1, h.inst, h.seconds < 0 ? -1.0 : std::max (1.0, h.seconds * rate) }); } else if (numCodeHits < CodeSource::kMaxHits) codeHits[(size_t) numCodeHits++] = h; } patterns->begin (codeClock, live, rate, out);
 }
 
 // An instrument changed places in the list: the notes that sound, and what each column played last, go by its new number.
@@ -351,7 +353,7 @@ void Engine::followMove()
 void Engine::stopNow()
 {
     if (ringOut) for (int t = 0; t < kTracks; ++t) { auto& ts = tracks[(size_t) t]; const auto& pat = *song->patterns[(size_t) currentPattern()]; if (const double line = ts.twin - (double) ts.lap * pat.lines; playing && line > 0.5) carry (t, pat, line); }
-    playing = false; clearArps (true); for (auto& x : padOn) x.fill (false);
+    if (patternRecord.phase == 2) endPatternTake(); playing = false; clearArps (true); for (auto& x : padOn) x.fill (false);
     for (int t = 0; t < kTracks; ++t)
     {
         if (! ringOut) for (auto& x : tracks[(size_t) t].tails) x.dying = true;
@@ -398,7 +400,7 @@ void Engine::process (juce::AudioBuffer<float>& out, const juce::AudioBuffer<flo
     }
 
     const int cmd = command.exchange (0);
-    bool wantsLead = false; if (code) { wantsLead = song->master.code.running(); for (int t : song->layout) wantsLead |= song->tracks[(size_t) t].code.running(); for (auto& q : song->patterns) for (int t : song->layout) wantsLead |= ! q->tracks[(size_t) t].code.empty(); }
+    bool wantsLead = false; if (code) { wantsLead = song->master.code.running(); for (int t : song->layout) wantsLead |= song->tracks[(size_t) t].code.running(); for (auto& q : song->patterns) for (int t : song->layout) wantsLead |= ! q->tracks[(size_t) t].code.empty(); wantsLead |= patternLead; }
     if (cmd == 1)
     {
         if (playing) stopNow();
@@ -413,7 +415,7 @@ void Engine::process (juce::AudioBuffer<float>& out, const juce::AudioBuffer<flo
         lead = wantsLead ? codeSet || blockLead ? (int) (kCodeLead * rate) : 2 * CodeSource::kBlock : 0; // blocks in the built-in languages are ready at once
         if (code && codeBusy) { const double bar = song->lpb * 4.0, soonest = masterLines + kCodeLead * rate * inc; lead = (int) std::lround ((std::ceil ((soonest - free) / bar) * bar + free - masterLines) / inc); }
         playing = lead == 0; // code needs a moment's notice to be on time for the first beat
-        if (code) startCode (true);
+        if (code) startCode (true); if (patternRecord.phase == 1) beginPatternTake();
     }
     else if (cmd == 2) { stopNow(); lead = 0; if (code) startCode (false); }
 
@@ -422,7 +424,7 @@ void Engine::process (juce::AudioBuffer<float>& out, const juce::AudioBuffer<flo
         const double target = host.ppq * song->lpb;
         if (host.playing && target >= 0)
         {
-            if (! hostWasPlaying || ! playing) { locate (target, n); playing = true; hostWasPlaying = true; lead = 0; if (code) startCode (true); }
+            if (! hostWasPlaying || ! playing) { locate (target, n); playing = true; hostWasPlaying = true; lead = 0; if (code) startCode (true); if (patternRecord.phase == 1) beginPatternTake(); }
             else if (std::abs (target - absLines) > 0.02 + inc * 4) locate (target, n);
         }
         else if (hostWasPlaying) { stopNow(); hostWasPlaying = false; if (code) startCode (false); }
@@ -485,7 +487,7 @@ void Engine::process (juce::AudioBuffer<float>& out, const juce::AudioBuffer<flo
             const int was = currentPattern(), len = song->patterns[(size_t) was]->lines;
             free = std::max (0.0, free - len);
             if (songMode) seqPos = (seqPos + 1) % (int) song->order.size();
-            const int now = currentPattern();
+            const int now = currentPattern(); if (patternRecord.phase == 1) beginPatternTake(); else if (patternRecord.phase == 2) { ++takeTurn; if (patternRecord.left > 0 && --patternRecord.left == 0) endPatternTake(); }
             for (int t = 0; t < kTracks; ++t)
             {
                 auto& ts = tracks[(size_t) t]; const bool sync = song->tracks[(size_t) t].sync; if (! sync && now == was) continue;
@@ -501,7 +503,7 @@ void Engine::process (juce::AudioBuffer<float>& out, const juce::AudioBuffer<flo
                 ts.scan = 0; ++ts.pass;
                 ts.skipLine = ts.skipLine >= len ? ts.skipLine - len : -1;
                 if (ts.recActive && ts.numSplits < (int) ts.splits.size())
-                    ts.splits[(size_t) ts.numSplits++] = { clock + (song->tracks[(size_t) t].recordOwnOutput || song->tracks[(size_t) t].recordCode ? 0 : recordLatency.load()), 0.0, currentPattern() };
+                    ts.splits[(size_t) ts.numSplits++] = { clock + (ownTape (t) ? 0 : recordLatency.load()), 0.0, currentPattern() };
             }
             placeLfos (false);
         }
@@ -553,7 +555,7 @@ void Engine::process (juce::AudioBuffer<float>& out, const juce::AudioBuffer<flo
 void Engine::segment (juce::AudioBuffer<float>& out, const juce::AudioBuffer<float>& in, const juce::MidiBuffer& midi, int pos, int n, double endsAt)
 {
     // First every track's events, then the sound: a drum rack may play its pads on other tracks.
-    readLive (midi, in, pos, n);
+    readLive (midi, in, pos, n); playPatterns (n, endsAt);
     for (int t : song->layout) { gather (t, n, endsAt); noteEffects (t, n); arpeggiate (t, n); }
     runLfos (n, true); // those that say where notes go come first
     for (int t : song->layout) sendNotes (t);
@@ -1266,13 +1268,13 @@ void Engine::routePads (int t)
 void Engine::gather (int t, int n, double endsAt)
 {
     auto& ts = tracks[(size_t) t]; const auto& tr = song->tracks[(size_t) t]; const int pi = currentPattern(); const auto& pat = *song->patterns[(size_t) pi]; const int len = pat.lines; const double linc = laneInc (t); const bool run = playing;
-    ts.numEvents = 0; if (run && song->plays (t, Song::notes, pi)) collect (t, pat.tracks[(size_t) t], len, endsAt >= 0 && tr.sync ? ts.local + linc * endsAt : ts.local + linc * n, linc, n);
-    if (const bool on = ! run || song->plays (t, Song::notes, pi); on != ts.gridOn) { ts.gridOn = on; if (! on) for (int c = 0; c < kCols; ++c) addEvent (t, { 0, 1, c, 0, -1, 0, 0, 0, false }); } // muted: the notes that sound are let go
+    const bool over = run && patternRecord.phase == 2 && ((patternRecord.notes >> t) & 1) != 0 && ! patternRecord.keep; /* being written anew, so what was there is silent */ const bool heard = run && ! over && song->plays (t, Song::notes, pi); ts.numEvents = 0; if (heard) collect (t, pat.tracks[(size_t) t], len, endsAt >= 0 && tr.sync ? ts.local + linc * endsAt : ts.local + linc * n, linc, n);
+    if (const bool on = ! run || heard; on != ts.gridOn) { ts.gridOn = on; if (! on) for (int c = 0; c < kCols; ++c) addEvent (t, { 0, 1, c, 0, -1, 0, 0, 0, false }); } // muted: the notes that sound are let go
     for (int i = 0; i < numLive; ++i)
     {
         const auto& m = live_[(size_t) i]; const bool mine = m.track == t; if (m.on && ! mine) continue; // releases go to every track, in case another was selected while the key was down
         addEvent (t, { m.offset, m.on ? 0 : 1, -1, m.note, m.inst, m.velocity, 0, 0, false });
-        if (! recording || ! mine) continue;
+        if (m.made || ! recording || ! mine) continue;
         int to = t; if (const auto* r = m.inst >= 0 && m.inst < (int) song->instruments.size() && song->instruments[(size_t) m.inst] ? song->instruments[(size_t) m.inst]->rack.get() : nullptr) if (const int pad = r->padFor (m.note); pad >= 0 && song->has (r->pads[(size_t) pad].out)) to = r->pads[(size_t) pad].out; // a pad with a track of its own is written there
         if (armed[(size_t) to]) continue; auto& home = tracks[(size_t) to];
         NoteEvent ne { to, pi, 0, 0, m.note, m.velocity, m.on, ! run, m.inst };
@@ -1282,8 +1284,46 @@ void Engine::gather (int t, int n, double endsAt)
             if (quantise && m.on) k = (long) std::floor (at + 0.5); else ne.delay = (int) ((at - (double) now) * 256.0);
             if (k > now) { if (home.skipLine != k) home.skipNotes.reset(); home.skipLine = k; home.skipNotes[(size_t) ne.note] = true; } ne.line = (int) (k % len);
         }
-        const auto s = noteFifo.write (1); if (s.blockSize1 > 0) noteBuf[(size_t) s.startIndex1] = ne;
+        say (ne);
     }
+    for (int id = 0; code && id < PatternRack::kPats; ++id) if (const auto& how = patterns->set[(size_t) id]; how.wanted && how.bangFrom == t && how.to != t) for (int i = 0; i < ts.numEvents; ++i) if (const auto& e = ts.events[(size_t) i]; e.type == 0) { bool made = false; for (int k = 0; k < numLive; ++k) made |= e.col < 0 && live_[(size_t) k].made && live_[(size_t) k].note == e.note && live_[(size_t) k].offset == e.offset; if (! made) patterns->noteBang (id, e.offset); } // a note here is a bang for that pattern, unless a pattern played it: two could set each other off for ever
+}
+
+void Engine::say (const NoteEvent& e) { const auto s = noteFifo.write (1); if (s.blockSize1 > 0) noteBuf[(size_t) s.startIndex1] = e; }
+void Engine::beginPatternTake() { patternRecord.phase = 2; ++takeTurn; wiped.fill (-1); }
+void Engine::endPatternTake()
+{
+    patternRecord.phase = 0; for (int id = 0; id < PatternRack::kPats; ++id) if ((patternRecord.ids >> id) & 1) patterns->set[(size_t) id].muted = true; // the grid takes over on this very sample
+    patterns->letGo |= patternRecord.ids; patternRecord.done = true;
+}
+// What patterns play goes the same way as the notes of a keyboard. Here they also end when their time is over, and are written down.
+void Engine::playPatterns (int n, double endsAt)
+{
+    auto& q = *patterns; const bool taking = playing && patternRecord.phase == 2; const int pi = currentPattern(), len = song->patterns[(size_t) pi]->lines; auto add = [&] (Live e) { if (numLive < (int) live_.size()) { e.made = true; live_[(size_t) numLive++] = e; } };
+    if (taking && ! patternRecord.keep) for (int t : song->layout) if ((patternRecord.notes >> t) & 1) { const auto& tr = song->tracks[(size_t) t]; const long turn = (tr.sync || songMode ? takeTurn : 0) * 4096 + (long) std::floor (tracks[(size_t) t].local / len + 1.0e-6); if (turn != wiped[(size_t) t]) { wiped[(size_t) t] = turn; NoteEvent e { t, pi, 0, 0, 0, 0, false, false }; e.kind = NoteEvent::wipe; say (e); } }
+    auto end = [&] (int i, int at)
+    {
+        auto& h = heldNotes[(size_t) i]; add ({ at, h.note, 0, h.track, h.inst, false }); if (h.line >= 0) { NoteEvent e { h.track, h.pattern, h.line, h.delay, h.note, 0, false, false, h.inst }; e.kind = NoteEvent::ends; e.len = (float) (h.lines + laneInc (h.track) * at); say (e); }
+        h = heldNotes[(size_t) --numHeld];
+    };
+    if (const auto ids = q.letGo.exchange (0)) { for (int i = numHeld; --i >= 0;) if ((ids >> heldNotes[(size_t) i].id) & 1) end (i, 0); int kept = 0; for (int i = 0; i < q.numNotes; ++i) if (((ids >> q.notes[(size_t) i].id) & 1) == 0 || ! q.set[(size_t) q.notes[(size_t) i].id].muted) q.notes[(size_t) kept++] = q.notes[(size_t) i]; q.numNotes = kept; }
+    for (int guard = 0; guard < 4096; ++guard)
+    {
+        int first = -1, over = -1; for (int i = 0; i < q.numNotes; ++i) if (first < 0 || q.notes[(size_t) i].offset < q.notes[(size_t) first].offset) first = i; for (int i = 0; i < numHeld; ++i) if (const auto& h = heldNotes[(size_t) i]; h.left >= 0 && h.left < n && (over < 0 || h.left < heldNotes[(size_t) over].left)) over = i;
+        if (over >= 0 && (first < 0 || heldNotes[(size_t) over].left <= q.notes[(size_t) first].offset)) { end (over, (int) heldNotes[(size_t) over].left); continue; }
+        if (first < 0 || q.notes[(size_t) first].offset >= n) break; const auto e = q.notes[(size_t) first]; const auto& how = q.set[(size_t) e.id]; if (playing && endsAt >= 0 && e.offset >= endsAt - 1 && e.offset > 0) { q.notes[(size_t) first].offset = n; continue; } // a hair before the pattern of the song ends: it belongs to the next one
+        for (int i = first; i + 1 < q.numNotes; ++i) q.notes[(size_t) i] = q.notes[(size_t) i + 1]; --q.numNotes; if (e.note < 0) { for (int i = numHeld; --i >= 0;) if (heldNotes[(size_t) i].id == e.id) end (i, e.offset); continue; }
+        for (int i = numHeld; --i >= 0;) if (const auto& h = heldNotes[(size_t) i]; h.id == e.id && h.note == e.note && h.lane == e.lane) end (i, e.offset); if (e.vel <= 0 || how.muted) continue;
+        const int inst = e.inst >= 0 ? e.inst : how.inst >= 0 ? how.inst.load() : currentInst.load(); int t = e.lane > 0 && e.lane <= (int) song->layout.size() ? song->layout[(size_t) e.lane - 1] : how.to.load(); if (! song->has (t)) t = midiTrack; if (inst >= (int) song->instruments.size() || ! song->instruments[(size_t) inst]) continue;
+        add ({ e.offset, e.note, e.vel, routeOf (inst, t), inst, true }); HeldNote h { e.id, e.note, e.lane, routeOf (inst, t), inst, e.len < 0 ? -1.0 : e.offset + e.len };
+        if (taking && ((patternRecord.midi >> e.id) & 1))
+        {
+            const double at = tracks[(size_t) t].local + laneInc (t) * e.offset; long ticks = (long) std::floor (at * 256 + 0.5); const long near = ((ticks + 128) >> 8) << 8; if (std::abs (ticks - near) <= 2) ticks = near; // within a hundredth of a step, it is on it
+            NoteEvent ne { t, pi, (int) ((ticks >> 8) % len), (int) (ticks & 255), e.note, e.vel, true, false, inst }; ne.kind = NoteEvent::made; if (e.len >= 0) ne.len = (float) (e.len * laneInc (t)); else { h.track = routeOf (inst, t); h.pattern = pi; h.line = ne.line; h.delay = ne.delay; h.lines = -laneInc (t) * e.offset; } say (ne);
+        }
+        if (numHeld < (int) heldNotes.size()) heldNotes[(size_t) numHeld++] = h; else add ({ std::min (n - 1, e.offset + 1), e.note, 0, h.track, inst, false });
+    }
+    for (int i = 0; i < q.numNotes; ++i) q.notes[(size_t) i].offset -= n; for (int i = 0; i < numHeld; ++i) { auto& h = heldNotes[(size_t) i]; if (h.left >= 0) h.left = std::max (0.0, h.left - n); h.lines += laneInc (h.track) * n; }
 }
 
 void Engine::renderTrack (int t, juce::AudioBuffer<float>& out, const juce::AudioBuffer<float>& in, int pos, int n, double endsAt)
@@ -1313,7 +1353,7 @@ void Engine::renderTrack (int t, juce::AudioBuffer<float>& out, const juce::Audi
     const float* il = in.getNumChannels() > 0 ? in.getReadPointer (0, pos) : nullptr;
     const float* ir = in.getNumChannels() > 1 ? in.getReadPointer (1, pos) : il;
     // Record before the filter and fader, so a take plays back through the same strip. The old audio is silent meanwhile.
-    const bool taping = run && recording && armed[(size_t) t] && (tr.recordCode ? code != nullptr : tr.recordOwnOutput || il != nullptr);
+    const bool taping = run && (tapesPattern (t) ? patternRecord.phase == 2 : recording && armed[(size_t) t] && (tr.recordCode ? code != nullptr : tr.recordOwnOutput || il != nullptr));
     // The guitar synth listens to the audio of the twinlane and to the input that is heard here, so both are needed before the notes.
     guitarAt = pos; guitarLive[0] = monitor[(size_t) t] ? il : nullptr; guitarLive[1] = monitor[(size_t) t] ? ir : nullptr; guitarInst = tr.synth.inst; guitarOn = tr.synth.on && guitarInst >= 0 && guitarInst < (int) graph->synths.size() && graph->synths[(size_t) guitarInst] != nullptr; float *gl = guitarIn.getWritePointer (0), *gr = guitarIn.getWritePointer (1); auto clean = [&] (float* a, float* b)
     {
@@ -1370,12 +1410,12 @@ void Engine::renderTrack (int t, juce::AudioBuffer<float>& out, const juce::Audi
         float* x = padWork.getWritePointer ((int) k * 2); float* y = padWork.getWritePointer ((int) k * 2 + 1); for (int i = 0; i < n; i += kChunk) runBus (b.nodes, padChain (b.slot, b.pad), x + i, y + i, pos + i, i, std::min (kChunk, n - i), 1); juce::FloatVectorOperations::add (wl, x, n); juce::FloatVectorOperations::add (wr, y, n);
     }
     if (! guitarOn) clean (wl, wr);
-    float tapeL[CodeSource::kBlock], tapeR[CodeSource::kBlock]; const bool codeOnly = taping && tr.recordCode;
+    float tapeL[CodeSource::kBlock], tapeR[CodeSource::kBlock]; const bool codeOnly = taping && tr.recordCode && ! tapesPattern (t);
     if (codeOnly) { std::fill_n (tapeL, n, 0.0f); std::fill_n (tapeR, n, 0.0f); } // with code on, n is never more than a block
     if (code) mixCode (t, ts.codeGain, song->plays (t, Song::code, pi) ? (p[pCode] / 0.8f) * (p[pCode] / 0.8f) : 0.0f, wl, wr, n, codeOnly ? tapeL : nullptr, codeOnly ? tapeR : nullptr);
     ts.codeLines += linc * n;
     if (codeOnly) record (t, tapeL, tapeR, n, len, twinc);
-    else if (taping) { if (tr.recordOwnOutput) record (t, wl, wr, n, len, twinc); else record (t, il, ir, n, len, twinc); }
+    else if (taping) { if (tr.recordOwnOutput || tapesPattern (t)) record (t, wl, wr, n, len, twinc); else record (t, il, ir, n, len, twinc); }
     else if (ts.recActive) { endTake (t); ts.recActive = false; ts.numSplits = 0; }
     if (guitarOn) { juce::FloatVectorOperations::add (wl, gl, n); juce::FloatVectorOperations::add (wr, gr, n); } // the clean guitar, as loud as the mix lets it be
     else if (monitor[(size_t) t] && il != nullptr && ! taken[(size_t) t])
@@ -1647,7 +1687,7 @@ void Engine::endTake (int t)
 void Engine::record (int t, const float* l, const float* r, int n, int len, double linc)
 {
     auto& ts = tracks[(size_t) t];
-    const int lat = song->tracks[(size_t) t].recordOwnOutput || song->tracks[(size_t) t].recordCode ? 0 : recordLatency.load();
+    const int lat = ownTape (t) ? 0 : recordLatency.load();
     auto push = [&] (int off, double line)
     {
         if (ts.numSplits < (int) ts.splits.size()) ts.splits[(size_t) ts.numSplits++] = { clock + off + lat, line, currentPattern() };

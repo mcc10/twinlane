@@ -40,6 +40,10 @@ jobs:
       - name: Play SuperCollider code with only what is inside Twinlane
         timeout-minutes: 8
         run: build/TwinlaneTests_artefacts/Release/TwinlaneTests.exe --code built-in
+      - name: Play patterns in SuperCollider onto the instruments, and record them
+        timeout-minutes: 5
+        continue-on-error: true # it measures in real time, on a machine that others use too
+        run: build/TwinlaneAppTests_artefacts/Release/TwinlaneAppTests.exe --patterns sc
       - name: Install SuperCollider, to test the code terminals with the real thing
         shell: pwsh
         run: |

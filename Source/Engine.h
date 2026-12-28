@@ -21,7 +21,7 @@ struct Take
     double lines = 0; bool moved = false;
 };
 
-struct NoteEvent { int track, pattern, line, delay, note, vel; bool on, stepInput; int inst = -1; };
+struct NoteEvent { int track, pattern, line, delay, note, vel; bool on, stepInput; int inst = -1; enum Kind { byHand, made, ends, wipe } kind = byHand; float len = 0; }; // made: by a pattern, len lines long, or 0 until its `ends` says so. wipe: a recording goes over this lane from the top
 struct CcEvent { int cc, value; };
 
 struct HostInfo { bool valid = false, playing = false; double bpm = 120, ppq = 0; };
@@ -66,8 +66,8 @@ struct CodeSource
     virtual ~CodeSource() = default;
     // in and out: two channels per track, then two for the master. A channel nobody needs is null.
     // live: the audio input. Pads that code plays go into `hits`, up to maxHits; returns how many.
-    struct PadHit { int offset = 0, pad = 0, velocity = 100, track = -1; bool on = true; };
-    static constexpr int kMaxHits = 64;
+    struct PadHit { int offset = 0, pad = 0, velocity = 100, track = -1; bool on = true; int pattern = -1, note = 0, inst = -1; float seconds = -1; }; // pattern: not a pad but a note of that pattern, for the channel at place `track` + 1, or its own
+    static constexpr int kMaxHits = 128;
     virtual int run (const float* const* in, float* const* out, const float* const* live, const CodeClock&, PadHit* hits) = 0;
     // A drum pad whose sound is code: offset is within the next block.
     virtual void padOn (int /*offset*/, int /*track*/, int /*slot*/, int /*pad*/, float /*level*/, float /*note*/, float /*pan*/) {} virtual void padOff (int /*offset*/, int /*slot*/, int /*pad*/, bool /*cut*/) {}
@@ -93,7 +93,7 @@ struct PluginBox
 struct PluginShelf { virtual ~PluginShelf() = default; virtual std::shared_ptr<PluginBox> box (int id) = 0; }; // message thread
 
 struct TrackTap { virtual ~TrackTap() = default; virtual void put (int track, const float* l, const float* r, int n) = 0; virtual void settle (int n, double line) = 0; }; // hears each track after its effects and fader. settle: once for every block, with where the song is by then
-class BlockRack;
+class BlockRack; class PatternRack; struct PatNote;
 class Engine
 {
 public:
@@ -140,6 +140,9 @@ public:
 
     void setHost (std::shared_ptr<SynthHost>);         // the same for the library synths
     std::unique_ptr<BlockRack> blocks; std::atomic<bool> blockLead { false }; /* steps start some of them, so they need notice */ void useBlocks (bool); /* blocks in other languages than SuperCollider */ void setCode (std::shared_ptr<CodeSource>);        // message thread; null turns it off
+    std::unique_ptr<PatternRack> patterns; std::atomic<bool> patternLead { false }; /* some go with the song, so they need notice of its start */
+    // Records what patterns play, from the start of a pattern of the song to the end of one. phase: 0 not, 1 from the next start on, 2 it runs.
+    struct PatternRecord { std::atomic<int> phase { 0 }, left { 0 }; /* how many of the song's patterns are still to come; less than 0: until it is stopped */ std::atomic<juce::uint32> ids { 0 }, midi { 0 }, notes { 0 }, tape { 0 }; /* which patterns, those of them whose notes are written, and the channels whose notes and whose sound it keeps */ std::atomic<bool> keep { false }, done { false }; } patternRecord; bool tapesPattern (int t) const { return ((patternRecord.tape >> t) & 1) != 0; } // keep: add to the notes that are there
     static constexpr double kCodeLead = 0.2;           // seconds of notice that code gets before the song starts
 
     void audition (SamplePtr, bool again = false);                         // message thread; null stops it
@@ -220,6 +223,7 @@ private:
     void segment (juce::AudioBuffer<float>& out, const juce::AudioBuffer<float>& in, const juce::MidiBuffer&, int pos, int n, double endsAt);
     void renderTrack (int t, juce::AudioBuffer<float>& out, const juce::AudioBuffer<float>& in, int pos, int n, double endsAt);
     void collect (int t, const PatternTrack&, int len, double scanEnd, double linc, int n);
+    struct HeldNote { int id = 0, note = 0, lane = 0, track = 0, inst = -1; double left = -1, lines = 0; int pattern = 0, line = -1, delay = 0; }; std::array<HeldNote, 256> heldNotes; int numHeld = 0; std::array<long, kTracks> wiped {}; long takeTurn = 0; void playPatterns (int n, double endsAt), beginPatternTake(), endPatternTake(); bool ownTape (int t) const { return tapesPattern (t) || song->tracks[(size_t) t].recordOwnOutput || song->tracks[(size_t) t].recordCode; }
     void addEvent (int t, Event); void begin (Voice&, const InstPtr&, const SampleData&, const Event&, double startParam);
     void fire (TrackState&, const Event&, float startParam);
     void renderVoice (Voice&, float* l, float* r, int n, double pitch); void playVoice (Voice&, float* l, float* r, int n, double pitch); // the second one: with what the commands do
@@ -267,7 +271,7 @@ private:
     std::vector<std::unique_ptr<Take>> takeStore;
 
     std::array<TrackState, kTracks> tracks;
-    struct Live { int offset, note, velocity, track, inst; bool on; }; std::array<Live, 256> live_; int numLive = 0; // notes played by hand in this segment
+    struct Live { int offset, note, velocity, track, inst; bool on; bool made = false; }; std::array<Live, 256> live_; int numLive = 0; // notes played by hand in this segment
     std::array<std::bitset<128>, 9> pedalled; std::array<bool, 9> pedal {}; std::array<std::array<bool, kPads>, kMaxInst> padOn {}; std::array<CodeSource::PadHit, CodeSource::kMaxHits> codeHits; int numCodeHits = 0;
     void gather (int t, int n, double endsAt); void routePads (int t); int padTurn (int slot, int pad, int layers) { return (int) (turns[(size_t) slot][(size_t) pad]++ % (unsigned) layers); } std::array<std::array<unsigned, kPads>, kMaxInst> turns {}; void hitPad (int t, int offset, int slot, int pad, int vel, const Step&, float from = 0, bool backwards = false, int column = -1, int how = 0); void letGo (int offset, int slot, int pad); void readLive (const juce::MidiBuffer&, const juce::AudioBuffer<float>&, int pos, int n);
     double free = 0, absLines = 0, inc = 0; // free = lines since the pattern (or loop) began
@@ -287,8 +291,8 @@ private:
     void renderGuitar (int t, const PatternTrack&, float* l, float* r, int at, int n, double line, double linc, float lean); void synthKnobs (int t, const PatternTrack&, const SynthPlan&, int inst, double line, SynthKnobs&);
   
 
-    juce::AbstractFifo noteFifo { 512 }, ccFifo { 512 };
-    std::array<NoteEvent, 512> noteBuf; std::array<CcEvent, 512> ccBuf;
+    juce::AbstractFifo noteFifo { 4096 }, ccFifo { 512 };
+    std::array<NoteEvent, 4096> noteBuf; void say (const NoteEvent&); std::array<CcEvent, 512> ccBuf;
 };
 
 // Offline rendering, used for bouncing and export.

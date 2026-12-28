@@ -1654,7 +1654,7 @@ void Editor::mouseDown (const juce::MouseEvent& e)
 }
 void Editor::windowMenu()
 {
-    PopupMenu m; const auto& n = windowNames(); for (int i = 0; i < n.size(); ++i) { if (i == 4 || i == 6 || i == updateWindow) m.addSeparator(); m.addItem (n[i], true, windowIsOpen (p, i), [this, i] { openWindow (p, i); }); }
+    PopupMenu m; const auto& n = windowNames(); for (int i = 0; i < n.size(); ++i) { if (i == patternWindow) continue; if (i == 4 || i == 6 || i == updateWindow) m.addSeparator(); m.addItem (n[i], true, windowIsOpen (p, i), [this, i] { openWindow (p, i); }); if (i == 4) m.addItem (n[patternWindow], true, windowIsOpen (p, patternWindow), [this] { openWindow (p, patternWindow); }); }
     m.addSeparator(); m.addItem ("Eyelid: black screen until you touch something", [this] { shutEyes (*this); }); m.showMenuAsync (PopupMenu::Options().withTargetComponent (windows));
 }
 
@@ -1672,6 +1672,7 @@ bool Editor::keyPressed (const juce::KeyPress& k)
     if (tabDown || m.isAltDown()) if (const int d = code >= '0' && code <= '9' ? code - '0' : code >= K::numberPad0 && code <= K::numberPad9 ? code - K::numberPad0 : -1; d >= 0) { tabUsed = true; goTo (d); return true; }
     if ((tabDown || m.isAltDown()) && code == 'M') { tabUsed = true; showMixer (away() || ! mixing); return true; }
     if ((tabDown || m.isAltDown()) && code == 'V') { tabUsed = true; showVideo (! film); return true; }
+    if ((tabDown || m.isAltDown()) && code == 'P') { tabUsed = true; openWindow (p, patternWindow); return true; }
     if (code == K::F1Key) { openWindow (p, keysWindow); return true; }
     if (code == K::tabKey && ! m.isCommandDown()) { if (! tabDown) { tabDown = true; tabUsed = false; tabBack = m.isShiftDown(); nameTabs(); } return true; } // held with a number: a view. Tapped: the next track, once it is let go
     if (code == K::spaceKey) { playPause (m.isShiftDown()); return true; }

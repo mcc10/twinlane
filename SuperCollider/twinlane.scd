@@ -7,6 +7,7 @@ var outs = channels * 2, ins = outs + 2;                 // the first pair of in
 var chans, shared = Environment.new, pool = IdentityDictionary.new, defCount = 0;
 var epoch = -1, running = false, quantBars = 1, masterGroup, options, tell, evalCode, make, prepare, start, launch;
 var setClock, toGrid, portal, netOf, nets = IdentityDictionary.new, netSeen = Array.newClear(64), sendNet, getNet, dest, route, stop, applyFx, busOf, dryOf, makeGroups, regionOf, receive, cue, hush, hushes, busy = false, terms = IdentityDictionary.new, termGroup, evalIn, termsOff = 0, sortFx, looses = IdentityDictionary.new, loosen, clipsOff = 0, unplayed, evalLoose;
+var pats = Array.newClear(12), patOf = IdentityDictionary.new, patMake, patTime, patStart, patStop, patBang, patPlay, patNotes, patLoop, plainNote;
 
 // Channel 32 is the master and sits on outputs 0 and 1, so a plain { }.play goes there.
 dest = { |c| chans[c][\to] ? c };                         // the channel a strip's clips play through
@@ -321,6 +322,73 @@ launch = { |c, row, code, armOnly = false|
 	};
 };
 
+// ---------- patterns that play the song's instruments ----------
+// The Patterns window. Each one has a clock of its own, which follows the master's or a channel's at any ratio, and starts at beat 0. An event of the ordinary
+// kind on such a clock is a note for Twinlane: \\degree, \\note, \\midinote, chords, \\dur, \\legato, \\amp or \\velocity all count. \\inst picks another instrument of the
+// song by its number, \\track another channel. With an \\instrument it is a SynthDef, and sounds on the pattern's channel.
+// ~bang = { ... } is called for each bang; a pattern or an event that it gives back is played. Without one, a bang starts the pattern from the top.
+patTime = { |p, secs|                                     // sets its clock by the one it follows
+	var k = chans[p[\src]][\clock];
+	setClock.(p[\clock], k.tempo * p[\ratio], p[\a] + ((k.secs2beats(secs) - p[\b]) * p[\ratio]), secs);
+};
+patNotes = { |p, server|
+	var own = { |k| currentEnvironment.includesKey(k) }, tempo = thisThread.clock.tempo, strum = ~strum ? 0, notes = ~midinote.value.asArray;
+	var vel = case { own.(\velocity) } { ~velocity.value } { own.(\amp) or: { own.(\db) } } { ~amp.value.asArray.collect { |x| if(x > 0) { 127 * (x.min(1) ** 0.15) } { 0 } } } { 100 };
+	var secs = ~sustain.value / tempo;
+	[notes, vel, ~track ? 0, secs, ~inst ? -1].flop.do { |x, i|
+		if(x[0].isKindOf(SimpleNumber) and: { x[1] > 0 }) {
+			~schedBundleArray.value(~lag, ~timingOffset + (strum * i), server, [["/twinlane/note", x[0].round.asInteger, x[1].round.asInteger.clip(1, 127), x[2].asInteger, p[\id], x[3].asFloat.max(0.002), x[4].asInteger]], ~latency);
+		};
+	};
+};
+plainNote = Event.eventTypes[\note];
+Event.addEventType(\note, { |server|
+	var p = patOf[thisThread.clock];
+	if(p.notNil and: { (~instrument ? \default) == \default }) { patNotes.(p, server) } { plainNote.value(server) };
+});
+patMake = { |id|
+	var p = IdentityDictionary.new, clock = TempoClock(2).permanent_(true);
+	p[\id] = id; p[\clock] = clock; p[\src] = master; p[\ratio] = 1; p[\a] = 0; p[\b] = 0; p[\to] = 0; p[\every] = 0; p[\on] = false; p[\token] = 0; p[\extra] = List.new; p[\env] = Environment.new;
+	patOf[clock] = p; pats[id] = p; p
+};
+patPlay = { |p, what, beat, soon|                               // a pattern or an event, on that beat of its clock
+	var player, proto = Event.default.copy.put(\out, busOf.(p[\to])).put(\group, chans[p[\to]][\src]);
+	if(what.isKindOf(Event)) { p[\clock].schedAbs(beat, { what.copy.putAll((out: busOf.(p[\to]), group: chans[p[\to]][\src])).putAll(if(soon.notNil) { (latency: soon) } { () }).play; nil }); nil } {
+		soon !? { proto.put(\latency, soon) }; player = EventStreamPlayer(what.asStream, proto); p[\clock].schedAbs(beat, { if(p[\on]) { player.play(p[\clock], false, 0) }; nil }); player
+	};
+};
+patStop = { |p|
+	p[\token] = p[\token] + 1; p[\player] !? { p[\player].stop }; p[\player] = nil; p[\extra].do { |x| x.stop }; p[\extra].clear; p[\clock].clear;
+};
+patLoop = { |p|                                           // its own bangs, every so many beats
+	var token = p[\token], every = p[\every], first;
+	p[\loop] = (p[\loop] ? 0) + 1; first = p[\loop];
+	if(every > 0) { p[\clock].schedAbs(p[\clock].beats.roundUp(every).max(0), { if(p[\on] and: { p[\token] == token } and: { p[\loop] == first }) { patBang.(p, 0, true); every } { nil } }) };
+};
+patBang = { |p, quant = 0, onClock = false|
+	var clock = p[\clock], beat = if(quant > 0) { clock.beats.roundUp(quant) } { clock.beats }, token = p[\token], go, soon = if(quant <= 0 and: { onClock.not }) { 0.015 };       // a hand on the button does not want to wait
+	go = {
+		var made, func = p[\env][\bang];
+		if(p[\on] and: { p[\token] == token }) {
+			tell.("patbang", p[\id], 0);
+			if(func.isKindOf(Function)) {
+				p[\count] = (p[\count] ? -1) + 1;
+				try { p[\env].use { made = func.value(p[\count]) } } { |e| e.reportError };
+				if(made.isKindOf(Pattern) or: { made.isKindOf(Event) }) { patPlay.(p, made, clock.beats, soon) !? { |x| p[\extra].select(_.isPlaying.not).do { |y| p[\extra].remove(y) }; p[\extra].add(x) } };
+			} { p[\player] !? { p[\player].stop }; p[\player] = nil; p[\made] !? { p[\player] = patPlay.(p, p[\made], clock.beats, soon) } };
+		};
+		nil
+	};
+	if(onClock) { go.value } { clock.schedAbs(beat, go) };
+};
+patStart = { |p, at, bangToo = false|                     // at: a beat of the clock it follows
+	patStop.(p); p[\a] = 0; p[\b] = at; p[\count] = nil; patTime.(p, thisThread.seconds);
+	tell.("pattern", p[\id], 1);
+	p[\made] !? { if((p[\every] > 0 or: { bangToo }).not or: { p[\env][\bang].isKindOf(Function) }) { p[\player] = patPlay.(p, p[\made], 0) } };
+	p[\clock].schedAbs(0, { if(p[\on]) { tell.("pattern", p[\id], 2); if(bangToo and: { p[\every] <= 0 }) { patBang.(p, 0, true) } }; nil });
+	patLoop.(p);
+};
+
 // A channel's effects work on its sound one after another, as their blocks stand.
 sortFx = { |c| var ch = chans[c]; ch[\fxOrder].do { |row| ch[\fx][row] !? { |x| x.moveToTail(ch[\fxGroup]) } } };
 
@@ -387,8 +455,13 @@ make = {
 		m.drop(3).clump(4).do { |q|
 			chans[q[0].asInteger] !? { |ch| if(q[2] > 0) { setClock.(ch[\clock], q[2], q[1], at) } };
 		};
+		pats.do { |p| p !? { if(chans[p[\src]].isNil) { p[\src] = master }; patTime.(p, at) } };
 		if(now != epoch) {
 			epoch = now; running = m[1] > 0;
+			pats.do { |p| p !? {
+				var q = m.drop(3).clump(4).detect { |x| x[0].asInteger == p[\src] };
+				if(p[\on]) { if(running) { if(q.notNil and: { was.not or: { q[3] > (q[1] + 0.000001) } }) { patStart.(p, q[3]) } } { if(was) { patStop.(p); tell.("pattern", p[\id], 3) } } };
+			} };
 			chans.do { |ch, c| if(was or: { running }) { stop.(c) } };
 			if(running.not) {                       // Stop means silence, not "after this note"
 				chans.do { |ch| ch[\src].set(\gate, 0, \tlgate, 0, \ccgate, 0) };
@@ -410,6 +483,37 @@ make = {
 		var c = m[0], row = m[1], code = File.readAllString(m[2].asString);
 		AppClock.sched(0, { var made = prepare.(c, code); if(made[3]) { stop.(c) }; if(made[2].notNil) { tell.("error", c, row, made[2]) } { chans[c][\cues][row] = made; tell.("cueready", c, row) }; nil });
 	});
+	12.do { |id| patMake.(id) };
+	receive.('/tl/patset', { |m|
+		var p = pats[m[0]], secs = thisThread.seconds, src = m[2].asInteger, now = p[\clock].beats, every = p[\every];
+		p[\to] = m[1].asInteger; p[\every] = m[4];
+		if(src != p[\src] or: { m[3] != p[\ratio] }) { p[\src] = src; p[\ratio] = m[3]; p[\a] = now; p[\b] = chans[src][\clock].secs2beats(secs); patTime.(p, secs) };   // it goes on from where it is
+		if(every != p[\every] and: { p[\on] }) { patLoop.(p) };
+	});
+	receive.('/tl/patrun', { |m|
+		var p = pats[m[0]], code = File.readAllString(m[1].asString), atOnce = m[2] == 1, waits = m[2] == 2, bangToo = m[3] > 0;
+		AppClock.sched(0, {
+			var env = Environment.new, was = TempoClock.default, bare = unplayed.(code), func, res, err, k = chans[p[\src]][\clock], beat;
+			env.put(\send, sendNet).put(\get, getNet).put(\toGrid, toGrid).put(\clock, p[\clock]).put(\song, shared).put(\master, chans[master][\clock]);
+			env.put(\note, { |note = 60, vel = 100, beats = 0.25, track = 0| (midinote: note, velocity: vel, sustain: beats, track: track).play });
+			func = (bare ? code).compile;
+			if(func.isNil) { err = "Syntax error. The lines above say where" } {
+				TempoClock.default = p[\clock];
+				try { env.use { res = func.value } } { |e| err = e.errorString; e.reportError };
+				TempoClock.default = was;
+				if(res.isKindOf(Event)) { res = Pn(Pfunc { res.copy }, 1) };
+				if(err.isNil and: { res.isKindOf(Pattern).not } and: { env[\bang].isKindOf(Function).not }) { err = "This has to end in a pattern, such as Pbind(...), or set ~bang = { ... }. It gave: " ++ res.class };
+			};
+			if(err.notNil) { tell.("pattern", p[\id], 4, err) } {          // a mistake never stops what plays
+				p[\env] = env; p[\made] = if(res.isKindOf(Pattern)) { Penvir(env, res) }; p[\on] = true;
+				beat = k.beats + 0.02; if(running and: { quantBars > 0 } and: { atOnce.not }) { beat = beat.roundUp(quantBars * beatsPerBar) };
+				if(waits and: { running.not }) { patStop.(p); tell.("pattern", p[\id], 3) } { patStart.(p, beat, bangToo) };
+			};
+			nil
+		});
+	});
+	receive.('/tl/patstop', { |m| var p = pats[m[0]]; p[\on] = false; patStop.(p); tell.("pattern", p[\id], 0) });
+	receive.('/tl/patbang', { |m| patBang.(pats[m[0]], m[1]) });
 	receive.('/tl/order', { |m| chans[m[0]][\fxOrder] = m.drop(1).asArray; sortFx.(m[0]) });
 	receive.('/tl/route', { |m| route.(m[0], m[1]) });
 	receive.('/tl/cue', { |m| cue.(m[0], m[1], m[2], m[3]) });
@@ -478,7 +582,7 @@ make = {
 
 	// Ctrl+. frees everything; put the groups back so the next clip works.
 	CmdPeriod.add({
-		hushes.do { |h| h.do { |x| x[2].free } }; hushes = [nil, nil];
+		hushes.do { |h| h.do { |x| x[2].free } }; hushes = [nil, nil]; pats.do { |p| p !? { p[\on] = false; patStop.(p); tell.("pattern", p[\id], 0) } };
 		chans.do { |ch, c| ch[\token] = ch[\token] + 1; ch[\gen] = ch[\gen] + 1; ch[\player] = nil; ch[\synth] = nil; ch[\fx] = IdentityDictionary.new; ch[\want] = nil; ch[\made] = nil };
 		AppClock.sched(0.1, { s.bind { makeGroups.value }; nil });
 		tell.("allstopped", 0, 0);

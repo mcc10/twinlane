@@ -1,4 +1,5 @@
 #include "Processor.h"
+#include "Patterns.h"
 #include "Blocks.h"
 #include "ClipEdit.h"
 #include "Shared.h"
@@ -190,7 +191,7 @@ void Processor::prepareTakes()
     int armed = 0; double frames = 0, longest = 1;
     for (auto& p : model.patterns) longest = std::max (longest, (double) p->lines);
     for (int t : model.layout)
-        if (engine.armed[(size_t) t])
+        if (engine.armed[(size_t) t] || engine.tapesPattern (t))
         {
             ++armed;
             const auto& tr = model.tracks[(size_t) t];
@@ -699,7 +700,7 @@ void Processor::timerCallback()
 {
     tidyColumns(); engine.keysBase = 12 * ui.octave;
     NoteEvent n;
-    while (engine.popNote (n)) recordNote (n);
+    while (engine.popNote (n)) if (n.kind == NoteEvent::byHand) recordNote (n); else recordMade (n);
     if (! engine.recording) chordKeys.clear();
     CcEvent c;
     const auto ms = juce::Time::getMillisecondCounter();
@@ -751,7 +752,7 @@ void Processor::commitTakes()
                 p->tracks[(size_t) k->track].overlay (c);
                 s.patterns[(size_t) k->pattern] = p;
             });
-            if (const auto& tr = model.tracks[(size_t) k->track]; tr.recordsNotes()) findNotes ({ d }, -1, tr.synth.on ? tr.synth.inst : -1); // the guitar synth's notes are for its own patch
+            if (engine.tapesPattern (k->track)) patternRecord.taped.insert ({ k->pattern, k->track }); else if (const auto& tr = model.tracks[(size_t) k->track]; tr.recordsNotes()) findNotes ({ d }, -1, tr.synth.on ? tr.synth.inst : -1); // the guitar synth's notes are for its own patch
         }
         k->state = Take::idle;
     }
@@ -1082,7 +1083,7 @@ int Processor::termOf (const juce::String& doc) const { for (int k = 0; k < Bloc
 void Processor::stopTerm (const juce::String& doc) { for (int k = 0; k < BlockRack::kTerms; ++k) if (engine.blocks->termOn (k) && (doc.isEmpty() || termDocs[(size_t) k] == doc)) { engine.blocks->stopTerm (k); termCores[(size_t) k] = nullptr; } }
 void Processor::blockTick()
 {
-    engine.blocks->tidy(); const bool any = anyNative(); bool used = false; for (auto& m : made) used |= m.on; for (int k = 0; k < BlockRack::kTerms; ++k) { used |= engine.blocks->termOn (k) || termCores[(size_t) k] != nullptr; if (auto& c = termCores[(size_t) k]) if (const auto t = c->printed(); t.length() > termHeard[(size_t) k]) { code.note (t.substring (termHeard[(size_t) k])); termHeard[(size_t) k] = t.length(); } } engine.blocks->termsHushed = terminalOff; if (! any && ! used) { engine.useBlocks (false); return; } engine.useBlocks (true); engine.blocks->hushed = hushed || rate() != blockRate;
+    engine.blocks->tidy(); const bool any = anyNative(); bool used = false; for (auto& m : made) used |= m.on; for (auto& x : playing) used |= x.on && x.doc.lang.isNotEmpty(); for (int k = 0; k < BlockRack::kTerms; ++k) { used |= engine.blocks->termOn (k) || termCores[(size_t) k] != nullptr; if (auto& c = termCores[(size_t) k]) if (const auto t = c->printed(); t.length() > termHeard[(size_t) k]) { code.note (t.substring (termHeard[(size_t) k])); termHeard[(size_t) k] = t.length(); } } engine.blocks->termsHushed = terminalOff; if (! any && ! used) { engine.useBlocks (false); return; } engine.useBlocks (true); engine.blocks->hushed = hushed || rate() != blockRate;
     if (blockRate <= 0) blockRate = rate(); if (blockRate != rate()) { engine.blocks->clear(); for (auto& t : termCores) t = nullptr; for (auto& m : made) { const bool was = m.on; m = {}; m.again = was; } blockRate = rate(); }
     bool changed = false, notice = false; for (int c = 0; c < kCodeChannels; ++c)
     {
@@ -1112,7 +1113,7 @@ void Processor::codeTick()
     else if (! codeTried && code.state == CodeBridge::off) { bool any = false; for (int c = 0; c < kCodeChannels; ++c) if (c == kMaster || model.has (c)) for (int r = 0; r < kCodeRows; ++r) any |= ! model.codeOf (c).native (r) && (model.codeOf (c).runs (r) || (c != kMaster && r < kClips && stepped (c, r))) && allowed (model.codeOf (c).text[(size_t) r]); if (any) startCode(); }
     if (code.state == CodeBridge::ready && codeInsts != model.instruments) { codeInsts = model.instruments; code.sendSamples (model); }
     if (code.state == CodeBridge::ready) { for (int c = 0; c < kCodeChannels; ++c) if (c == kMaster || model.has (c)) { code.route (c, codePlaysInto (c)); code.setOrder (c, model.codeOf (c).blocks()); } } else for (int c = 0; c < kCodeChannels; ++c) code.routed[(size_t) c] = c;
-    blockTick(); cueCode();
+    patternTick(); blockTick(); cueCode();
 }
 
 juce::AudioProcessorEditor* Processor::createEditor() { return new Editor (*this); }
