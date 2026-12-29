@@ -1,3 +1,4 @@
+#include "Font.h"
 #include "Editor.h"
 #include "Carry.h"
 #include "Plugins.h"
@@ -159,7 +160,7 @@ void PadsView::kitMenu()
 }
 void PadsView::fill (int from, const juce::StringArray& files)
 {
-    std::vector<SamplePtr> got; String bad; for (auto& f : files) { if (from + (int) got.size() >= kPads) break; if (auto s = loadAudioFile (juce::File (f), 60)) got.push_back (s); else bad << juce::File (f).getFileName() << "\n"; }
+    std::vector<SamplePtr> got; String bad; for (auto& f : files) { if (isFont (f)) { if (p.openFont) p.openFont (juce::File (f), -1); continue; } /* it gets a slot of its own */ if (from + (int) got.size() >= kPads) break; if (auto s = loadAudioFile (juce::File (f), 60)) got.push_back (s); else bad << juce::File (f).getFileName() << "\n"; }
     if (! got.empty()) changeRack ([&] (Rack& r) { for (size_t i = 0; i < got.size(); ++i) { auto& x = r.pads[(size_t) from + i]; x.sample = got[i]; x.name = got[i]->name; x.start = 0; x.end = 1; } }); if (bad.isNotEmpty()) tell ("Could not load", bad);
 }
 void PadsView::loadPad()

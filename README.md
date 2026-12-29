@@ -328,6 +328,20 @@ Drag an instrument by its name onto a pad, or a pad onto the instrument list. It
 
 **Sound > New > Piano.** A sampled Yamaha C5 grand for an MPK Mini or any other keyboard. It answers to how hard you play and to the sustain pedal.
 
+## SoundFonts and SFZ
+
+A SoundFont (`.sf2` or `.sf3`) is one file with many instruments in it. An SFZ (`.sfz`) is a text file beside a folder of WAV, FLAC or OGG files, usually one instrument. Twinlane plays both. None come with it.
+
+- **To open one:** **Sound > New > SoundFont or SFZ file...**, or drop the file on the window or on a slot, or load it from the Files tab.
+- **A file with several presets** shows them as a list, by bank and number. Click one to hear it, Enter to keep it. Type to find one. Only the preset you choose is loaded. Bank 128 is the drums.
+- **Another preset...** under the name changes it later. Your notes, the channel and the knobs stay.
+- **An SFZ that switches its way of playing with a key**, such as long and short notes, shows those as a list too. Each is an instrument of its own here, and the switch keys do nothing.
+- **Gain** and **Fine** act on everything. **Attack** and **Release** are added to what the file says.
+- **The song keeps where the file is, not its sounds**, so songs stay small. If the file has moved, Twinlane says so when you open the song, and that instrument is silent. Select it and click **Find the file...**. Others that lie in the same folder are found with it. A file beside the song is found by itself.
+- A file may use up to 1.6 GB of memory. An SFZ with many samples loads in the background.
+
+What is played: velocity layers, what the strength of a note and its key do to its loudness and brightness, stereo pairs, tuning, loops, volume, pan, envelopes, a fixed low-pass, taking turns (round robin), random choice, and groups that cut each other off, like open and closed hats. What is not: vibrato and filter movement that the file itself makes, its own effects, what wheels and pedals would do, and SFZ sounds for letting go of a key.
+
 ## ChucK
 
 ChucK is a language where time is part of the code: `1::second => now;` waits a second. Its engine is built in, so nothing needs installing.
@@ -354,7 +368,7 @@ WAV, AIFF, MP3, FLAC and OGG load everywhere a sample can go: slots, pads, lanes
 
 ## Finding an instrument
 
-**New** and **Replace** on the Sound tab open one list of everything that can be an instrument: synths, the SuperCollider library and your own synths, Pure Data, Csound and ChucK instruments, VSTs, drum racks, the piano, those already in the song, and the sounds in the folder of your Files tab. Type part of a name, or a kind such as `bass` or `VST`; several words narrow it further.
+**New** and **Replace** on the Sound tab open one list of everything that can be an instrument: synths, the SuperCollider library and your own synths, Pure Data, Csound and ChucK instruments, VSTs, drum racks, the piano, SoundFonts and SFZ files, those already in the song, and the sounds in the folder of your Files tab. Type part of a name, or a kind such as `bass` or `VST`; several words narrow it further.
 
 - **Click** one to try it. It goes into the slot and plays a note, and the list stays open, so you can play it on your keyboard and click the next.
 - **Enter** takes the marked one and closes the list. **Done** or Esc keeps what was tried last. Undo brings back what was there.
@@ -699,7 +713,7 @@ The **LFO** tab moves controls for you: a trance gate on a volume, a wobble on a
 
 ## Files
 
-Click a file to hear it, use the arrow keys to go through a folder, and double-click to load it into the selected instrument slot. Drag files onto a slot or a twinlane. Bookmark keeps a folder in Places. Browser playback skips the effects and is never recorded.
+Click a file to hear it (SoundFonts, SFZ and MIDI files only say what is in them), use the arrow keys to go through a folder, and double-click to load it into the selected instrument slot. Drag files onto a slot or a twinlane. Bookmark keeps a folder in Places. Browser playback skips the effects and is never recorded.
 
 **The song's name, or a scope.** The button in the title bar changes what the top shows, one step with each click: **Name** is the song's name with the logo, **Scope** puts a scope where the logo is and takes the name away, **Both** has the scope and the name, and **Logo** has neither. That way you can listen without the name in mind. File > **At the top, show** has the same four, also in a DAW. Click the scope for the large one. The choice is kept.
 
@@ -1100,7 +1114,7 @@ The Twinlane program can use VST3 plug-ins from other makers, and the older VST2
 
 ## Code
 
-`Model.h` song data, `Guitar` the notes of a recorded guitar, `Engine` audio thread, `Effects` lane effects, `Synth` the modular synth, `SynthText` its text form, `Kits` the piano and starter drums, `ProjectIO` files and export, `Processor` plugin and recording, `Code` the link to SuperCollider and `SuperCollider/` its built-in engine and start-up script, `Editor`, `SynthView`, `Rack`, `Pads`, `Browser`, `CodeView` and `Scopes` interface, `Tests` timing tests (`-DTWINLANE_TESTS=ON`; `--code` plays real SuperCollider code).
+`Model.h` song data, `Guitar` the notes of a recorded guitar, `Engine` audio thread, `Effects` lane effects, `Synth` the modular synth, `SynthText` its text form, `Kits` the piano and starter drums, `Font` SoundFonts and SFZ files, `ProjectIO` files and export, `Processor` plugin and recording, `Code` the link to SuperCollider and `SuperCollider/` its built-in engine and start-up script, `Editor`, `SynthView`, `Rack`, `Pads`, `Browser`, `CodeView` and `Scopes` interface, `Tests` timing tests (`-DTWINLANE_TESTS=ON`; `--code` plays real SuperCollider code).
 
 JUCE is AGPLv3 or commercial, and SuperCollider's engine is GPLv3 or later. If you give the built program to anyone else, it has to come with its source under those terms. libsndfile, also built in, is LGPL.
 

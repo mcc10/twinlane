@@ -4,6 +4,7 @@
 #include "UserSynths.h"
 #include "Engine.h"
 #include "Kits.h"
+#include "Font.h"
 #include "SynthLibrary.h"
 #include <juce_data_structures/juce_data_structures.h>
 #include <juce_dsp/juce_dsp.h>
@@ -127,6 +128,7 @@ void saveSong (const Song& s, juce::OutputStream& out)
              .setProperty ("one", i->oneShot, nullptr).setProperty ("out", i->out, nullptr).setProperty ("slices", sl.joinIntoString (","), nullptr);
             if (i->fromRack >= 0) v.setProperty ("fromRack", i->fromRack, nullptr);
             if (i->piano) v.setProperty ("piano", true, nullptr);
+            if (i->font) v.setProperty ("font", i->font->file, nullptr).setProperty ("fontPreset", i->font->preset, nullptr).setProperty ("fontBank", i->font->bank, nullptr).setProperty ("fontProgram", i->font->program, nullptr);
             if (const auto& k = i->keys; ! (k == KeyPlay())) v.setProperty ("kMode", k.mode, nullptr).setProperty ("kOrder", k.order, nullptr).setProperty ("kOct", k.octaves, nullptr).setProperty ("kChord", k.chord, nullptr).setProperty ("kGrid", k.grid, nullptr).setProperty ("kLatch", k.latch, nullptr).setProperty ("kFree", k.free, nullptr).setProperty ("kSteps", k.steps, nullptr).setProperty ("kHz", k.hz, nullptr).setProperty ("kGate", k.gate, nullptr);
             if (i->lib) saveLib (v, *i->lib);
             if (i->plugin) { savePlug (v, *i->plugin); v.setProperty ("plugId", i->plugId, nullptr); for (int k = 0; k < kPlugKnobs; ++k) v.setProperty (Identifier ("pv" + String (k)), i->plugV[(size_t) k], nullptr); }
@@ -275,6 +277,7 @@ std::shared_ptr<Song> loadSong (juce::InputStream& in)
             i->lib = loadLib (v); i->fromRack = juce::jlimit (-1, kMaxInst - 1, (int) v.getProperty ("fromRack", -1));
             { KeyPlay k; auto num = [&] (const char* n, double d, double lo, double hi) { const double x = v.getProperty (n, d); return std::isfinite (x) ? juce::jlimit (lo, hi, x) : d; }; k.mode = (int) num ("kMode", 0, 0, 2); k.order = (int) num ("kOrder", 0, 0, kArpOrders - 1); k.octaves = (int) num ("kOct", 1, 1, 4); k.chord = (int) num ("kChord", 0, 0, (double) arpChords().size() - 1); k.grid = v["kGrid"]; k.latch = v["kLatch"]; k.free = v["kFree"]; k.steps = num ("kSteps", 1, 0.0625, 256); k.hz = (float) num ("kHz", 8, 0.25, 60); k.gate = (float) num ("kGate", 0.6, 0.05, 1); i->keys = k; }
             if (v["piano"]) { const auto q = makePiano(); i->piano = true; i->zones = q->zones; }
+            if (v.hasProperty ("font")) restoreFont (*i, { v["font"].toString(), v["fontPreset"].toString(), (int) v["fontBank"], (int) v["fontProgram"], {}, false });
             if (v.hasProperty ("rack"))
             {
                 auto k = std::make_shared<Rack>(); const auto notes = ints (v["rack"].toString()); for (size_t q = 0; q < notes.size() && q < (size_t) kPads; ++q) k->notes[q] = juce::jlimit (-1, 127, notes[q]); k->home = juce::jlimit (0, kTracks - 1, (int) v["home"]);

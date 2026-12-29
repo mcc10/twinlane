@@ -4,6 +4,7 @@
 #include "Processor.h"
 #include "Patch.h"
 #include <map>
+struct InstFinder;
 
 // Red, green and blue, each with one job. Blue: chosen or switched on. Green: playing or sounding. Red: recording, muted, wrong, or an effect command.
 namespace col
@@ -286,14 +287,14 @@ public: std::function<void (int)>& onPadFx() { return pads.onFx; }
     bool isInterestedInDragSource (const SourceDetails&) override { return true; }
     void itemDropped (const SourceDetails&) override; void itemDragMove (const SourceDetails&) override;
     void loadInto (int slot, tl::SamplePtr);
-    void loadBeside (tl::SamplePtr, bool replace = false);  // replace: the selected slot or pad, whatever is there; else a free one
+    void openFont (const juce::File&, int slot); /* -1: the first empty one */ void loadBeside (tl::SamplePtr, bool replace = false);  // replace: the selected slot or pad, whatever is there; else a free one
     void tick();
 private:
     static constexpr int kChanW = 46; juce::Rectangle<int> chanBox (int slot) const; void editChannel (int slot); void channelMenu (int slot); // the box beside a name: the channel it plays on
     int dropAt = -1, carried = -1; bool dropOnto = false; juce::uint32 scrolled = 0; std::unique_ptr<juce::TextEditor> typing; void itemDragExit (const SourceDetails&) override { dropAt = -1; repaint(); } int rowAt (int y) const { return juce::jlimit (0, tl::kMaxInst - 1, top + (y - list.getY()) / 20); } bool ontoRack (const SourceDetails&) const;
     const tl::Instrument* inst() const; void load(); void sliceMenu(); void waveMenu (double at); void audition (int note);
     Processor& p; juce::Rectangle<int> list, wave; int top = 0, drag = -1, sounding = -1, held = -1, before = -1; /* held: the instrument the mouse has by its name; before: the one that was open */ Knob sense; Btn toGridB { "Into the grid", col::play }; void slicesMenu(); void setSense (float); const std::vector<tl::Hit>& hitsOf (const tl::SamplePtr&); std::vector<tl::Hit> hits; tl::SamplePtr hitsFor; std::array<float, 128> glow {}; std::array<juce::uint8, 128> litWas {}; int litFor = -1;
-    void newMenu (bool replace = false); juce::PopupMenu everyInstrument (int slot, bool replace); std::unique_ptr<juce::Component> finder; void replaceFile(); Btn swapB { "Replace" }, hearB { "Hear" }; static bool hears() { return settings().getBoolValue ("hearClick", true); } SynthView synth; LibraryView library; PluginView plugin; PadsView pads; KeysView keys; bool sizing = false; RecorderView recorder; bool recOpen = false; juce::ScrollBar slotBar { true }; int shownSlot = -1; void showSlots (int from); void scrollBarMoved (juce::ScrollBar*, double at) override { showSlots (juce::roundToInt (at)); } BrowserView files; Btn boardsB { "Controllers" }, backB { "< Drum rack" }, recB { "Record", col::rec }, newB { "New" }, fromB { "" }, toB { "" }, waitB { "Wait for sound" }, inB { "" }; juce::Rectangle<int> area;
+    void newMenu (bool replace = false); juce::PopupMenu everyInstrument (int slot, bool replace); std::unique_ptr<juce::Component> finder; void showFinder (std::unique_ptr<InstFinder>), placeFont (const juce::File&, int bank, int program, int slot), fontFile (int slot), findFont(); Btn fontB { "" }; void replaceFile(); Btn swapB { "Replace" }, hearB { "Hear" }; static bool hears() { return settings().getBoolValue ("hearClick", true); } SynthView synth; LibraryView library; PluginView plugin; PadsView pads; KeysView keys; bool sizing = false; RecorderView recorder; bool recOpen = false; juce::ScrollBar slotBar { true }; int shownSlot = -1; void showSlots (int from); void scrollBarMoved (juce::ScrollBar*, double at) override { showSlots (juce::roundToInt (at)); } BrowserView files; Btn boardsB { "Controllers" }, backB { "< Drum rack" }, recB { "Record", col::rec }, newB { "New" }, fromB { "" }, toB { "" }, waitB { "Wait for sound" }, inB { "" }; juce::Rectangle<int> area;
     std::array<double, 4> at4 { -1, -1, -1, -1 }; std::function<void (int)> onAutomate; Btn lfoB { "LFO: start, end, loop", col::fx }; Btn waveB { "Edit" }, loadB { "Load" }, sliceB { "Slice" }, loopB { "Loop off" }, revB { "Reverse" }, oneB { "One-shot" };
     NumberBox root { "Root", 0, 127, 1, 0 };
     std::array<Knob, 6> knobs; std::unique_ptr<juce::FileChooser> chooser;

@@ -1,4 +1,5 @@
 void writeCrashesTo (const wchar_t* file, const char* version); // see Crash.cpp
+#include "Font.h"
 #include "Processor.h"
 #include "Resample.h"
 #include "Patterns.h"
@@ -482,6 +483,7 @@ juce::String Processor::whySilent (int note) const
     if (in == nullptr) return "Slot " + two + " is empty, so the keys are silent. Choose an instrument on the Sound tab, or load a sound into this slot from Files";
     const int t = model.has (in->out) ? in->out : ui.track; if (! model.has (t)) return {}; const auto& tr = model.tracks[(size_t) t]; bool solo = false; for (int q : model.layout) solo |= model.tracks[(size_t) q].solo;
     if (tr.mute) return tr.name + " is muted, so " + in->name + " is silent there"; if (solo && ! tr.solo) return "Another track is on solo, so " + in->name + " is silent on " + tr.name; if (tr.params[pVolume] <= 0) return "The volume of " + tr.name + " is all the way down";
+    if (in->font && in->font->missing) return tl::fileNameOf (in->font->file) + " could not be loaded, so " + in->name + " is silent. Click Find the file on the Sound tab"; if (in->font && in->zones) { bool any = false; for (auto& z : *in->zones) any |= note >= z.lo && note <= z.hi; if (! any) return in->name + " has no sound on this key. Try another octave with [ and ]"; }
     if (in->rack) { const int pad = in->rack->padFor (note); if (pad < 0 || ! in->rack->pads[(size_t) pad].sounds()) return "This key has no sound in " + in->name + ". Other keys, or another octave with [ and ], may reach its pads"; }
     if (in->synth && ! engine.monitor[(size_t) t]) { bool guitar = false, own = false; for (auto& m : in->synth->modules) { guitar |= m.type == mAudioIn; own |= m.type == mOsc || m.type == mNoise; } if (guitar && ! own) return in->name + " is played by your guitar. Turn on hear in for " + tr.name + ", or choose another instrument for the keys"; }
     return {};

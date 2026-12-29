@@ -1,6 +1,7 @@
 #include "InstFinder.h"
 #include "Editor.h"
 #include "ProjectIO.h"
+#include "Font.h"
 using juce::String; using juce::PopupMenu;
 
 InstFinder::InstFinder (juce::Component& o, const String& where, const PopupMenu& from, std::function<void()> menu, std::function<void()> closed, std::function<void()> heard) : owner (o), title (where), onClosed (std::move (closed)), onHeard (std::move (heard))
@@ -18,7 +19,7 @@ void InstFinder::flatten (const PopupMenu& m, const String& path, std::vector<It
 }
 void InstFinder::soundsFrom (const juce::File& folder, std::function<void (juce::File)> chosen)
 {
-    if (! folder.isDirectory()) return; juce::Component::SafePointer<InstFinder> me (this); const auto wild = tl::audioWildcard(); juce::Thread::launch ([me, folder, wild, chosen]
+    if (! folder.isDirectory()) return; juce::Component::SafePointer<InstFinder> me (this); const auto wild = tl::audioWildcard() + ";" + tl::kFonts; juce::Thread::launch ([me, folder, wild, chosen]
     {
         std::vector<juce::File> v; const auto t0 = juce::Time::getMillisecondCounter(); for (const auto& e : juce::RangedDirectoryIterator (folder, true, wild, juce::File::findFiles | juce::File::ignoreHiddenFiles)) { v.push_back (e.getFile()); if (v.size() >= 20000 || juce::Time::getMillisecondCounter() - t0 > 8000) break; }
         juce::MessageManager::callAsync ([me, v = std::move (v), folder, chosen] { if (! me) return; for (auto& f : v) { const auto in = f.getParentDirectory() == folder ? String() : f.getParentDirectory().getRelativePathFrom (folder); me->sounds.push_back ({ f.getFileNameWithoutExtension(), "Sounds in " + folder.getFileName(), in.isEmpty() ? f.getFileExtension().substring (1).toUpperCase() : in, [chosen, f] { chosen (f); }, col::vol }); } me->fill(); });
@@ -31,9 +32,9 @@ std::vector<InstFinder::Item> InstFinder::look (const String& text) const
 }
 void InstFinder::fill()
 {
-    items.clear(); if (find.getText().trim().isNotEmpty()) items = look (find.getText()); else
+    find.setTextToShowWhenEmpty (hint, col::dim.brighter (0.3f));     items.clear(); if (find.getText().trim().isNotEmpty()) items = look (find.getText()); else
     {
-        juce::StringArray was; was.addTokens (settings().getValue ("recentInst"), "|", ""); String now; for (auto& w : was) for (auto& i : all) if (w.isNotEmpty() && w == i.title) { if (now.isEmpty()) { now = "Lately"; items.push_back ({ now, {}, {}, {}, {}, true }); } items.push_back (i); break; }
+        juce::StringArray was; was.addTokens (settings().getValue ("recentInst"), "|", ""); String now; if (remembers) for (auto& w : was) for (auto& i : all) if (w.isNotEmpty() && w == i.title) { if (now.isEmpty()) { now = "Lately"; items.push_back ({ now, {}, {}, {}, {}, true }); } items.push_back (i); break; }
         for (auto& i : all) { if (i.group != now) { now = i.group; items.push_back ({ now, {}, {}, {}, {}, true }); } items.push_back (i); } if (! sounds.empty()) items.push_back ({ String (sounds.size()) + " sounds in your folder: type to find one", {}, {}, {}, {}, true });
     }
     list.updateContent(); list.repaint(); int first = 0; while (first < (int) items.size() && items[(size_t) first].head) ++first; if (first < (int) items.size()) list.selectRow (first); else list.deselectAllRows(); if (first <= 1) list.scrollToEnsureRowIsOnscreen (0); repaint();
@@ -41,7 +42,7 @@ void InstFinder::fill()
 void InstFinder::go (int k, bool close)
 {
     if (k < 0 || k >= (int) items.size() || items[(size_t) k].head) return; const auto i = items[(size_t) k]; if (close && last == i.title + i.group) { leave(); return; } // Enter on what plays already: keep it
-    juce::StringArray was; was.addTokens (settings().getValue ("recentInst"), "|", ""); was.removeString (i.title); if (! i.asks) was.insert (0, i.title); while (was.size() > 6) was.remove (6); settings().setValue ("recentInst", was.joinIntoString ("|")); last = i.title + i.group; info = i.title; auto act = i.act; act(); if (close || i.asks) leave(); else { if (onHeard) onHeard(); find.grabKeyboardFocus(); repaint(); }
+    juce::StringArray was; was.addTokens (settings().getValue ("recentInst"), "|", ""); was.removeString (i.title); if (! i.asks) was.insert (0, i.title); while (was.size() > 6) was.remove (6); if (remembers) settings().setValue ("recentInst", was.joinIntoString ("|")); last = i.title + i.group; info = i.title; auto act = i.act; act(); if (close || i.asks) leave(); else { if (onHeard) onHeard(); find.grabKeyboardFocus(); repaint(); }
 }
 void InstFinder::leave() { auto c = onClosed; juce::MessageManager::callAsync ([c, o = juce::Component::SafePointer<juce::Component> (&owner)] { if (o && c) c(); }); }
 bool InstFinder::keyPressed (const juce::KeyPress& k, juce::Component*) { const int by = k == juce::KeyPress::downKey ? 1 : k == juce::KeyPress::upKey ? -1 : 0; if (by == 0) return false; int n = list.getSelectedRow() + by; while (n >= 0 && n < (int) items.size() && items[(size_t) n].head) n += by; if (n >= 0 && n < (int) items.size()) list.selectRow (n); return true; }

@@ -1,4 +1,5 @@
 #include "Editor.h"
+#include "Font.h"
 using namespace tl; using juce::String; using juce::File; using juce::PopupMenu;
 
 BrowserView::BrowserView (Processor& pr, std::function<void (SamplePtr)> l, bool pads) : p (pr), loadTo (std::move (l)), forPads (pads)
@@ -24,7 +25,7 @@ void BrowserView::open (const File& f)
     star.setToggleState (bookmarks().contains (f.getFullPathName()), juce::dontSendNotification); repaint();
     pool.addJob ([f, w = juce::Component::SafePointer<BrowserView> (this)] // off the message thread: network and USB folders can be slow
     {
-        std::vector<Row> found; const auto wild = audioWildcard() + ";*.mid;*.midi";
+        std::vector<Row> found; const auto wild = audioWildcard() + ";*.mid;*.midi;" + kFonts;
         for (const auto& e : juce::RangedDirectoryIterator (f, false, "*", File::findFilesAndDirectories | File::ignoreHiddenFiles))
         {
             if (e.isDirectory() || juce::WildcardFileFilter (wild, {}, {}).isFileSuitable (e.getFile())) found.push_back ({ e.getFile(), e.isDirectory() });
@@ -51,6 +52,7 @@ void BrowserView::select (int i, bool play)
 void BrowserView::hear (const File& f)
 {
     if (isMidiFile (f.getFullPathName())) { ++job; p.engine.audition (nullptr); info = midiSays (f); repaint(); return; } // it has no sound of its own
+    if (isFont (f.getFullPathName())) { ++job; p.engine.audition (nullptr); String wrong; const auto n = (int) fontPresets (f, wrong).size(); info = wrong.isNotEmpty() ? wrong : f.hasFileExtension ("sfz") ? String ("SFZ instrument. Load it to play it") : "SoundFont, " + String (n) + (n == 1 ? " preset" : " presets") + ". Load it to choose one"; repaint(); return; }
     const int mine = ++job;
     pool.addJob ([this, f, mine, w = juce::Component::SafePointer<BrowserView> (this)] // the destructor waits for this job, so `job` is safe to read
     {
@@ -67,7 +69,7 @@ void BrowserView::hear (const File& f)
 }
 void BrowserView::load()
 {
-    if (sel < 0 || rows[(size_t) sel].folder) return; if (const auto f = rows[(size_t) sel].file.getFullPathName(); isMidiFile (f)) return dropMidi (p, f, p.ui.track);
+    if (sel < 0 || rows[(size_t) sel].folder) return; if (const auto f = rows[(size_t) sel].file.getFullPathName(); isMidiFile (f)) return dropMidi (p, f, p.ui.track); if (isFont (rows[(size_t) sel].file.getFullPathName())) { if (p.openFont) p.openFont (rows[(size_t) sel].file, ! forPads && replaces() ? p.ui.inst : -1); return; }
     if (auto s = loadAudioFile (rows[(size_t) sel].file)) loadTo (s); else tell ("Could not load", rows[(size_t) sel].file.getFileName());
 }
 
@@ -122,7 +124,7 @@ void BrowserView::mouseDown (const juce::MouseEvent& e)
     select (i, autoB.getToggleState() && ! e.mods.isPopupMenu());
     if (e.mods.isPopupMenu() && ! rows[(size_t) i].folder)
     {
-        PopupMenu m; const auto f = rows[(size_t) i].file; if (isMidiFile (f.getFullPathName())) { m.addItem ("Put it on the selected channel", [this] { load(); }); m.addItem ("Show in Explorer", [f] { f.revealToUser(); }); m.showMenuAsync (PopupMenu::Options()); return; } m.addItem ("Play", [this, f] { hear (f); }); m.addItem ("Load into the selected slot", [this] { load(); });
+        PopupMenu m; const auto f = rows[(size_t) i].file; if (isMidiFile (f.getFullPathName())) { m.addItem ("Put it on the selected channel", [this] { load(); }); m.addItem ("Show in Explorer", [f] { f.revealToUser(); }); m.showMenuAsync (PopupMenu::Options()); return; } if (isFont (f.getFullPathName())) { m.addItem ("Replace the selected instrument with it", [this, f] { if (p.openFont) p.openFont (f, p.ui.inst); }); m.addItem ("Load into the first empty slot", [this, f] { if (p.openFont) p.openFont (f, -1); }); m.addItem ("Show in Explorer", [f] { f.revealToUser(); }); m.showMenuAsync (PopupMenu::Options()); return; } m.addItem ("Play", [this, f] { hear (f); }); m.addItem ("Load into the selected slot", [this] { load(); });
         m.addItem ("Replace the selected instrument with it", [this, f] { if (auto s = loadAudioFile (f)) p.replaceInstrument (p.ui.inst, makeInstrument (s)); }); m.addItem ("Load into the first empty slot", [this, f] { if (auto s = loadAudioFile (f)) p.addInstrument (makeInstrument (s)); }); m.addItem ("Show in Explorer", [f] { f.revealToUser(); }); m.showMenuAsync (PopupMenu::Options());
     }
 }

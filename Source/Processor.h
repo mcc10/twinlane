@@ -49,7 +49,7 @@ public:
     void setParam (int track, int key, float value);
     float getParam (int track, int key) const;
     struct KeyInfo { bool exists; juce::String name; float reset; };
-    KeyInfo keyInfo (int track, int key) const; double pointNow (int key) const; /* where automation and the LFOs have a sample's start, end or loop just now; less than 0: where it was put */ enum { pntStart, pntEnd, pntBoth, pntLoopStart, pntLoopEnd, pntLoop }; bool pointsMoved (int lfo, int inst, int pad, int what) const; void movePoints (int lfo, int inst, int pad, int what); std::function<void()> openLfo, openSound; bool shown (int busKey, float& now) const; bool lfoAt (int track, int key, float& now) const; // does an LFO drive it, and where has it put it
+    KeyInfo keyInfo (int track, int key) const; double pointNow (int key) const; /* where automation and the LFOs have a sample's start, end or loop just now; less than 0: where it was put */ enum { pntStart, pntEnd, pntBoth, pntLoopStart, pntLoopEnd, pntLoop }; bool pointsMoved (int lfo, int inst, int pad, int what) const; void movePoints (int lfo, int inst, int pad, int what); std::function<void()> openLfo, openSound; std::function<void (juce::File, int slot)> openFont; /* a SoundFont or SFZ file: asks for its preset. slot: -1 for the first empty one */ bool shown (int busKey, float& now) const; bool lfoAt (int track, int key, float& now) const; // does an LFO drive it, and where has it put it
     juce::String keyText (int key, float value) const;
     int  addEffect (int track, int chain, int type, int at = -1, bool undoable = true); // returns the slot id
     void removeEffect (int id);

@@ -186,7 +186,7 @@ private:
         InstPtr inst; const SampleData* data = nullptr; int pad = -1, slot = -1; // data is owned by inst; pad, slot: which pad of which rack
         float attack = 0, decay = 0, sustain = 1, release = 0; int loop = loopOff; bool oneShot = true;
         double pos = 0, inc = 1, start = 0, end = 0, ls = 0, le = 0;
-        float gain = 1, env = 0, fade = 1; const ColMod* mod = nullptr; float was = 1; // was: the level its commands gave it a moment ago
+        float gain = 1, env = 0, fade = 1, left = 1, right = 1; const Zone* zone = nullptr; int wait = 0, hold = 0; /* zone: of a SoundFont, owned by inst, with its own envelope. wait, hold: samples before it begins, and at the top */ const ColMod* mod = nullptr; float was = 1; // was: the level its commands gave it a moment ago
         juce::int64 age = 0; Shape shape;
         int from = -1; bool points = false, moved = false, entered = false; double ghost = 0; int ghostLeft = 0, ghostLen = 1, ghostDir = 1; // from: its instrument. points: its start, end and loop can be moved while it sounds; moved: they have been. entered: it has reached its loop. ghost: what it leaves behind when it jumps, fading
     };
@@ -211,7 +211,7 @@ private:
         double twin = 0, twinc = 0;           // the twinlane's, which is the same unless it has its own
         juce::uint32 pass = 0;
         std::array<Event, 512> events; int numEvents = 0;
-        std::array<Voice, 40> voices; std::vector<SynthVoice> synths { (size_t) kCols }; SynthVoice guitar; PitchEar ear, keyEar; bool picking = false; int pickedNote = -1, pickedInst = -1, pickedFor = 0; /* keyEar: for the guitar that plays notes */ float wet = 0, dry = 1; /* the guitar synth, what plays it, and how loud it and the clean guitar are now */ std::array<Shape, (size_t) kCols + 1> shapes; std::array<LibVoice, 40> libs; bool libHere = false; float lastPitch = 0; bool everPlayed = false;
+        std::vector<Voice> voices { (size_t) 96 }; /* one note of a SoundFont may take several */ std::vector<SynthVoice> synths { (size_t) kCols }; SynthVoice guitar; PitchEar ear, keyEar; bool picking = false; int pickedNote = -1, pickedInst = -1, pickedFor = 0; /* keyEar: for the guitar that plays notes */ float wet = 0, dry = 1; /* the guitar synth, what plays it, and how loud it and the clean guitar are now */ std::array<Shape, (size_t) kCols + 1> shapes; std::array<LibVoice, 40> libs; bool libHere = false; float lastPitch = 0; bool everPlayed = false;
         std::array<Cell, kCols> last;
         StripFilter filter; Space space; bool used = false;
         double from = 0; float sendGain = 0; // position and fader at the start of this segment
@@ -232,7 +232,7 @@ private:
     void collect (int t, const PatternTrack&, int len, double scanEnd, double linc, int n);
     struct HeldNote { int id = 0, note = 0, lane = 0, track = 0, inst = -1; double left = -1, lines = 0; int pattern = 0, line = -1, delay = 0; }; std::array<HeldNote, 256> heldNotes; int numHeld = 0; std::array<long, kTracks> wiped {}; long takeTurn = 0; void playPatterns (int n, double endsAt), beginPatternTake(), endPatternTake(); bool ownTape (int t) const { return tapesPattern (t) || song->tracks[(size_t) t].recordOwnOutput || song->tracks[(size_t) t].recordCode; }
     void addEvent (int t, Event); void begin (Voice&, const InstPtr&, const SampleData&, const Event&, double startParam);
-    void fire (TrackState&, const Event&, float startParam);
+    void fire (TrackState&, const Event&, float startParam); void fireFont (TrackState&, const Event&, int inst, const InstPtr&, float startParam); std::array<std::array<juce::uint16, 128>, kMaxInst> fontTurns {}; /* by instrument and key: whose turn it is */
     void renderVoice (Voice&, float* l, float* r, int n, double pitch); void playVoice (Voice&, float* l, float* r, int n, double pitch); // the second one: with what the commands do
     void fireSynth (TrackState&, const Event&, int inst);
     void renderSynths (int t, const PatternTrack&, const juce::AudioBuffer<float>& in, int inPos, float* l, float* r, int n, double line, double linc, float bend);

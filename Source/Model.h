@@ -303,8 +303,31 @@ struct LibPatch { juce::String name; int index = 0; std::vector<float> v; };
 constexpr int kPlugKnobs = 15; inline int plugSlot (int knob) { return knob < 7 ? knob : knob + 1; } // knob 7 of an effect is its Mix
 struct PluginRef { juce::String name, maker, xml, state; struct Knob { juce::String id, name; }; std::vector<Knob> knobs; };
 
-// A key zone of a multisample: notes lo..hi play this sample, tuned from root.
-struct Zone { int lo = 0, hi = 127, root = 60; SamplePtr sample; };
+// A key zone of a multisample: notes lo..hi play this sample, tuned from root. The rest is for SoundFonts and SFZ (see Font.h), where one
+// note may start several zones at once: the two sides of a stereo sound, or layers. Times are in seconds, places in frames of the sample.
+// What a SoundFont lets the strength of a note, or its key, do to a zone. from, scale: sources as the file numbers them.
+struct ZoneMod
+{
+    enum To { loudness, brightness, attack, decay, release }; int to = loudness, from = 2, scale = 0; float amount = 0; // loudness: tenths of a dB quieter. brightness: cents. The rest: 1200ths of a doubling
+    static bool known (int s) { return (s & 0x80) == 0 && ((s & 0x7f) == 2 || (s & 0x7f) == 3) && (s >> 10) < 4; } // the others are wheels and pedals
+    static float value (int s, int note, int vel)
+    {
+        float x = (float) ((s & 0x7f) == 2 ? vel : note) / 127.0f; if (s & 0x100) x = 1 - x; const int kind = s >> 10; auto concave = [] (float y) { return y >= 1 ? 1.0f : std::min (1.0f, -0.41667f * std::log10 (1 - y)); };
+        auto curve = [&] (float y) { return kind == 1 ? concave (y) : kind == 2 ? 1 - concave (1 - y) : kind == 3 ? (y >= 0.5f ? 1.0f : 0.0f) : y; }; if ((s & 0x200) == 0) return curve (x); if (kind == 0 || kind == 3) return 2 * curve (x) - 1; return x >= 0.5f ? curve (2 * x - 1) : -curve (1 - 2 * x);
+    }
+    float at (int note, int vel) const { return amount * value (from, note, vel) * (scale != 0 ? value (scale, note, vel) : 1.0f); }
+};
+struct Zone
+{
+    int lo = 0, hi = 127, root = 60; SamplePtr sample;
+    int loVel = 0, hiVel = 127; float loRand = 0, hiRand = 1; int turns = 1, turn = 0; // turns: how many take turns on a key, and which of them this is
+    float cents = 0, perKey = 100, velocity = 1, left = 1, right = 1, cut = 1; // perKey: cents from one key to the next. velocity: how much it acts on the level. cut: a low-pass, 1 = none
+    int start = 0, end = 0, loop = 0, loopStart = 0, loopEnd = 0; bool untilRelease = false, oneShot = false; // untilRelease: letting go of the key ends the loop
+    float delay = 0, attack = 0, hold = 0, decay = 0, sustain = 1, release = 0, holdPerKey = 0, decayPerKey = 0; // decay and release: how long it takes to fall by 100 dB. perKey: in octaves of time, from key 60
+    int group = 0, offBy = 0; bool offSlowly = false; std::vector<ZoneMod> mods; // a note of a group cuts what sounds and has that number as offBy
+};
+// Where the zones of a SoundFont or SFZ instrument come from. A song keeps this, never the samples.
+struct FontRef { juce::String file, preset; int bank = -1, program = -1; juce::String says; bool missing = false; }; // says: what was loaded, or what is wrong. missing: it could not be loaded
 
 // The drum rack: 64 pads in four banks, laid out for an MPD226.
 constexpr int kPads = 64;
@@ -359,6 +382,7 @@ struct Instrument
     int plugId = 0; std::array<float, kPlugKnobs> plugV {};
     std::shared_ptr<const Rack> rack;          // set: a drum rack
     std::shared_ptr<const std::vector<Zone>> zones; // set: a multisample
+    std::shared_ptr<const FontRef> font;       // set: its zones are a preset of a SoundFont, or an SFZ file
     int fromRack = -1;                         // made with a pad's Keys button: the rack to go back to
     KeyPlay keys;
     int out = -1;                              // the track it plays on, by place, wherever its notes stand; -1: their own, and for keys the selected one

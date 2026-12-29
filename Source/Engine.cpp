@@ -388,7 +388,7 @@ void Engine::followMove()
     else { for (auto& t : tracks) { for (auto& v : t.synths) v.dying = true; letLibsGo (t, true); } return; }
     auto go = [&] (int& i) { i = movedSlot (i, from, to); }; auto turn = [&] (auto& a, int each) { const auto b = a.begin(); if (from < to) std::rotate (b + from * each, b + (from + 1) * each, b + (to + 1) * each); else std::rotate (b + to * each, b + from * each, b + (from + 1) * each); };
     for (auto& t : tracks) { for (auto& l : t.last) go (l.inst); for (auto& v : t.voices) { go (v.slot); go (v.from); } for (auto& v : t.synths) go (v.inst); for (auto& v : t.libs) { go (v.inst); go (v.rack); } for (auto& a : t.arps) go (a.inst); }
-    turn (padOn, 1); turn (turns, 1); turn (padOwner, kPads); std::array<int, kMaxInst> hear; for (size_t i = 0; i < hear.size(); ++i) hear[i] = listenOn[i]; turn (hear, 1); for (size_t i = 0; i < hear.size(); ++i) listenOn[i] = hear[i];
+    turn (padOn, 1); turn (turns, 1); turn (fontTurns, 1); turn (padOwner, kPads); std::array<int, kMaxInst> hear; for (size_t i = 0; i < hear.size(); ++i) hear[i] = listenOn[i]; turn (hear, 1); for (size_t i = 0; i < hear.size(); ++i) listenOn[i] = hear[i];
 }
 void Engine::stopNow()
 {
@@ -814,7 +814,7 @@ void Engine::fire (TrackState& ts, const Event& e, float startParam)
         *v = {}; v->inst = ii; v->col = e.col; v->note = e.note; v->plugNote = note; v->synth = -1; v->active = v->held = true; v->age = clock + e.offset; v->life = e.step.len; v->rack = viaRack; v->pad = viaPad; b.track = (int) (&ts - tracks.data()); b.bus = viaPad >= 0 ? padBusOf (viaRack, viaPad) + 1 : 0; b.midi (at, 0x90, note, juce::jlimit (1, 127, e.vol < 0 ? 100 : e.vol)); return;
     }
     if (ip && ip->lib) { fireLib ((int) (&ts - tracks.data()), e, ii, *ip->lib, (float) e.note + e.step.bend, ip->gain * (e.vol < 0 ? 0.8f : (float) e.vol / 127.0f), e.step.pan); return; }
-    if (! ip) return; const SampleData* data = ip->sample.get(); int root = ip->root; bool deep = false;
+    if (! ip) return; if (ip->font) return fireFont (ts, e, ii, ip, startParam); const SampleData* data = ip->sample.get(); int root = ip->root; bool deep = false;
     if (ip->zones) { data = nullptr; for (auto& z : *ip->zones) if (e.note >= z.lo && e.note <= z.hi) { data = z.sample.get(); root = z.root; } deep = ip->piano; }
     if (data == nullptr || data->length() < 2) return;
 
@@ -843,6 +843,36 @@ void Engine::fire (TrackState& ts, const Event& e, float startParam)
     }
     v->from = ii; if (in.slices.empty() && ! in.zones) { v->points = true; v->data = data; v->inst = ip; placePoints ((int) (&ts - tracks.data()), *v, *firePt, fireLine, true); }
     v->inc = std::pow (2.0, (semis + in.fine / 100.0) / 12.0); auto ev = e; ev.reverse = in.reverse != e.reverse; begin (*v, ip, *data, ev, startParam);
+}
+// A note of a SoundFont or SFZ instrument: every zone that has this key, this strength and its turn starts a voice of its own.
+void Engine::fireFont (TrackState& ts, const Event& e, int inst, const InstPtr& ip, float startParam)
+{
+    if (! ip->zones || ip->zones->empty() || e.note < 0 || e.note > 127) return;
+    const auto& in = *ip; const int vel = e.vol < 0 ? 127 : juce::jlimit (1, 127, e.vol), turn = fontTurns[(size_t) inst][(size_t) e.note]++; const float hard = (float) vel / 127.0f, dice = juce::Random::getSystemRandom().nextFloat();
+    std::array<const Zone*, 16> play; int n = 0;
+    for (auto& z : *in.zones)
+        if (e.note >= z.lo && e.note <= z.hi && vel >= z.loVel && vel <= z.hiVel && dice >= z.loRand && (dice < z.hiRand || z.hiRand >= 1) && turn % z.turns == z.turn && z.sample && z.sample->length() > 1) { play[(size_t) n++] = &z; if (n == (int) play.size()) break; }
+    for (auto& v : ts.voices) // before any of them starts, so that the parts of one note never cut each other
+    {
+        if (! v.active || v.zone == nullptr || v.from != inst) continue;
+        if (e.col < 0 && v.col < 0 && v.note == e.note && ! v.oneShot) v.stage = 3; // the same key again: the old one fades as if let go
+        for (int k = 0; k < n; ++k) if (play[(size_t) k]->group != 0 && v.zone->offBy == play[(size_t) k]->group) { if (v.zone->offSlowly) v.stage = 3; else v.dying = true; }
+    }
+    auto* mod = modAt ((int) (&ts - tracks.data()), e.col);
+    for (int k = 0; k < n; ++k)
+    {
+        const auto& z = *play[(size_t) k]; const auto& data = *z.sample; const int len = data.length();
+        Voice* v = &ts.voices[0]; for (auto& c : ts.voices) { if (! c.active) { v = &c; break; } if (c.age < v->age) v = &c; }
+        *v = {}; v->col = e.col; v->note = e.note; v->from = inst; v->zone = &z; if (mod) { v->mod = mod; v->was = mod->gain(); }
+        const float heard = z.velocity >= 0 ? 1 - z.velocity * (1 - hard * hard) : 1 + z.velocity * hard * hard; v->left = z.left; v->right = z.right;
+        float by[5] {}; for (auto& m : z.mods) by[m.to] += m.at (e.note, vel); v->gain = in.gain * heard * (by[ZoneMod::loudness] == 0 ? 1.0f : std::pow (10.0f, -std::max (0.0f, by[ZoneMod::loudness]) / 200)); const float cut = z.cut + by[ZoneMod::brightness] / 11959; auto longer = [&] (float t, int k) { return by[k] == 0 ? t : std::min (100.0f, std::max (t, 0.001f) * std::exp2 (by[k] / 1200)); };
+        setShape (v->shape, e.step); if (cut < 1) { v->shape.on = true; v->shape.cut = std::min (v->shape.cut, std::max (0.0f, cut)); }
+        const auto up = (float) (60 - e.note); v->wait = (int) (z.delay * (float) rate); v->hold = (int) (z.hold * (z.holdPerKey == 0 ? 1.0f : std::exp2 (z.holdPerKey * up)) * (float) rate);
+        v->attack = longer (z.attack, ZoneMod::attack) + in.attack; v->decay = longer (z.decay, ZoneMod::decay) * (z.decayPerKey == 0 ? 1.0f : std::exp2 (z.decayPerKey * up)); v->sustain = z.sustain; v->release = longer (z.release, ZoneMod::release) + in.release; v->oneShot = z.oneShot;
+        v->start = juce::jlimit (0, len - 2, z.start); v->end = juce::jlimit ((int) v->start + 1, len, z.end > 0 ? z.end : len); v->loop = z.loop;
+        if (z.loop != loopOff) { v->ls = std::max ((int) v->start, z.loopStart); v->le = std::min ((int) v->end, z.loopEnd); v->looping = v->le - v->ls > 1; }
+        v->inc = std::exp2 (((e.note - z.root) * z.perKey / 100.0 + z.cents / 100.0 + e.step.bend + in.fine / 100.0) / 12.0); begin (*v, ip, data, e, startParam);
+    }
 }
 void Engine::begin (Voice& v, const InstPtr& ip, const SampleData& data, const Event& e, double startParam)
 {
@@ -1019,10 +1049,18 @@ void Engine::renderVoice (Voice& v, float* l, float* r, int n, double pitch)
     const float fr = (float) rate;
     const float up = 1.0f / (std::max (v.attack, 0.001f) * fr), dn = 1.0f / (std::max (v.decay, 0.001f) * fr),
                 rel = 1.0f / (std::max (v.release, 0.002f) * fr), kill = 1.0f / (0.003f * fr);
-    const double step = v.inc * pitch;
+    const double step = v.inc * pitch; const bool font = v.zone != nullptr; if (font && v.stage == 3 && v.zone->untilRelease) v.looping = false; // a SoundFont falls by so many dB in a second, not in a straight line
+    const float fall = font ? std::exp (-11.513f / (std::max (v.decay, 0.01f) * fr)) : 1, fade = font ? std::exp (-11.513f / (std::max (v.release, 0.01f) * fr)) : 1; constexpr float gone = 1.0e-5f;
     for (int i = 0; i < n; ++i)
     {
-        if (v.stage == 0) { v.env += up; if (v.env >= 1) { v.env = 1; v.stage = 1; } }
+        if (v.wait > 0) { if (v.stage == 3 || v.dying) { v.active = false; return; } --v.wait; continue; }
+        if (font && v.stage > 0)
+        {
+            if (v.stage == 3) { v.env *= fade; if (v.env <= gone) { v.active = false; return; } }
+            else if (v.hold > 0) --v.hold;
+            else if (v.env > v.sustain) { v.env = std::max (v.sustain, v.env * fall); if (v.env <= gone) { v.active = false; return; } }
+        }
+        else if (v.stage == 0) { v.env += up; if (v.env >= 1) { v.env = 1; v.stage = 1; } }
         else if (v.stage == 1) { if (v.env > v.sustain) v.env = std::max (v.sustain, v.env - dn); }
         else { v.env -= rel; if (v.env <= 0) { v.active = false; return; } }
         if (v.dying) { v.fade -= kill; if (v.fade <= 0) { v.active = false; return; } }
@@ -1035,8 +1073,8 @@ void Engine::renderVoice (Voice& v, float* l, float* r, int n, double pitch)
             if (left < 48) g *= (float) (left / 48);
         }
         if (v.ghostLeft > 0) { const float old = (float) v.ghostLeft-- / (float) v.ghostLen; l[i] += g * old * hermite (dl, len, v.ghost); r[i] += g * old * hermite (dr, len, v.ghost); v.ghost += step * v.ghostDir; g *= 1 - old; }
-        l[i] += g * hermite (dl, len, v.pos);
-        r[i] += g * hermite (dr, len, v.pos);
+        l[i] += g * v.left * hermite (dl, len, v.pos);
+        r[i] += g * v.right * hermite (dr, len, v.pos);
         v.pos += step * v.dir;
         // A loop whose ends move cannot have been made smooth beforehand, so each time round it blends from the old place into the new one.
         const bool jumps = v.moved && v.looping && (v.dir > 0 ? (v.pos >= v.le && (v.loop != loopPingPong || v.pos > v.le + step)) || (v.entered && v.pos < v.ls) : v.pos < v.ls - step); if (jumps) { v.ghost = v.pos; v.ghostDir = v.dir; v.ghostLeft = v.ghostLen = juce::jlimit (8, 160, (int) ((v.le - v.ls) / step / 2)); }
