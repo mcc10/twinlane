@@ -69,7 +69,8 @@ void Engine::buildGraph (Graph& g)
         for (auto& s : chain)
         {
             Node n { &s, nullptr, nullptr };
-            if (auto it = devices.find (s.id); it != devices.end() && it->second && it->second->type == s.type) n.dev = it->second; else n.dev = makeDevice (s.type, rate);
+            if (auto it = devices.find (s.id); it != devices.end() && it->second && it->second->type == s.type) n.dev = it->second; else { n.dev = makeDevice (s.type, rate); if (auto* l = dynamic_cast<Looper*> (n.dev.get()); l && s.ir) l->load (*s.ir); }
+            if (auto l = std::dynamic_pointer_cast<Looper> (n.dev)) { l->leader = g.loops.empty(); g.loops.push_back ({ s.id, l }); }
             if (s.type == fxPlugin && shelf != nullptr && s.plugin) if (auto b = shelf->box (s.id)) { auto was = std::dynamic_pointer_cast<PlugDevice> (n.dev); if (! was || was->box != b || was->wait != b->latency()) { was = std::make_shared<PlugDevice> (b); was->type = s.type; } was->knobs = std::min (kPlugKnobs, (int) s.plugin->knobs.size()); n.dev = was; }
             if (n.dev) used[s.id] = n.dev;
             if (s.type == fxCab && s.ir && s.ir->length() > 0)
@@ -118,7 +119,7 @@ void Engine::buildGraph (Graph& g)
     for (int t : g.song->layout) { own[(size_t) t] = late (g.lanes[(size_t) t][0]) + (g.song->tracks[(size_t) t].group >= 0 ? late (g.groups[(size_t) g.song->tracks[(size_t) t].group]) : 0); if (g.song->instruments.size() > 0) g.latency = std::max (g.latency, own[(size_t) t]); }
     for (int t : g.song->layout) { auto& l = delayLines_[(size_t) t]; const int need = std::min (g.latency - own[(size_t) t], (int) rate * 2); if (need <= 0) l = nullptr; else if (! l || (int) l->l.size() != need) { l = std::make_shared<Graph::Line>(); l->l.assign ((size_t) need, 0.0f); l->r = l->l; } g.lines[(size_t) t] = l; }
     g.latency += late (g.master); lastLatency = g.latency;
-    devices = std::move (used);
+    g.loopKeys = loopKeys; loopList = g.loops; devices = std::move (used);
     std::erase_if (irs, [&] (auto& x) { return std::find (usedIr.begin(), usedIr.end(), x.first) == usedIr.end(); });
 }
 
@@ -582,7 +583,7 @@ void Engine::process (juce::AudioBuffer<float>& out, const juce::AudioBuffer<flo
 
 void Engine::segment (juce::AudioBuffer<float>& out, const juce::AudioBuffer<float>& in, const juce::MidiBuffer& midi, int pos, int n, double endsAt)
 {
-    // First every track's events, then the sound: a drum rack may play its pads on other tracks.
+    segAt = pos; // First every track's events, then the sound: a drum rack may play its pads on other tracks.
     readLive (midi, in, pos, n); playPatterns (n, endsAt);
     for (int t : song->layout) { gather (t, n, endsAt); noteEffects (t, n); arpeggiate (t, n); }
     runLfos (n, true); // those that say where notes go come first
@@ -1160,6 +1161,28 @@ void Engine::readLive (const juce::MidiBuffer& host, const juce::AudioBuffer<flo
     }
 }
 
+// ---- loopers
+void Engine::forgetLoops() { const juce::ScopedLock sl (buildLock); std::erase_if (devices, [] (auto& x) { return x.second && x.second->type == fxLooper; }); loopsKept.clear(); }
+void Engine::keepLoops (Song& s) // what is in the loops goes into the song that is about to be saved
+{
+    const juce::ScopedLock sl (buildLock); for (auto& l : loopList) if (auto* x = s.slot (l.slot)) { auto& k = loopsKept[l.slot]; if (l.dev->holds() && (! k.sound || k.changes != l.dev->changes || k.sound->length() != l.dev->length)) k = { l.dev->changes, l.dev->copy ("Loop") }; x->ir = l.dev->holds() ? k.sound : nullptr; }
+}
+void Engine::pedals (juce::MidiBuffer& midi)
+{
+    if (midi.isEmpty() || graph == nullptr || (graph->loopKeys.empty() && ! pedalLearn)) return; pedalScratch.clear();
+    for (const auto m : midi)
+    {
+        const auto msg = m.getMessage(); const int kind = msg.isController() ? 0 : msg.isNoteOnOrOff() ? 1 : -1; if (kind < 0) { pedalScratch.addEvent (msg, m.samplePosition); continue; } const int number = kind ? msg.getNoteNumber() : msg.getControllerNumber(); const bool down = kind ? msg.isNoteOn() : msg.getControllerValue() >= 64;
+        if (pedalLearn && down) { pedalHeard = kind * 128 + number; pedalLearn = false; continue; } bool mine = false;
+        for (size_t i = 0; i < graph->loopKeys.size(); ++i)
+        {
+            const auto& k = graph->loopKeys[i]; if (k.kind != kind || k.number != number) continue; mine = true; auto& was = pedalDown[i % 64]; const bool press = (k.every && kind == 0) || (down && ! was), up = ! down && was; was = down; const auto at = clock + m.samplePosition;
+            for (size_t q = 0; q < graph->loops.size(); ++q) if (k.which < 0 || k.which == (int) q) { auto& d = *graph->loops[q].dev; if (press) d.press (k.act, at); if (k.act == loop::play && (up || k.every)) d.press (loop::playUp, at); }
+        }
+        if (! mine) pedalScratch.addEvent (msg, m.samplePosition);
+    }
+    midi.swapWith (pedalScratch);
+}
 void Engine::mapPads (juce::MidiBuffer& hw, int inst, int from, bool mapped, bool pads)
 {
     if (hw.isEmpty()) return; const int slot = inst >= 0 ? inst : currentInst.load(); const auto* rack = song && slot < (int) song->instruments.size() && song->instruments[(size_t) slot] ? song->instruments[(size_t) slot]->rack.get() : nullptr; padScratch.clear(); const int kr = keysRack; const bool keys = keysInst >= 0 && slot == keysInst; const auto* over = keys && song && kr >= 0 && kr < (int) song->instruments.size() && song->instruments[(size_t) kr] ? song->instruments[(size_t) kr]->rack.get() : nullptr;
@@ -1549,6 +1572,7 @@ void Engine::returnValues (const Node& x, int offset, float* v) const
     applyLfo (-1, fxKey (x.slot->id, 0), fxIds (x.slot->type) * 8, v);
 }
 
+void Engine::timeOf (int offset, Context& cx) const { const int in = offset - segAt; cx.now = clock + in; cx.beat = (absLines + (playing ? inc * in : 0)) / song->lpb; cx.bar = song->sheet.beats * 4.0 / std::max (1, song->sheet.unit); cx.sync = &loopSync; } // to the sample, for loops
 static float ramp (float a, float b, int i, int n) { return a + (b - a) * (float) (i + 1) / (float) n; }
 
 void Engine::runLane (int t, const PatternTrack& pt, float* l, float* r, int offset, int n, double line, double linc, float gainFrom, float gainTo)
@@ -1581,7 +1605,7 @@ void Engine::runLane (int t, const PatternTrack& pt, float* l, float* r, int off
                 done[c] = true; self (self, c, bus[c][0], bus[c][1]);
                 if (s.on) for (int i = 0; i < n; ++i) { x[i] += v[kMix] * bus[c][0][i]; y[i] += v[kMix] * bus[c][1][i]; }
             }
-            else if (node.dev) { Context cx { linc, line, 0, 0, node.ir.get(), song->bpm, absLines / song->lpb, playing, { fxRear[0], fxRear[1] }, &fxRearUsed }; earOf (s, offset, cx); runDevice (*node.dev, s.on, v, x, y, n, rate, cx); }
+            else if (node.dev) { Context cx { linc, line, 0, 0, node.ir.get(), song->bpm, absLines / song->lpb, playing, { fxRear[0], fxRear[1] }, &fxRearUsed }; timeOf (offset, cx); earOf (s, offset, cx); runDevice (*node.dev, s.on, v, x, y, n, rate, cx); }
         }
     };
     run (run, 0, l, r);
@@ -1605,7 +1629,7 @@ void Engine::runBus (const std::vector<Node>& nodes, int chain, float* l, float*
             if (to >= kPaths && to < kGroupChain && chain != kMasterChain && (chain >= kGroupChain || to > chain)) { sends[to - kPaths].addFrom (0, offset, l, n, v[kMix] * sendGain); sends[to - kPaths].addFrom (1, offset, r, n, v[kMix] * sendGain); }
             for (int j = 0; j < n; ++j) { l[j] *= v[0]; r[j] *= v[0]; }
         }
-        else if (node.dev) { Context cx { inc, playing ? free + inc * i : -1.0, 0, 0, node.ir.get(), song->bpm, absLines / song->lpb, playing, { fxRear[0], fxRear[1] }, &fxRearUsed }; earOf (s, offset, cx); runDevice (*node.dev, s.on, v, l, r, n, rate, cx); }
+        else if (node.dev) { Context cx { inc, playing ? free + inc * i : -1.0, 0, 0, node.ir.get(), song->bpm, absLines / song->lpb, playing, { fxRear[0], fxRear[1] }, &fxRearUsed }; timeOf (offset, cx); earOf (s, offset, cx); runDevice (*node.dev, s.on, v, l, r, n, rate, cx); }
     }
 }
 

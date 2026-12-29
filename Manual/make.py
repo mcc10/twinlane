@@ -14,7 +14,7 @@ parts = [
     ("The grid and the song", ["The window", "Step settings", "Keys", "Tracks and groups", "Track controls", "Lane clocks", "Note columns", "Audio past the end of a pattern", "Pattern text", "First minute", "Games"]),
     ("Sounds", ["Finding an instrument", "Changing an instrument", "Modular synth", "Drum rack", "Piano", "Two controllers at once", "Sample editor", "Slices", "Sample commands", "Recording a sample", "Audio files", "Files", "Synth library", "VST plug-ins"]),
     ("Audio and recording", ["Recording", "The twinlane's time", "Editing audio in the twinlane", "Rendering a pattern", "Patchbay: a guitar synth with cables"]),
-    ("Effects and mixing", ["Effects", "Note effects", "Arp and repeat", "Limiter and Maximizer", "Side-chain", "Tune and Stereo", "LFO", "LFOs that switch, and move each other", "Mixer"]),
+    ("Effects and mixing", ["Effects", "Note effects", "Arp and repeat", "Looper", "Limiter and Maximizer", "Side-chain", "Tune and Stereo", "LFO", "LFOs that switch, and move each other", "Mixer"]),
     ("Writing with help", ["Generate notes", "MIDI files", "Sheet music"]),
     ("Code", ["Blocks in four languages", "Code lane", "Writing code", "SuperCollider", "SuperCollider effects and instruments as code", "ChucK", "Csound", "Pure Data, and Portal", "Patterns: code that plays the instruments", "Text tracker"]),
     ("Pictures and other programs", ["Video", "@video", "Blender, Godot, Processing and ossia score", "Inside Reaper and other DAWs"]),

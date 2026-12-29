@@ -490,6 +490,38 @@ The **Compressor** and the **Noise gate** can listen to something else than the 
 
 VST effects with a side-chain input of their own do not get one yet.
 
+## Looper
+
+The **Looper** is a loop pedal, as an effect: on any channel, group, pad or the Master, at any place in the chain. Before an amp, the loop goes through the amp; after it, you can change the amp while the loop goes on. A song can have several.
+
+1. Choose the channel your guitar comes in on, and turn on **hear in**.
+2. **+ Add effect** > **Looper**. Then **Looper window** on the effect, or **Loopers** in the Windows menu.
+3. Press the big button. It records. Press again: the loop plays. Again: it overdubs. Again: it only plays.
+
+- **Tap the big button twice** to stop. **Hold it** to take the last layer back. **Hold it while stopped** to clear.
+- **Undo** and **Redo** go back up to eight layers. **Reverse**, **Half speed**, **Double speed** and **Once** can be switched while it plays, and you can overdub in all of them.
+- **Stop** while it records keeps the loop. **Stop / start all** works every looper at once.
+
+### What it keeps to
+
+- **Bars of the song**: starts and ends on a bar. Press a little early or late and it still does. The song has to be playing; if it is not, the loop is free.
+- **The first looper**: any other looper becomes as long as the first, or two, three, four times as long, and starts with it.
+- **Free time**: exactly from press to press, with no tempo at all.
+
+**Length** ends the recording by itself after 1 to 32 bars. **After recording** goes on to playing or straight to overdubbing. **Older layers** below 100% lets them fade a little each time round while you overdub. **Stop fades** sets how slowly it dies away, and **Live sound** is what you play yourself.
+
+A loop does not follow a new tempo: it stays as you played it. It can be five minutes and 49 seconds long at 48 kHz. Loops are saved with the song, without their undo.
+
+### Pedals and keys
+
+Right-click a button in the Loopers window, choose **Learn a pedal or key**, and press it. Any note or control change works: a footswitch, an MPK Mini key, an MPD226 pad. It then works the looper and no longer plays a note. **For all loopers** lets one pedal stop everything. If the big button misses every second press, your pedal sends on and off in turn: learn it with the third choice. They are kept for every song, under **Pedals and keys**.
+
+### Taking a loop out
+
+A loop that you play by foot is not part of the song's file when you export it. To keep it in the song, take it out, or record the channel's output while you play.
+
+**Take it out...** puts the loop on a new channel's twinlane, repeated to the end of the pattern, and stops the looper so that you do not hear it twice. Or it makes an instrument of it.
+
 ## Limiter and Maximizer
 
 Both are under + Add effect > Tone, level and pitch, and look 1.5 ms ahead, so nothing gets past the ceiling, not even between the samples. The bar on the effect's title shows how far it is turning down, on the compressor too.

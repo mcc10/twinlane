@@ -1,5 +1,6 @@
 void writeCrashesTo (const wchar_t* file, const char* version); // see Crash.cpp
 #include "Processor.h"
+#include "Resample.h"
 #include "Patterns.h"
 #include "Blocks.h"
 #include "ClipEdit.h"
@@ -25,7 +26,7 @@ Processor::Processor()
     code.onGrid = [this] (const juce::String& to, const std::vector<CodeBridge::GridNote>& n) { notesFromCode (to, n); };
     ui.curve.fill (-1); ui.groupCurve.fill (-1); { const auto r = guitarRules(); engine.pickKeys = (int) keyMask (r.key, r.scale); engine.pickMove = r.move; } tl::Updates::tidy(); CodeBridge::onlyBuiltIn = settings().getBoolValue ("ownSclang", false); if (const auto f = settings().getValue ("sclang"); f.isNotEmpty()) CodeBridge::chosenLanguage() = juce::File (f);
     keys.reset (44100);
-    userSynthFolder() = settings().getValue ("synthFolder"); code.onDef = [this] (int id, bool ok, juce::String t) { if (! ScForge::get().heard (id, ok, t)) mySynths.heard (id, ok, t); }; loadPadMap(); model = *starterSong (false);
+    userSynthFolder() = settings().getValue ("synthFolder"); code.onDef = [this] (int id, bool ok, juce::String t) { if (! ScForge::get().heard (id, ok, t)) mySynths.heard (id, ok, t); }; loadPadMap(); readLoopKeys(); model = *starterSong (false);
     plugins.enabled = true; engine.setShelf (&plugins); offlineShelf() = [this] (const Song& s, double r) { return plugins.copies (s, r); };
     engine.loopBlocks = true; if (wrapperType == wrapperType_Standalone) { writeCrashesTo (settings().getFile().getSiblingFile ("crash.txt").getFullPathName().toWideCharPointer(), JucePlugin_VersionString); plugins.vst = true; plugins.scan (false); crashed = runningMark().existsAsFile() && recoveryFile().existsAsFile(); if (crashed) recoveryFile().moveFileTo (recoveryFile().getSiblingFile ("recovered.twinlane")); runningMark().replaceWithText ("1"); }
     publish();
@@ -125,7 +126,7 @@ void Processor::replaceSong (std::shared_ptr<Song> s)
 { ++songsOpened; if (room) room->keep (true); if (plugins.enabled) { model = plugins.withStates (model); plugins.forget(); }
     engine.stop(); setHushed (false); codeTried = false; wanted.clear(); for (int c = 0; c < kCodeChannels; ++c) for (int r = 0; r < kCodeRows; ++r) if (code.cells[(size_t) c][(size_t) r] != CodeBridge::stopped) code.stop (c, r); if (std::find (code.loose.begin(), code.loose.end(), true) != code.loose.end() && code.state == CodeBridge::ready) { code.loose.fill (false); code.eval ("CmdPeriod.run"); } // also what a clip started by itself
     for (auto& x : engine.listenOn) x = -1; engine.seqPos = 0; engine.editPattern = 0; ui.line = 0; openKeys (-1, -1); engine.blocks->clear(); for (auto& m : made) m = {}; Shared::all().forget(); for (auto& t : termCores) t = nullptr;
-    edit ([&] (Song& m) { m = *s; });
+    engine.forgetLoops(); edit ([&] (Song& m) { m = *s; });
 }
 
 void Processor::selectTrack (int t) { if (! model.has (t)) return; ui.master = false; ui.groupOpen = false; ui.track = t; engine.midiTrack = ui.track; sendChangeMessage(); }
@@ -700,9 +701,21 @@ void Processor::writeAutomation()
     if (any) { model.patterns[pi] = pat; publish(); }
 }
 
+// ---- loopers: which pedals and keys work them (kept for every song), and what is in them as audio
+void Processor::readLoopKeys() { std::vector<LoopKey> v; for (auto& w : juce::StringArray::fromTokens (settings().getValue ("loopKeys"), ";", "")) { const auto n = juce::StringArray::fromTokens (w, ",", ""); if (n.size() == 5) v.push_back ({ juce::jlimit (0, 1, n[0].getIntValue()), juce::jlimit (0, 127, n[1].getIntValue()), juce::jlimit (-1, 15, n[2].getIntValue()), juce::jlimit (0, loop::kActs - 1, n[3].getIntValue()), n[4] == "1" }); } engine.loopKeys = v; }
+void Processor::setLoopKeys (std::vector<LoopKey> v) { juce::String s; for (auto& k : v) s << k.kind << "," << k.number << "," << k.which << "," << k.act << "," << (k.every ? 1 : 0) << ";"; settings().setValue ("loopKeys", s); engine.loopKeys = std::move (v); edit ([] (Song&) {}, false); }
+static SamplePtr loopOf (Engine& e, int slot, int& number) { number = 0; for (auto& l : e.loopers()) { ++number; if (l.slot == slot) return l.dev->copy ("Loop " + juce::String (number)); } return nullptr; }
+bool Processor::loopToTwinlane (int slot) // on a new channel, in the pattern in view, again and again to its end
+{
+    int number; const auto d = loopOf (engine, slot, number); if (! d || (int) model.layout.size() >= kTracks) return false; const int pi = patternIndex(); int t = -1;
+    edit ([&] (Song& w) { t = w.addTrack ((int) w.layout.size()); if (t < 0) return; auto& tr = w.tracks[(size_t) t]; tr.name = d->name; tr.triggers = false; tr.audio = true; w.tidyGroups(); auto x = std::make_shared<Pattern> (*w.patterns[(size_t) pi]); auto c = patternClip (w, d, t, 1); const double lines = d->length() / std::max (1.0e-9, c.samplesPerLine); for (double at = 0; at < x->lines - 0.01 && lines > 0.01; at += lines) { c.startLine = at; c.id = newClipId(); x->tracks[(size_t) t].overlay (c); } w.patterns[(size_t) pi] = x; });
+    if (t >= 0) selectTrack (t); return t >= 0;
+}
+int Processor::loopToInstrument (int slot) { int number; const auto d = loopOf (engine, slot, number); if (! d) return -1; auto i = std::make_shared<Instrument> (*makeInstrument (d)); i->name = d->name; i->loop = true; return addInstrument (i); }
+
 void Processor::timerCallback()
 {
-    tidyColumns(); engine.keysBase = 12 * ui.octave;
+    tidyColumns(); engine.keysBase = 12 * ui.octave; for (auto& l : engine.loopers()) l.dev->tend();
     NoteEvent n;
     while (engine.popNote (n)) if (n.kind == NoteEvent::byHand) recordNote (n); else recordMade (n);
     if (! engine.recording) chordKeys.clear();
@@ -905,7 +918,7 @@ void Processor::processBlock (juce::AudioBuffer<float>& buffer, juce::MidiBuffer
     if (n == 0) return;
     const juce::AudioProcessLoadMeasurer::ScopedTimer timing (load, n);
     if (inHost()) for (const auto m : midi) if (m.numBytes == 3 && (m.data[0] & 0xf0) == 0x90 && m.data[2] > 0) { hostNote = m.data[1]; hostMidiAt = juce::Time::getMillisecondCounter(); }
-    if (inHost() || ! boardsOn) engine.mapPads (midi, -1, -1, true); keys.removeNextBlockOfMessages (midi, n);
+    engine.pedals (midi); if (inHost() || ! boardsOn) engine.mapPads (midi, -1, -1, true); keys.removeNextBlockOfMessages (midi, n);
     const int ins = std::min (2, getMainBusNumInputChannels());
     if (inputCopy.getNumSamples() < n) inputCopy.setSize (2, n);
     for (int c = 0; c < ins; ++c) inputCopy.copyFrom (c, 0, buffer, c, 0, n);
@@ -918,7 +931,7 @@ void Processor::processBlock (juce::AudioBuffer<float>& buffer, juce::MidiBuffer
         if (auto* ph = getPlayHead())
             if (auto p = ph->getPosition(); p && p->getBpm() && p->getPpqPosition())
                 h = { *p->getBpm() > 1, p->getIsPlaying(), *p->getBpm(), *p->getPpqPosition() };
-    engine.numPlayers = boardsOn ? (int) boards.size() : 0; for (int i = 0; i < engine.numPlayers; ++i) { auto& b = boards[(size_t) i]; b.buffer.clear(); b.collector.removeNextBlockOfMessages (b.buffer, n); engine.mapPads (b.buffer, b.inst, i, b.mapped, b.pads); engine.players[(size_t) i] = { &b.buffer, b.track, b.inst }; }
+    engine.numPlayers = boardsOn ? (int) boards.size() : 0; for (int i = 0; i < engine.numPlayers; ++i) { auto& b = boards[(size_t) i]; b.buffer.clear(); b.collector.removeNextBlockOfMessages (b.buffer, n); engine.pedals (b.buffer); engine.mapPads (b.buffer, b.inst, i, b.mapped, b.pads); engine.players[(size_t) i] = { &b.buffer, b.track, b.inst }; }
     engine.process (out, in, midi, h); if (auto* v = roomNow.load()) v->process (out);
     midi.clear();
 }
@@ -927,7 +940,7 @@ void Processor::getStateInformation (juce::MemoryBlock& mb)
 {
     SongPtr s;
     { const juce::ScopedLock sl (stateLock); s = published; }
-    { juce::MemoryOutputStream out (mb, false); if (plugins.enabled && juce::MessageManager::existsAndIsCurrentThread()) { if (room) room->keep (true); saveSong (plugins.withStates (*s), out); } else saveSong (*s, out); }
+    { juce::MemoryOutputStream out (mb, false); if (plugins.enabled && juce::MessageManager::existsAndIsCurrentThread()) { if (room) room->keep (true); auto w = plugins.withStates (*s); engine.keepLoops (w); saveSong (w, out); } else { auto w = *s; engine.keepLoops (w); saveSong (w, out); } }
     if (wrapperType == wrapperType_Standalone && songFile.isNotEmpty()) { const auto n = (int) songFile.getNumBytesAsUTF8(); juce::MemoryOutputStream end (mb, true); end.write (songFile.toRawUTF8(), (size_t) n); end.writeInt (n); end.writeInt (kFileMark); } // the session that comes back knows its file. Behind the song, so that a path never gets into a file that is shared
 }
 void Processor::setStateInformation (const void* d, int n)

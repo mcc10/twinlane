@@ -51,6 +51,56 @@ struct Rig
     }
 };
 
+// The looper pedal: timing to the sample, layers, undo, speed, pedals, and what is saved.
+static void testLooper()
+{
+    std::cout << "Looper\n"; const double sr = 48000; auto tone = [] (int i) { return 0.25f * std::sin ((float) i * 0.013f) + 0.1f * std::sin ((float) i * 0.00071f); };
+    struct Box { Rig r; std::shared_ptr<Song> s; Looper* d = nullptr; int id = 0; };
+    auto make = [&] (std::initializer_list<std::pair<int, float>> v, int count = 1) { auto b = std::make_unique<Box>(); b->s = base (impulse()); b->s->bpm = 120; b->s->lpb = 4; for (auto& i : b->s->instruments) i = nullptr; for (int k = 0; k < count; ++k) { auto x = makeFx (fxLooper, b->s->nextFx++); for (auto& [i, y] : v) x.v[(size_t) i] = y; b->s->chain (0, 0).push_back (x); if (k == 0) b->id = x.id; } b->r.e.prepare (sr, 256); b->r.e.monitor[0] = true; b->r.e.setSong (b->s); b->d = b->r.e.loopers()[0].dev.get(); return b; };
+    auto go = [&] (Box& b, int n, std::function<float (int)> in = {}, int bs = 256) { while (n > 0) { const int k = std::min (n, 4096); b.r.run (k, bs, in); n -= k; for (auto& l : b.r.e.loopers()) l.dev->tend(); } };
+    auto quiet = [] (int) { return 0.0f; };
+    for (int bs : { 64, 256, 777 })
+    { // free time: what is played comes back on the sample, again and again
+        auto b = make ({ { loop::kTiming, 1.0f } }); go (*b, 1000, quiet, bs); b->d->tell (loop::play); b->d->tell (loop::playUp); const int a = b->r.pos; go (*b, 30000, tone, bs); CHECK (b->d->state == loop::recording); b->d->tell (loop::play); b->d->tell (loop::playUp); go (*b, 777 * 2, tone, bs); go (*b, 70000 - 777 * 2, quiet, bs); CHECK (b->d->length == 30000 && b->d->state == loop::playing);
+        float worst = 0, scale = 0; for (int i = 1000; i < 29000; ++i) scale = std::max (scale, std::abs (b->r.out.getSample (0, a + i))); for (int lap = 1; lap < 3; ++lap) for (int i = 2000; i < 29000; ++i) worst = std::max (worst, std::abs (b->r.out.getSample (0, a + lap * 30000 + i) - b->r.out.getSample (0, a + i))); std::cout << "    loop against the playing: " << worst << " of " << scale << "\n"; CHECK (scale > 0.1f && worst < 1.0e-4f);
+        float jump = 0; for (int i = a + 32000; i < a + 99000; ++i) jump = std::max (jump, std::abs (b->r.out.getSample (0, i) - b->r.out.getSample (0, i - 1))); std::cout << "    biggest step over the seam: " << jump << "\n"; CHECK (jump < 0.03f);
+        // overdub, undo, redo
+        b->d->tell (loop::play); b->d->tell (loop::playUp); go (*b, 30000, [&] (int i) { return 0.2f * std::sin ((float) i * 0.05f); }, bs); b->d->tell (loop::play); b->d->tell (loop::playUp); go (*b, 2000, quiet, bs); CHECK (b->d->undos == 1 && b->d->state == loop::playing); auto with = b->d->copy ("x"); b->d->tell (loop::undo); go (*b, 512, quiet, bs); auto without = b->d->copy ("x"); CHECK (b->d->undos == 0 && b->d->redos == 1);
+        float off = 0, more = 0; for (int i = 1000; i < 29000; ++i) { off = std::max (off, std::abs (without->audio.getSample (0, i) - tone (a + i) * scale / 0.35f)); more = std::max (more, std::abs (with->audio.getSample (0, i) - without->audio.getSample (0, i))); } CHECK (more > 0.1f); b->d->tell (loop::redo); go (*b, 512, quiet, bs); auto again = b->d->copy ("x"); float d = 0; for (int i = 0; i < 30000; ++i) d = std::max (d, std::abs (again->audio.getSample (0, i) - with->audio.getSample (0, i))); CHECK (d == 0.0f && b->d->redos == 0);
+        for (int k = 0; k < 11; ++k) { b->d->tell (loop::play); b->d->tell (loop::playUp); go (*b, 20000, quiet, bs); b->d->tell (loop::play); b->d->tell (loop::playUp); go (*b, 20000, quiet, bs); } CHECK (b->d->undos == 8 && ! b->d->full); for (int k = 0; k < 9; ++k) b->d->tell (loop::undo); go (*b, 1000, quiet, bs); CHECK (b->d->undos == 0 && b->d->state == loop::playing);
+        b->d->tell (loop::clear); go (*b, 5000, quiet, bs); CHECK (! b->d->holds() && b->d->state == loop::empty && b->r.out.getMagnitude (0, b->r.pos - 1000, 1000) < 1.0e-4f);
+    }
+    { // twice quickly stops, held while stopped clears, held while playing takes a layer back
+        auto b = make ({ { loop::kTiming, 1.0f } }); auto tap = [&] { b->d->tell (loop::play); go (*b, 2000, tone); b->d->tell (loop::playUp); go (*b, 2000, tone); }; tap(); go (*b, 40000, tone); CHECK (b->d->state == loop::recording); tap(); CHECK (b->d->state == loop::playing); go (*b, 30000, quiet); tap(); tap(); CHECK (b->d->state == loop::stopped && b->d->undos == 0 && b->d->holds()); go (*b, 30000, quiet);
+        tap(); CHECK (b->d->state == loop::playing); go (*b, 30000, quiet); tap(); CHECK (b->d->state == loop::over); go (*b, 50000, tone); tap(); CHECK (b->d->undos == 1); go (*b, 30000, quiet); b->d->tell (loop::play); go (*b, 45000, quiet); b->d->tell (loop::playUp); go (*b, 300, quiet); CHECK (b->d->undos == 0 && b->d->state == loop::playing && b->d->holds());
+        tap(); tap(); go (*b, 30000, quiet); CHECK (b->d->state == loop::stopped); b->d->tell (loop::play); go (*b, 45000, quiet); b->d->tell (loop::playUp); go (*b, 300, quiet); CHECK (b->d->state == loop::empty);
+        b->d->tell (loop::play); go (*b, 60000, tone); b->d->tell (loop::playUp); go (*b, 1000, tone); CHECK (b->d->state == loop::recording); b->d->tell (loop::stop); go (*b, 1000, quiet); CHECK (b->d->state == loop::stopped && b->d->holds());
+    }
+    { // the bars of the song: pressed late and early, it still starts and ends on the bar. 120 BPM: a bar is 96000
+        auto b = make ({ { loop::kTiming, 0.0f } }); b->r.e.play(); const int z = b->r.pos; go (*b, 96000 + 3000, tone); b->d->tell (loop::play); b->d->tell (loop::playUp); go (*b, 96000 * 2 - 9000, tone); CHECK (b->d->state == loop::recording); b->d->tell (loop::play); b->d->tell (loop::playUp); go (*b, 9000 + 50000, tone); CHECK (b->d->length == 192000 && b->d->state == loop::playing);
+        auto s = b->d->copy ("x"); float w = 0; const float k = b->r.out.getSample (0, z + 96000 + 2500) / tone (z + 96000 + 2500); for (int i = 1000; i < 190000; i += 7) w = std::max (w, std::abs (s->audio.getSample (0, i) - s->audio.getSample (0, 5000) / tone (z + 101000) * tone (z + 96000 + i))); juce::ignoreUnused (k); std::cout << "    bars: " << w << "\n"; CHECK (w < 0.002f);
+        b->d->tell (loop::stop); go (*b, 96000, quiet); CHECK (b->d->state == loop::stopped); b->d->tell (loop::stop); go (*b, 1000, quiet); CHECK (b->d->state == loop::starting || b->d->state == loop::playing); go (*b, 96000, quiet); CHECK (b->d->state == loop::playing);
+    }
+    { // so many bars, then overdub at once; and the second looper follows the first
+        auto b = make ({ { loop::kTiming, 0.0f }, { loop::kBars, 1 / 6.0f }, { loop::kThen, 1.0f } }); b->r.e.play(); go (*b, 1000, tone); b->d->tell (loop::play); b->d->tell (loop::playUp); go (*b, 97000, tone); CHECK (b->d->length == 96000 && b->d->state == loop::over);
+        auto c = make ({ { loop::kTiming, 1.0f } }, 2); auto s = std::make_shared<Song> (*c->s); s->chain (0, 0)[1].v[loop::kTiming] = 0.5f; c->r.e.setSong (s); auto* two = c->r.e.loopers()[1].dev.get(); c->d->tell (loop::play); c->d->tell (loop::playUp); go (*c, 20000, tone); c->d->tell (loop::play); c->d->tell (loop::playUp); go (*c, 30000, quiet); two->tell (loop::play); two->tell (loop::playUp); go (*c, 50000, tone); CHECK (two->state == loop::recording); two->tell (loop::play); two->tell (loop::playUp); go (*c, 30000, quiet); std::cout << "    " << c->d->length << " and " << two->length << "\n"; CHECK (c->d->length == 20000 && two->length > 0 && two->length % 20000 == 0);
+    }
+    { // backwards, half, double, once
+        auto b = make ({ { loop::kTiming, 1.0f } }); b->d->tell (loop::play); b->d->tell (loop::playUp); go (*b, 40000, tone); b->d->tell (loop::play); b->d->tell (loop::playUp); go (*b, 5000, quiet); const auto s = b->d->copy ("x"); auto near = [&] (double step) { go (*b, 2000, quiet); const int at = b->r.pos; const int h = b->d->head; go (*b, 3000, quiet); float w = 0; const float k = 1 / (s->audio.getSample (0, h) / (b->r.out.getSample (0, at) + 1.0e-9f)); for (int i = 0; i < 3000; ++i) { int q = (int) std::floor (h + i * step) % 40000; if (q < 0) q += 40000; w = std::max (w, std::abs (b->r.out.getSample (0, at + i) - s->audio.getSample (0, q) * k)); } return w; };
+        const float f = near (1); b->d->tell (loop::reverse); const float r = near (-1); b->d->tell (loop::half); const float h = near (-0.5); b->d->tell (loop::reverse); b->d->tell (loop::twice); const float t = near (2); std::cout << "    forwards " << f << ", backwards " << r << ", half " << h << ", double " << t << "\n"; CHECK (f < 0.01f && r < 0.01f && h < 0.01f && t < 0.01f);
+        b->d->tell (loop::once); go (*b, 45000, quiet); CHECK (b->d->state == loop::stopped);
+    }
+    { // pedals and keys, to the sample; what they do not work goes on
+        auto b = make ({ { loop::kTiming, 1.0f } }); b->r.e.loopKeys = { { 0, 80, 0, loop::play, false }, { 1, 36, -1, loop::stop, false }, { 0, 81, 0, loop::play, true } }; b->r.e.setSong (std::make_shared<Song> (*b->s)); go (*b, 512, quiet); auto cc = [&] (int n, int v, int at) { juce::MidiBuffer m; m.addEvent (juce::MidiMessage::controllerEvent (1, n, v), at); m.addEvent (juce::MidiMessage::controllerEvent (1, 7, 9), at); b->r.e.pedals (m); CHECK (m.getNumEvents() == 1); };
+        cc (80, 127, 100); go (*b, 256, tone); cc (80, 0, 3); go (*b, 256 * 99, tone); CHECK (b->d->state == loop::recording); cc (80, 127, 101); go (*b, 256, tone); cc (80, 0, 0); go (*b, 25600, quiet); std::cout << "    by pedal: " << b->d->length << "\n"; CHECK (b->d->length == 25601); juce::MidiBuffer m; m.addEvent (juce::MidiMessage::noteOn (1, 36, (juce::uint8) 90), 0); b->r.e.pedals (m); CHECK (m.isEmpty()); go (*b, 25600, quiet); CHECK (b->d->state == loop::stopped);
+        cc (81, 127, 0); go (*b, 25600, quiet); CHECK (b->d->state == loop::playing); cc (81, 0, 0); go (*b, 25600, quiet); CHECK (b->d->state == loop::over); // on and off in turn
+        b->r.e.pedalLearn = true; juce::MidiBuffer q; q.addEvent (juce::MidiMessage::controllerEvent (1, 64, 127), 0); b->r.e.pedals (q); CHECK (b->r.e.pedalHeard == 64 && ! b->r.e.pedalLearn);
+        // saved with the song, and there again; another song starts empty
+        auto w = *b->s; b->r.e.keepLoops (w); CHECK (w.slot (b->id)->ir != nullptr); juce::MemoryOutputStream o; saveSong (w, o); juce::MemoryInputStream in (o.getData(), o.getDataSize(), false); auto t = loadSong (in); CHECK (t && t->slot (b->id) && t->slot (b->id)->ir && t->slot (b->id)->ir->length() == 25601); Rig z; z.e.prepare (sr, 256); z.e.setSong (t); auto l = z.e.loopers(); CHECK (l.size() == 1 && l[0].dev->length == 25601); z.run (512, 256); CHECK (l[0].dev->state == loop::stopped); float d = 0; auto x = l[0].dev->copy ("x"), y = b->d->copy ("x"); for (int i = 0; i < 25601; ++i) d = std::max (d, std::abs (x->audio.getSample (0, i) - y->audio.getSample (0, i))); std::cout << "    saved: " << d << " apart\n"; CHECK (d < 1.0e-3f);
+        z.e.forgetLoops(); z.e.setSong (b->s); CHECK (z.e.loopers().size() == 1 && ! z.e.loopers()[0].dev->holds());
+    }
+}
+
 // One channel pushes another down.
 static void testSideChain()
 {
@@ -825,7 +875,7 @@ static void testFaust (bool show)
     };
     const auto guitar = strum (48000, 4), quiet = W (48000, 0.0f);
     if (show) std::printf ("%-16s %7s %7s %7s %7s %7s %7s\n", "", "out-in", "peak", "stereo", "dc", "96k", "load");
-    for (int type = fxAmp; type < kFxTypes; ++type)
+    for (int type = fxAmp; type < fxLooper; ++type)
     {
         const auto& sp = fxSpec (type); CHECK (sp.knobs.size() <= (size_t) kMix && juce::String (faustAbout (type)).isNotEmpty()); for (auto& k : sp.knobs) CHECK (k.text (k.def).isNotEmpty() && k.text (0).isNotEmpty() && k.text (1).isNotEmpty() && k.def >= 0 && k.def <= 1); for (auto& k : sp.knobs) for (float v = 0; v <= 1; v += 0.093f) CHECK (k.text (v).length() < 14);
         const std::map<juce::String, float> wet = sp.send ? std::map<juce::String, float> { { "Mix", 1.0f }, { "Dry", 0.0f } } : std::map<juce::String, float> {}; auto o = run (type, wet, guitar); double dc = 0; for (float v : o.l) dc += v; dc /= (double) o.l.size();
@@ -1267,6 +1317,7 @@ int main (int argc, char** argv)
     if (argc > 1 && juce::String (argv[1]) == "--measure") return measureLibrary (argc > 2 ? juce::String (argv[2]).getIntValue() : 0, argc > 3 ? juce::String (argv[3]).getIntValue() : 9999);
     if (argc > 2 && juce::String (argv[1]) == "--run") return runFile (juce::StringArray (argv + 2, argc - 2));
     std::cout << std::unitbuf; // so a crash does not swallow what came before it
+    if (argc > 1 && juce::String (argv[1]) == "--looper") { testLooper(); std::cout << (failures ? "FAILURES" : "All passed") << "\n"; return failures; }
     if (argc > 1 && juce::String (argv[1]) == "--sidechain") { testSideChain(); std::cout << (failures ? "FAILURES" : "All passed") << "\n"; return failures; }
     if (argc > 1 && juce::String (argv[1]) == "--twins") { testTwins(); std::cout << (failures ? "FAILURES" : "All passed") << "\n"; return failures; }
     if (argc > 2 && juce::String (argv[1]) == "--demos") { void writeDemos (const juce::File&); writeDemos (juce::File::getCurrentWorkingDirectory().getChildFile (argv[2])); return 0; }
@@ -1279,7 +1330,7 @@ int main (int argc, char** argv)
     if (argc > 1 && juce::String (argv[1]) == "--guides") { testGuides(); std::cout << (failures ? "FAILURES" : "All passed") << "\n"; return failures; }
     if (argc > 1 && juce::String (argv[1]) == "--code") { CodeBridge::onlyBuiltIn = argc > 2 && juce::String (argv[2]) == "built-in"; testCode(); std::cout << (failures ? "FAILURES" : "All passed") << "\n"; return failures; }
     const double sr = 48000; // 120 bpm, 4 lines per beat -> 6000 samples per line
-    testSampleEdit(); testChords(); testArp(); testLimits(); testTune(); testRun(); testCues(); testLfo(); testGuitarSynth(); testMutes(); testRendering(); testPatternText(); testMidiIn(); testTracks (false); testGenerators(); testLoopsAndHand(); testRepeats(); testSending(); testPoints(); testScore(); testPads(); testTwins(); testSideChain(); testCommands(); testNoteFx(); testSlices(); testPlugins();
+    testSampleEdit(); testChords(); testArp(); testLimits(); testTune(); testRun(); testCues(); testLfo(); testGuitarSynth(); testMutes(); testRendering(); testPatternText(); testMidiIn(); testTracks (false); testGenerators(); testLoopsAndHand(); testRepeats(); testSending(); testPoints(); testScore(); testPads(); testTwins(); testSideChain(); testLooper(); testCommands(); testNoteFx(); testSlices(); testPlugins();
     std::cout << "Names, hints and help for code\n";
     {
         auto n = Symbols::read ("C Object\t\nS new\tmaxSize = 0\nC UGen\tObject\nM lpf\tfreq = 440, rq = 1\nM range\tlo = 0, hi = 1\nC SinOsc\tUGen\nS ar\tfreq = 440, phase = 0, mul = 1, add = 0\nS kr\tfreq = 440, phase = 0, mul = 1, add = 0\nC Saw\tUGen\nS ar\tfreq = 440, mul = 1, add = 0\nC Synth\tObject\nS new\tdefName, args, target, addAction = 'addToHead'\n");

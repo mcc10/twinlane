@@ -17,7 +17,7 @@ namespace tl
 {
 using juce::String;
 constexpr int kCount = (int) std::size (faust::effects), kMost = 7; // the eighth place is Mix's
-static_assert (kFxTypes - fxAmp == kCount, "the list in Model.h and the effects in Faust/make.py must match");
+static_assert (fxLooper - fxAmp == kCount, "the list in Model.h and the effects in Faust/make.py must match");
 
 static float valueOf (const faust::Knob& k, float v)
 {
@@ -56,7 +56,7 @@ FxSpec faustSpec (int type)
 }
 const char* faustGroup (int type) { return faust::effects[type - fxAmp].group; }
 const char* faustAbout (int type) { return faust::effects[type - fxAmp].about; }
-int faustDry (int type) { if (type >= fxAmp && type < kFxTypes) { const auto& f = faust::effects[type - fxAmp]; for (int k = 0; k < f.knobs; ++k) if (std::strcmp (f.knob[k].id, "dry") == 0) return k; } return -1; }
+int faustDry (int type) { if (type >= fxAmp && type < fxLooper) { const auto& f = faust::effects[type - fxAmp]; for (int k = 0; k < f.knobs; ++k) if (std::strcmp (f.knob[k].id, "dry") == 0) return k; } return -1; }
 
 // The noise gate with a side-chain: the same settings, opened by another sound.
 struct EarGate

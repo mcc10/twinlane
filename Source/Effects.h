@@ -46,7 +46,7 @@ struct Context
     double line;                // position on it, or -1 when stopped
     float sendFrom, sendTo;     // the Mix knob at both ends of this piece (send effects only)
     const CabIR* ir;
-    double bpm = 120, beat = 0; bool playing = false; float* rear[2] {}; bool* rearUsed = nullptr; const float* ear[2] {}; bool listen = false; /* ear: the side-chain, if it listens to something else; listen: let that be heard instead */ // rear: where sound for the back speakers is added, if there are any // the song's own clock, for plug-ins
+    double bpm = 120, beat = 0; bool playing = false; float* rear[2] {}; bool* rearUsed = nullptr; const float* ear[2] {}; bool listen = false; double bar = 4; juce::int64 now = 0; struct LoopSync* sync = nullptr; /* bar: in beats; now: samples since the engine began; sync: the first looper */ /* ear: the side-chain, if it listens to something else; listen: let that be heard instead */ // rear: where sound for the back speakers is added, if there are any // the song's own clock, for plug-ins
 };
 
 // What a compressor or gate hears: the side-chain or its own sound, without the lows and highs it should not mind.

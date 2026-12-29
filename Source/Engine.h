@@ -1,5 +1,6 @@
 #pragma once
 #include "Synth.h"
+#include "Looper.h"
 #include "NoteFx.h"
 #include "PitchEar.h"
 #include <atomic>
@@ -32,6 +33,8 @@ struct PluginBox; struct PluginShelf;
 struct TwinPool; std::shared_ptr<TwinPool> makeTwinPool (double rate);
 void settleTwins (Song&); // brings clips that stay the same whatever the tempo up to date with it
 float clipGain (const Clip&, double pos);
+// A pedal, knob or key that works a looper. which: the first, second ... looper of the song, or -1 for all. kind: a control change or a note. every: each message is a press, for pedals that send on and off in turn
+struct LoopKey { int kind = 0, number = 0, which = 0, act = 0; bool every = false; bool operator== (const LoopKey&) const = default; };
 struct Graph
 {
     std::array<std::vector<NoteNode>, kTracks> notes; // effects on the notes, before the instrument
@@ -44,6 +47,7 @@ struct Graph
     std::array<std::vector<char>, kTracks> speedy;                   // by lane and pattern: some step changes the speed
     std::shared_ptr<TwinPool> twins; std::map<const SampleData*, std::shared_ptr<const std::vector<int>>> hits; // for audio that plays at another speed (see Twin.cpp)
     std::vector<std::shared_ptr<const SynthPlan>> synths; // by instrument number; null for samples
+    struct Loop { int slot; std::shared_ptr<Looper> dev; }; std::vector<Loop> loops; std::vector<LoopKey> loopKeys; // the loopers in the order of the channels, and the pedals and keys that work them
     std::vector<int> taps; std::array<std::vector<int>, kTracks> ears; std::array<std::vector<int>, kPadBuses> padEars; int tapOf (int ear) const { for (size_t i = 0; i < taps.size(); ++i) if (taps[i] == ear) return (int) i; return -1; } // side-chains: what is listened to, and who needs what
 };
 using GraphPtr = std::shared_ptr<const Graph>;
@@ -260,6 +264,9 @@ private:
     juce::CriticalSection buildLock; std::map<int, std::shared_ptr<Device>> devices; std::map<int, std::shared_ptr<NoteStage>> noteStages;
 public:
     std::atomic<int> listenTo { 0 }; // the effect whose side-chain is heard
+    std::vector<LoopKey> loopKeys; /* message thread; an edit takes them over */ std::atomic<int> pedalHeard { -1 }; std::atomic<bool> pedalLearn { false }; // the last pedal or key while learning: kind * 128 + number
+    void pedals (juce::MidiBuffer&); // audio thread, before process: takes out what belongs to a looper
+    std::vector<Graph::Loop> loopers() { const juce::ScopedLock sl (buildLock); return loopList; } void forgetLoops(); void keepLoops (Song&); std::vector<Graph::Loop> loopList; struct Kept { int changes; SamplePtr sound; }; std::map<int, Kept> loopsKept;
     float turnedDown (int slot) { const juce::ScopedLock sl (buildLock); const auto it = devices.find (slot); return it != devices.end() && it->second ? it->second->cut.load() : 1.0f; } // 1 = not at all
 private:
     std::vector<std::pair<SamplePtr, std::shared_ptr<const CabIR>>> irs; std::vector<std::shared_ptr<const SynthPlan>> plans;
@@ -278,7 +285,7 @@ private:
     std::array<std::bitset<128>, 9> pedalled; std::array<bool, 9> pedal {}; std::array<std::array<bool, kPads>, kMaxInst> padOn {}; std::array<CodeSource::PadHit, CodeSource::kMaxHits> codeHits; int numCodeHits = 0;
     void gather (int t, int n, double endsAt); void routePads (int t); int padTurn (int slot, int pad, int layers) { return (int) (turns[(size_t) slot][(size_t) pad]++ % (unsigned) layers); } std::array<std::array<unsigned, kPads>, kMaxInst> turns {}; void hitPad (int t, int offset, int slot, int pad, int vel, const Step&, float from = 0, bool backwards = false, int column = -1, int how = 0); void letGo (int offset, int slot, int pad); void readLive (const juce::MidiBuffer&, const juce::AudioBuffer<float>&, int pos, int n);
     double free = 0, absLines = 0, inc = 0; // free = lines since the pattern (or loop) began
-    juce::int64 clock = 0; juce::uint32 seed = 1;
+    juce::int64 clock = 0; juce::uint32 seed = 1; int segAt = 0; mutable LoopSync loopSync; void timeOf (int offset, Context&) const; std::array<bool, 64> pedalDown {}; juce::MidiBuffer pedalScratch;
     std::atomic<int> command { 0 };
     std::atomic<double> startLine { 0 };
     std::atomic<bool> panicFlag { false };

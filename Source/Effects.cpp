@@ -1,4 +1,5 @@
 #include "Effects.h"
+#include "Looper.h"
 #include "NoteFx.h"
 
 namespace tl
@@ -37,6 +38,11 @@ static std::vector<KnobSpec> eq10Knobs()
 
 String earLowText (float v) { const float hz = Ear::lowHz (v); return hz <= 0 ? String ("Off") : "below " + hzText (hz); }
 String earHighText (float v) { const float hz = Ear::highHz (v); return hz <= 0 ? String ("Off") : "above " + hzText (hz); }
+static FxSpec looperSpec()
+{
+    return { "Looper", { { "Timing", 0, [] (float v) { return String (std::array { "Bars of the song", "The first looper", "Free time" }[(size_t) stepOf (v, 3)]); }, 3 }, { "Length", 0, [] (float v) { return String (std::array { "As played", "1 bar", "2 bars", "4 bars", "8 bars", "16 bars", "32 bars" }[(size_t) stepOf (v, 7)]); }, 7 },
+                       { "After recording", 0, [] (float v) { return String (std::array { "Play", "Overdub" }[(size_t) stepOf (v, 2)]); }, 2 }, { "Older layers", 1, pct }, { "Stop fades", 0, [] (float v) { return v < 0.02f ? String ("At once") : String (10 * v * v, 1) + " s"; } }, { "Live sound", 1, pct } }, "Loop level", 1, true };
+}
 const FxSpec& fxSpec (int type)
 {
     if (type >= kNoteFx) return noteSpec (type);
@@ -68,7 +74,7 @@ const FxSpec& fxSpec (int type)
         { "Maximizer", { { "Loudness", 0.25f, [] (float v) { return "+" + String (24 * v, 1) + " dB"; } }, { "Ceiling", 0.975f, [] (float v) { return String (-12 + 12 * v, 1) + " dB"; } }, { "Rounding", 0.35f, pct }, { "Release", 0.45f, [] (float v) { return String (juce::roundToInt (10 * std::pow (60.0, (double) v))) + " ms"; } },
                          { "Same level", 0, [] (float v) { return String (v >= 0.5f ? "On, to compare" : "Off"); }, 2 } }, "Mix", 1 },
     }};
-    static const auto more = [] { std::vector<FxSpec> v; for (int t = fxAmp; t < kFxTypes; ++t) v.push_back (faustSpec (t)); return v; }();
+    static const auto more = [] { std::vector<FxSpec> v; for (int t = fxAmp; t < fxLooper; ++t) v.push_back (faustSpec (t)); v.push_back (looperSpec()); return v; }();
     return type >= fxAmp ? more[(size_t) (juce::jmin (type, kFxTypes - 1) - fxAmp)] : specs[(size_t) juce::jmax (0, type)];
 }
 
@@ -654,7 +660,8 @@ std::shared_ptr<Device> makeDevice (int type, double rate)
         case fxDelay: d = std::make_shared<Delay>(); break;       case fxReverb: d = std::make_shared<Reverb>(); break;
         case fxCab: d = std::make_shared<Cab>(); break;           case fxStereo: d = std::make_shared<Stereo>(); break;     case fxTune: d = makeTune(); break;
         case fxLimit: d = makeLimiter(); break;                  case fxMax: d = makeMaximizer(); break;
-        default: if (type >= fxAmp && type < kFxTypes) { d = makeFaust (type); break; } return nullptr; // Send and Return are handled by the engine
+        case fxLooper: d = std::make_shared<Looper>(); break;
+        default: if (type >= fxAmp && type < fxLooper) { d = makeFaust (type); break; } return nullptr; // Send and Return are handled by the engine
     }
     d->type = type; d->prepare (rate);
     return d;

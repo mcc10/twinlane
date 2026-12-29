@@ -393,7 +393,7 @@ inline double pointAt (const Instrument& x, const Points& q) { if (q.pad >= 0) {
 
 // ---- Effect chains: a lane has a main chain and two parallel paths; four returns are shared by all lanes.
 enum FxType { fxDrive, fxCrush, fxFilter, fxEq, fxComp, fxChop, fxChorus, fxPhaser, fxDelay, fxReverb, fxCab, fxSend, fxReturn, fxEq10, fxPlugin, fxStereo, fxTune, fxLimit, fxMax,
-              fxAmp, fxFuzz, fxWah, fxOctaver, fxRotary, fxVibe, fxSpring, fxPlate, fxHall, fxShimmer, fxTape, fxGate, fxPunch, fxBands, fxFlanger, fxHarmony, fxAnalog, fxShift, /* from Faust/make.py, in its order */ kFxTypes }; // saved by number, so add new ones at the end
+              fxAmp, fxFuzz, fxWah, fxOctaver, fxRotary, fxVibe, fxSpring, fxPlate, fxHall, fxShimmer, fxTape, fxGate, fxPunch, fxBands, fxFlanger, fxHarmony, fxAnalog, fxShift, /* from Faust/make.py, in its order */ fxLooper, kFxTypes }; // saved by number, so add new ones at the end
 // Effects on notes, in a chain of their own before the instrument (see NoteFx.h). Also saved by number.
 enum NoteFxType { kNoteFx = 200, nfTranspose = kNoteFx, nfScale, nfChord, nfOwnChord, nfArp, nfEcho, nfHuman, nfVelocity, nfLength, nfRange, nfLatch, nfEnd }; constexpr int kNoteFxTypes = nfEnd - kNoteFx, kNoteChain = -1; inline bool isNoteFx (int type) { return type >= kNoteFx && type < nfEnd; }
 // An effect has 8 settings, or up to 40; a big one takes several ids in a row so each setting keeps its own automation number.
