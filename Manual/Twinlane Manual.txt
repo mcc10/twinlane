@@ -1,4 +1,4 @@
-﻿TWINLANE MANUAL, version 503
+﻿TWINLANE MANUAL, version 505
 
 
 -   Start here
@@ -29,6 +29,8 @@
     -   Sample editor
     -   Slices
     -   Sample commands
+    -   Piano roll
+    -   Recording code as a sample
     -   Recording a sample
     -   Audio files
     -   Files
@@ -600,7 +602,7 @@ and pll, numbered when there are several. Keys has .pitch, .gate, .vel and
     Loops are allowed.
 -   Every knob automates: Alt+click it. The automation belongs to the track
     you have selected.
--   Up to 24 modules in a patch, two of them Strings. Each track can hold 8
+-   Up to 24 modules in a patch, two of them Strings. Each track can hold 16
     notes at once.
 -   The Guitar presets play your live input for as long as a note is held, so
     put a long note in the track.
@@ -801,6 +803,63 @@ numbers.
     T, I and O work on samples, drum pads and the modular synth. G works on
     samples and the modular synth.
 
+Piano roll
+
+Piano roll, under the grid or in the Windows menu, shows the notes of the
+chosen channel with pitch up and time across. They are the grid’s own notes:
+change them in either, and the other follows.
+
+-   Draw: click an empty place. Drag as you click to set the length.
+-   Move: drag a note. Drag its right end to make it longer or shorter.
+    Ctrl+drag makes a copy.
+-   Delete: right-click a note, or drag across several with the right button.
+-   Choose several: Shift+drag around them. Then drag one and all of them
+    move.
+-   Velocity: drag up and down in the strip at the bottom. If notes are
+    chosen, only those change.
+-   Snap sets what notes jump to: a bar, a beat, a step, parts of a step, or a
+    beat in three, five or six. Hold Alt to be free of it. Q puts the chosen
+    notes on it.
+-   Scale darkens the notes outside a key. Fold shows only the rows in use.
+    Others shows the notes of the other channels in grey.
+-   Arrow keys move what is chosen; Shift+up or down is an octave. Ctrl+A, C,
+    X, V, D and Z work as usual. Space plays, and pasted notes go to the
+    cursor, or to the playhead while it plays.
+-   Wheel scrolls, Shift+wheel goes sideways, Ctrl+wheel zooms in time and
+    Alt+wheel in pitch.
+
+With a drum rack the rows are the pads, by name, and a note is a hit without a
+length.
+
+A note that fades out at its right end has nothing that stops it: it sounds
+until the next note in its column, or until it is over by itself. A channel
+holds sixteen notes at a time. If a note finds no room, nothing changes and
+the line at the bottom says so.
+
+Recording code as a sample
+
+The terminals and the code blocks have a Record button, so what you code can
+become an instrument.
+
+1.  Press Record. If the code is not playing yet, it runs, and the sample
+    starts with the first sound.
+2.  Press Stop, or let it stop by itself: the button beside it sets the
+    length, from 1 to 32 bars.
+3.  The sample is a new instrument, already selected. C-4 plays it as it was.
+    If you have chosen a drum rack, the same button can send it to the
+    selected drum pad instead.
+
+If the code already plays and you chose a number of bars, the recording waits
+for the next bar and is exactly that long, so it loops. The code plays on
+afterwards; press Stop beside Run to end it.
+
+It records all the code that plays into the same channel, before that
+channel’s effects and fader, and nothing from the grid. To catch one document
+alone, give it a channel of its own with To:.
+
+A pattern that plays Twinlane’s instruments makes notes instead of sound. The
+Patterns window has its own Record for that.
+
 Recording a sample
 
 Press Record on the Sound tab.
@@ -911,8 +970,8 @@ Audio and recording
 Recording
 
 Notes at the same moment each get a column, side by side, and the track adds
-columns as it needs them, up to eight. A track with more than one column shows
-only the note and velocity in each, with a star where more is set; the
+columns as it needs them, up to sixteen. A track with more than one column
+shows only the note and velocity in each, with a star where more is set; the
 settings under the grid show the rest. The + and − on the track’s header add
 and remove note columns, for putting in chords step by step; right-click − to
 remove every empty one. … > Note columns has Show every setting in each

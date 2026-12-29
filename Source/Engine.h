@@ -139,7 +139,8 @@ public:
     std::array<std::atomic<int>, 8> heldKeys {};       // effect knobs under a hand, by automation number
 
     // Sample recorder: raw audio out through a FIFO; the message thread trims and files it.
-    enum CaptureSource { fromInput, fromOutput };
+    enum CaptureSource { fromInput, fromOutput, fromCode }; // fromCode: what code plays into one channel, before its effects and fader
+    std::atomic<int> captureChannel { kMaster }; std::atomic<double> captureBeats { 0 }; /* beats: waits for the next multiple of so many on that channel's clock; 0 once it runs */ std::array<std::atomic<int>, kCodeChannels> codeHeard {}; /* samples left of the second after code was last heard there */ void captureCode();
     std::atomic<bool> capturing { false }; std::atomic<int> captureSource { fromInput }, captureActive { fromInput }; // the setting, and what this recording uses
     std::atomic<double> captureLine { -1 }, captureLinc { 0 }; std::atomic<int> capturePattern { 0 };
     int readCapture (std::vector<float>& l, std::vector<float>& r); // message thread; returns frames read
@@ -204,13 +205,13 @@ private:
     Song::Move moveSeen; void followMove(); struct TrackState; void sendNotes (int t); ColMod* modAt (int t, int col); std::array<NoteMsg, 512> sendIn; int routeOf (int inst, int t) const; void moveMods (int t, const PatternTrack&, double line, double lines); bool canGlide (int t, int c, const Cell&) const; void letGoOf (TrackState&, const ColMod*);
     struct TrackState
     {
-        std::array<ColMod, kCols> mods; std::array<short, 500> sentTo = [] { std::array<short, 500> a; a.fill (-1); return a; }(); // sentTo: the track that the last note of a column went to, when its instrument plays elsewhere
+        std::array<ColMod, kCols> mods; std::array<short, 760> sentTo = [] { std::array<short, 760> a; a.fill (-1); return a; }(); // sentTo: the track that the last note of a column went to, when its instrument plays elsewhere
         std::array<Arp, kArps> arps; NoteChain notes; bool noteFx = false, noGlide = false;
         double local = 0, scan = 0, linc = 0; // the lane's own clock, in lines
         double twin = 0, twinc = 0;           // the twinlane's, which is the same unless it has its own
         juce::uint32 pass = 0;
         std::array<Event, 512> events; int numEvents = 0;
-        std::array<Voice, 20> voices; std::vector<SynthVoice> synths { 8 }; SynthVoice guitar; PitchEar ear, keyEar; bool picking = false; int pickedNote = -1, pickedInst = -1, pickedFor = 0; /* keyEar: for the guitar that plays notes */ float wet = 0, dry = 1; /* the guitar synth, what plays it, and how loud it and the clean guitar are now */ std::array<Shape, 8> shapes; std::array<LibVoice, 24> libs; bool libHere = false; float lastPitch = 0; bool everPlayed = false;
+        std::array<Voice, 40> voices; std::vector<SynthVoice> synths { (size_t) kCols }; SynthVoice guitar; PitchEar ear, keyEar; bool picking = false; int pickedNote = -1, pickedInst = -1, pickedFor = 0; /* keyEar: for the guitar that plays notes */ float wet = 0, dry = 1; /* the guitar synth, what plays it, and how loud it and the clean guitar are now */ std::array<Shape, (size_t) kCols + 1> shapes; std::array<LibVoice, 40> libs; bool libHere = false; float lastPitch = 0; bool everPlayed = false;
         std::array<Cell, kCols> last;
         StripFilter filter; Space space; bool used = false;
         double from = 0; float sendGain = 0; // position and fader at the start of this segment

@@ -595,7 +595,7 @@ void Processor::toggleSampleRecord (int slot)
     configureStandalone();
     engine.readCapture (rec.l, rec.r); rec.l.clear(); rec.r.clear(); rec.from = 0; // drop anything stale
     rec.track = ui.track; rec.line = ui.line; rec.pattern = patternIndex();
-    rec.mix = false; rec.slot = slot; rec.goTo = slot >= 0 ? (int) toInstrument : rec.to; engine.captureActive = slot >= 0 ? (int) Engine::fromInput : engine.captureSource.load();
+    rec.mix = rec.code = false; rec.slot = slot; rec.goTo = slot >= 0 ? (int) toInstrument : rec.to; engine.captureActive = slot >= 0 ? (int) Engine::fromInput : engine.captureSource.load();
     rec.state = rec.wait ? recWaiting : recRunning;
     engine.capturing = true;
     sendChangeMessage();
@@ -604,7 +604,7 @@ void Processor::toggleSampleRecord (int slot)
 // The recorder panel's way in: the take waits in rec.take until it is kept, except on the twinlane, where it goes straight to where you played it.
 void Processor::recordTake (bool lane, int how, int bars)
 {
-    if (rec.state != recIdle) return; configureStandalone(); engine.audition (nullptr); engine.readCapture (rec.l, rec.r); rec.l.clear(); rec.r.clear(); rec.take = nullptr; rec.track = ui.track; rec.line = ui.line; rec.pattern = patternIndex(); rec.mix = false; rec.slot = -1; rec.goTo = lane ? toLane : toPanel; engine.captureActive = engine.captureSource.load();
+    if (rec.state != recIdle) return; configureStandalone(); engine.audition (nullptr); engine.readCapture (rec.l, rec.r); rec.l.clear(); rec.r.clear(); rec.take = nullptr; rec.track = ui.track; rec.line = ui.line; rec.pattern = patternIndex(); rec.mix = rec.code = false; rec.slot = -1; rec.goTo = lane ? toLane : toPanel; engine.captureActive = engine.captureSource.load();
     const double beat = rate() * 60 / model.bpm; rec.limit = (size_t) (beat * 4 * bars); rec.from = 0; rec.skip = 0; rec.state = how == startHeard ? recWaiting : recRunning;
     if (how == startCounted)
     {
@@ -622,7 +622,7 @@ void Processor::pollRecorder()
     if (rec.state == recWaiting)
     {
         for (size_t i = seen; i < rec.l.size(); ++i)
-            if (std::max (std::abs (rec.l[i]), std::abs (rec.r[i])) > 0.012f) // about -38 dB
+            if (std::max (std::abs (rec.l[i]), std::abs (rec.r[i])) > (rec.code ? 0.002f : 0.012f)) // about -38 dB
             {
                 const auto lead = (size_t) (rate() * 0.008); rec.from = i > lead ? i - lead : 0; // keep the very start of the attack
                 rec.state = recRunning; sendChangeMessage(); return;
@@ -657,10 +657,12 @@ void Processor::finishRecording()
         d->audio.setSize (mono ? 1 : 2, n); d->audio.copyFrom (0, 0, rec.l.data() + from, n); if (! mono) d->audio.copyFrom (1, 0, rec.r.data() + from, n);
         const int fade = std::min (n / 4, 96); d->audio.applyGainRamp (n - fade, fade, 1, 0); d->buildPeaks();
         rec.silent = engine.captureActive == Engine::fromInput && d->audio.getMagnitude (0, n) < 0.0005f;
-        if (rec.goTo == toPanel) rec.take = d;
-        else if (rec.goTo == toInstrument)
+        if (rec.code) { auto taken = [&] (const juce::String& n) { for (auto& i : model.instruments) if (i && i->name == n) return true; return false; }; d->name = rec.name; for (int k = 2; taken (d->name); ++k) d->name = rec.name + " " + juce::String (k); }
+        if (rec.goTo == toPad && padChosen()) { edit ([&] (Song& s) { auto& in = s.instruments[(size_t) ui.inst]; auto i = std::make_shared<Instrument> (*in); auto r = std::make_shared<Rack> (*i->rack); auto& x = r->pads[(size_t) rec.pad]; x.sample = d; x.name = d->name; x.start = 0; x.end = 1; if (x.plays == padSynth) x.plays = padBoth; i->rack = r; in = i; }); code.note ("Recorded \"" + d->name + "\" onto the drum pad, " + juce::String (n / rate(), 2) + " s"); }
+        else if (rec.goTo == toPanel) rec.take = d;
+        else if (rec.goTo == toInstrument || rec.goTo == toPad)
         {
-            if (const int k = emptySlot (rec.slot); k >= 0) { edit ([&] (Song& s) { if (k >= (int) s.instruments.size()) s.instruments.resize ((size_t) k + 1); s.instruments[(size_t) k] = makeInstrument (d); }); selectInstrument (k); }
+            if (const int k = emptySlot (rec.slot); k >= 0) { edit ([&] (Song& s) { if (k >= (int) s.instruments.size()) s.instruments.resize ((size_t) k + 1); s.instruments[(size_t) k] = makeInstrument (d); }); selectInstrument (k); if (rec.code) code.note ("Recorded \"" + d->name + "\" as instrument " + juce::String (k).paddedLeft ('0', 2) + ", " + juce::String (n / rate(), 2) + " s. C-4 plays it as it was"); }
         }
         else if (pat < (int) model.patterns.size())
         {
@@ -668,7 +670,7 @@ void Processor::finishRecording()
             edit ([&] (Song& s) { auto p = std::make_shared<Pattern> (*s.patterns[(size_t) pat]); p->tracks[(size_t) rec.track].overlay (c); s.patterns[(size_t) pat] = p; s.tracks[(size_t) rec.track].audio = true; });
         }
     }
-    rec.l = {}; rec.r = {}; rec.limit = rec.skip = 0;
+    else if (rec.code) code.note ("Nothing was recorded: no sound came from the code"); engine.captureBeats = 0; rec.l = {}; rec.r = {}; rec.limit = rec.skip = 0;
     sendChangeMessage();
 }
 
@@ -1037,7 +1039,7 @@ juce::String Processor::recordCode (int c, int row)
         if (rec.state != recIdle) { finishRecording(); return {}; }
         const int was = ui.track; const bool master = ui.master; const int t = addTrack ((int) model.layout.size()); if (t < 0) return "There is no room for another track.";
         edit ([t] (Song& s) { auto& x = s.tracks[(size_t) t]; x.name = "Master take"; x.mute = true; x.audio = true; }, false); if (model.has (was)) selectTrack (was); if (master) selectMaster();
-        engine.readCapture (rec.l, rec.r); rec.l.clear(); rec.r.clear(); rec.from = 0; rec.track = t; rec.line = 0; rec.pattern = patternIndex(); rec.slot = -1; rec.goTo = toLane; rec.mix = true; engine.captureActive = Engine::fromOutput; rec.state = recRunning;
+        engine.readCapture (rec.l, rec.r); rec.l.clear(); rec.r.clear(); rec.from = 0; rec.track = t; rec.line = 0; rec.pattern = patternIndex(); rec.slot = -1; rec.goTo = toLane; rec.mix = true; rec.code = false; engine.captureActive = Engine::fromOutput; rec.state = recRunning;
         if (! engine.playing) togglePlay(); engine.capturing = true; sendChangeMessage(); return {};
     }
     if (codeRecording (c)) { endCodeRecord (c); return {}; }
@@ -1050,6 +1052,15 @@ void Processor::endCodeRecord (int c)
 {
     setArmed (c, false); edit ([c] (Song& s) { s.tracks[(size_t) c].recordCode = false; }, false); for (int r = 0; r < kClips; ++r) if (model.codeOf (c).playing == r) stopCode (c, r);
     if (recForCode && ! anyCodeRecording()) { recForCode = false; setRecording (false); }
+}
+juce::String Processor::sampleCode (int c, int bars, bool onPad, const juce::String& name, const std::function<void()>& run)
+{
+    if (rec.state != recIdle) { if (rec.code) { finishRecording(); return {}; } return "Something else is being recorded. Stop that first."; }
+    if (! (onPad && padChosen()) && emptySlot (-1) < 0) return "Every instrument slot is full.";
+    engine.audition (nullptr); engine.readCapture (rec.l, rec.r); rec.l.clear(); rec.r.clear(); rec.take = nullptr; rec.track = ui.track; rec.line = ui.line; rec.pattern = patternIndex(); rec.slot = -1; rec.mix = false; rec.code = true; rec.name = name.trim().isEmpty() ? juce::String ("Code") : name.trim(); rec.pad = ui.pad; rec.goTo = onPad && padChosen() ? toPad : toInstrument; rec.from = rec.skip = 0;
+    const double bar = std::max (0.25, model.sheet.beats * 4.0 / std::max (1, model.sheet.unit)); rec.limit = bars > 0 ? (size_t) std::llround (rate() * 60 / std::max (1.0, clockBpm (c)) * bar * bars) : 0;
+    const bool sounds = engine.codeHeard[(size_t) c] > 0; engine.captureActive = Engine::fromCode; engine.captureChannel = c; engine.captureBeats = sounds && bars > 0 ? bar : 0.0; rec.state = sounds ? recRunning : recWaiting; engine.capturing = true;
+    if (! sounds && run) run(); sendChangeMessage(); return {};
 }
 void Processor::recordAllCode()
 {

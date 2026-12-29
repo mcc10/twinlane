@@ -11,7 +11,7 @@
 #include "Lfo.h"
 namespace tl
 {
-constexpr int kTracks = 32, kMaster = kTracks, kCodeChannels = kTracks + 1, kCols = 8, kMaxInst = 64, kSliceBase = 36;
+constexpr int kTracks = 32, kMaster = kTracks, kCodeChannels = kTracks + 1, kCols = 16, kMaxInst = 64, kSliceBase = 36;
 constexpr int kEmpty = -1, kOff = -2;
 
 enum Param { pVolume, pPan, pCutoff, pReso, pPitch, pStart, pTempo, pWidth, pSurround, pCode, pGuitar, kParams }; // the lane strip; saved by number

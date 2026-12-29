@@ -367,6 +367,18 @@ void Engine::runCode()
     const float* live[] { codeLiveWas.getReadPointer (0), codeLiveWas.getReadPointer (1) }; 
     numCodeHits = std::min (numCodeHits, CodeSource::kMaxHits / 2); std::array<CodeSource::PadHit, CodeSource::kMaxHits> hits; const float* through[kCodeChannels * 2]; std::copy_n (in, kCodeChannels * 2, through); blocks->begin (codeClock, through, live, rate); const int got = code->run (through, out, live, codeClock, hits.data()); blocks->finish (in, out);
     for (int i = 0; i < got; ++i) { const auto& h = hits[(size_t) i]; if (h.pattern >= 0) { if (h.pattern < PatternRack::kPats) patterns->add ({ h.offset, h.pattern, h.note, h.velocity, h.track + 1, h.inst, h.seconds < 0 ? -1.0 : std::max (1.0, h.seconds * rate) }); } else if (numCodeHits < CodeSource::kMaxHits) codeHits[(size_t) numCodeHits++] = h; } patterns->begin (codeClock, live, rate, out);
+    for (int c = 0; c < kCodeChannels; ++c) if (codeClock.used[(size_t) c]) { auto& h = codeHeard[(size_t) c]; const float m = std::max (codeOut.getMagnitude (c * 2, 0, CodeSource::kBlock), codeOut.getMagnitude (c * 2 + 1, 0, CodeSource::kBlock)); h = m > 0.0005f && m < 16 ? (int) rate : std::max (0, h - CodeSource::kBlock); }
+    if (capturing && captureActive == fromCode) captureCode();
+}
+void Engine::captureCode()
+{
+    const int c = juce::jlimit (0, kCodeChannels - 1, captureChannel.load()); int from = 0;
+    if (const double every = captureBeats; every > 0) // the sample on which its next bar begins
+    {
+        const double b = codeClock.beat[(size_t) c], per = codeClock.perSecond[(size_t) c] / rate; if (per <= 0) return;
+        const double at = (std::ceil (b / every - 1.0e-6) * every - b) / per; if (at >= CodeSource::kBlock) return; from = juce::jlimit (0, CodeSource::kBlock - 1, (int) std::lround (std::max (0.0, at))); captureBeats = 0;
+    }
+    const auto s = capFifo.write (CodeSource::kBlock - from); for (auto [at, m] : { std::pair<int, int> (s.startIndex1, s.blockSize1), std::pair<int, int> (s.startIndex2, s.blockSize2) }) { for (int k = 0; k < 2; ++k) for (int i = 0; i < m; ++i) { const float x = codeOut.getSample (c * 2 + k, from + i); capBuf.setSample (k, at + i, std::abs (x) < 16 ? x : 0.0f); } from += m; }
 }
 
 // An instrument changed places in the list: the notes that sound, and what each column played last, go by its new number.
@@ -538,7 +550,7 @@ void Engine::process (juce::AudioBuffer<float>& out, const juce::AudioBuffer<flo
         }
     }
 
-    if (cap)
+    if (cap && captureActive != fromCode)
     {
         const bool own = captureActive == fromOutput; const auto& src = own ? out : in;
         if (src.getNumChannels() > 0)

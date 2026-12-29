@@ -283,7 +283,7 @@ void noteValues (const FxSlot& s, const PatternTrack& pt, double line, float* v)
 Pattern writeNotes (const Song& s, int track, int pattern, int& lost)
 {
     Pattern p = *s.patterns[(size_t) pattern]; auto& pt = p.tracks[(size_t) track]; const auto from = pt; const auto& tr = s.tracks[(size_t) track]; const auto chain = NoteChain::nodes (tr); const auto notes = std::make_unique<NoteChain>(); constexpr int fine = 256;
-    struct N { int on, off = -1, col, note, inst, vol; Step step; }; std::vector<N> all; std::vector<int> open (512, -1); std::array<Cell, kCols> last; std::vector<NoteMsg> in; lost = 0;
+    struct N { int on, off = -1, col, note, inst, vol; Step step; }; std::vector<N> all; std::vector<int> open ((size_t) kNoteLive + 64, -1); std::array<Cell, kCols> last; std::vector<NoteMsg> in; lost = 0;
     for (int l = 0; l < p.lines; ++l)
     {
         in.clear(); const Retrig re (from.fx[(size_t) l]); for (int c = 0; c < tr.cols; ++c)

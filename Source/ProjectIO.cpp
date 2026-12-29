@@ -457,7 +457,7 @@ static juce::MidiMessageSequence trackMidi (const Song& s, int t, std::vector<Pl
         const double tick = ppq / s.lpb;
         struct On { int note = -1; double at = 0; int vel = 100; double until = 1.0e18; int inst = -1; }; std::array<int, kCols> insts; insts.fill (-1); int anyInst = -1; bool ccs = false;
         for (auto& p : s.patterns) for (auto& c : p->tracks[(size_t) t].cells) ccs |= c.step.cut < 1 || c.step.pan != 0;
-        std::array<On, 512> held; // by column; the ones past the grid's are for notes that effects make
+        std::array<On, (size_t) kNoteLive + 64> held; // by column; the ones past the grid's are for notes that effects make
         double base = 0; const bool changed = notesChanged (tr); const auto chain = NoteChain::nodes (tr); const auto notes = std::make_unique<NoteChain>(); std::vector<NoteMsg> in; // what its note effects make of it is what gets written
         auto close = [&] (int c, double at)
         {

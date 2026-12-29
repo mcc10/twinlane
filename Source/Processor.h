@@ -63,9 +63,9 @@ public:
     void noteOff();                              // at the cursor, or at the playhead while recording live
 
     // ---- sample recorder ----
-    enum RecordTo { toInstrument, toLane, toPanel };
+    enum RecordTo { toInstrument, toLane, toPanel, toPad };
     enum RecState { recIdle, recWaiting, recRunning };
-    struct { int to = toInstrument, state = recIdle, track = 0, line = 0, pattern = 0, slot = -1, goTo = toInstrument; bool wait = false, silent = false, mix = false; std::vector<float> l, r; size_t from = 0; size_t skip = 0, limit = 0; tl::SamplePtr take; } rec; // skip: the count-in; limit: stop by itself after so many samples; take: what the recorder panel caught
+    struct { int to = toInstrument, state = recIdle, track = 0, line = 0, pattern = 0, slot = -1, goTo = toInstrument; bool wait = false, silent = false, mix = false; std::vector<float> l, r; size_t from = 0; size_t skip = 0, limit = 0; tl::SamplePtr take; bool code = false; juce::String name; int pad = 0; } rec; // skip: the count-in; limit: stop by itself after so many samples; take: what the recorder panel caught
     enum StartHow { startNow, startHeard, startCounted }; void recordTake (bool lane, int how, int bars); // for the recorder panel
     std::atomic<int> inputMode { 0 };            // 0 stereo, 1 left to both, 2 right to both
     void toggleSampleRecord (int slot = -1);     // with a slot: always your input, always into that slot
@@ -109,6 +109,8 @@ public:
     bool codeRecording (int channel) const { return channel == kMasterTake ? rec.state != recIdle && rec.mix : engine.armed[(size_t) channel] && model.tracks[(size_t) channel].recordCode; }
     static constexpr int kMasterTake = tl::kMaster;
     juce::String recordCode (int channel, int row); // starts or stops; the reason if it cannot. The master records the whole mix to a new track
+    // A code terminal as a sample: what code plays into that channel. If it is silent, `run` starts it and the sample begins with the first sound. bars: 0 is until it is pressed again
+    juce::String sampleCode (int channel, int bars, bool onPad, const juce::String& name, const std::function<void()>& run); bool samplingCode() const { return rec.state != recIdle && rec.code; } bool padChosen() const { const auto& v = model.instruments; return ui.inst < (int) v.size() && v[(size_t) ui.inst] && v[(size_t) ui.inst]->rack; }
     void recordAllCode(); bool anyCodeRecording() const { for (int t : model.layout) if (codeRecording (t)) return true; return false; }
     int unallowed() const; void allowAll();                       // cells that would run but came from a file and were never run here
     void selectMaster() { ui.master = true; sendChangeMessage(); }

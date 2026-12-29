@@ -8,3 +8,5 @@ code|## Blocks in four languages :: Each channel has a stack of code blocks.
 game|## Games :: Follow Me, one of the five games.
 drawing|## Audio files :: A picture as a sound, seen in the open eye.
 looper|## Looper :: Two loopers. The first plays, the second records.
+roll|## Piano roll :: The guitar of the demo Thirteen Stairs, with a cluster drawn into it.
+coderecord|## Recording code as a sample :: Record, and how long, at the top right of the terminal.

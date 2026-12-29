@@ -16,7 +16,7 @@ struct NoteMsg { int offset, type, col, note, inst, vol, slice; float startOfs; 
 
 struct FxSpec; const FxSpec& noteSpec (int type); const char* noteAbout (int type);
 constexpr int kArpSteps = 16, kArpStep0 = 8; // where the arp's own rhythm is among its settings
-constexpr int kNoteCol = 200, kNoteLive = 456; // columns for the notes that effects make: 32 behind each one of the grid's, then those of the keys
+constexpr int kNoteCol = 200, kNoteLive = kNoteCol + 32 * kCols; // columns for the notes that effects make: 32 behind each one of the grid's, then those of the keys
 inline int modCol (int col) { return col >= 0 && col < kCols ? col : col >= kNoteCol && col < kNoteLive ? (col - kNoteCol) % kCols : -1; } // whose sample commands it follows
 bool makesNotes (int type);                // gives more notes than it gets, or at other times
 
