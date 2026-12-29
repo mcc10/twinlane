@@ -110,7 +110,7 @@ public:
     static constexpr int kMasterTake = tl::kMaster;
     juce::String recordCode (int channel, int row); // starts or stops; the reason if it cannot. The master records the whole mix to a new track
     void recordAllCode(); bool anyCodeRecording() const { for (int t : model.layout) if (codeRecording (t)) return true; return false; }
-    int unallowed() const;                       // cells that would run but came from a file and were never run here
+    int unallowed() const; void allowAll();                       // cells that would run but came from a file and were never run here
     void selectMaster() { ui.master = true; sendChangeMessage(); }
 
     struct { bool master = false, groupOpen = false; int track = 0, line = 0, sub = 0, octave = 4, step = 1, inst = 0, pad = 0, layer = 0; bool keepLayer = false; /* pad and its layer: what the sample editor shows */ bool follow = true, recordOffs = true, chord = true; std::vector<int> picked, tracks; int pickFrom = 0; std::array<int, tl::kTracks> curve; std::array<int, tl::kGroups> groupCurve; } ui;

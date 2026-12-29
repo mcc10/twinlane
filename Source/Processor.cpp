@@ -979,6 +979,7 @@ void Processor::feedPads()
     if (! padsDirty && code.state == padState) return; if (code.state != CodeBridge::ready) { bool any = false; eachPadCode (model, [&] (int, int, const Pad& p) { any |= allowed (p.code); }); padState = code.state; padsDirty = false; if (any && code.state == CodeBridge::off && ! codeTried) startCode(); return; }
     padsDirty = false; padState = code.state; eachPadCode (model, [this] (int i, int k, const Pad& p) { const auto it = code.padCode.find ({ i, k }); if (allowed (p.code) && (it == code.padCode.end() || it->second != p.code)) code.sendPad (i, k, p.code); });
 }
+void Processor::allowAll() { eachPadCode (model, [&] (int, int, const Pad& x) { allow (x.code); }); for (int c = 0; c < kCodeChannels; ++c) if (c == kMaster || model.has (c)) for (auto& x : model.codeOf (c).text) if (x.isNotEmpty()) allow (x); }
 int Processor::unallowed() const { int n = 0; eachPadCode (model, [&] (int, int, const Pad& p) { n += ! allowed (p.code); }); for (int c = 0; c < kCodeChannels; ++c) if (c == kMaster || model.has (c)) for (int r = 0; r < kCodeRows; ++r) n += (model.codeOf (c).runs (r) || (c != kMaster && r < kClips && model.codeOf (c).text[(size_t) r].isNotEmpty() && stepped (c, r))) && ! allowed (model.codeOf (c).text[(size_t) r]); return n; }
 void Processor::startCode() { codeTried = true; code.start (rate()); }
 void Processor::setCodeText (int c, int r, const juce::String& t) { if (model.codeOf (c).text[(size_t) r] != t) edit ([&] (Song& s) { s.codeOf (c).text[(size_t) r] = t; }); }

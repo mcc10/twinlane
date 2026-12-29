@@ -52,7 +52,7 @@ static std::shared_ptr<const LibPatch> loadLib (const ValueTree& v)
 void saveSong (const Song& s, juce::OutputStream& out)
 {
     ValueTree root ("TWINLANE");
-    root.setProperty ("version", 8, nullptr).setProperty ("bpm", s.bpm, nullptr).setProperty ("lpb", s.lpb, nullptr); { const auto& x = s.sheet; root.appendChild (ValueTree ("SHEET").setProperty ("title", x.title, nullptr).setProperty ("composer", x.composer, nullptr).setProperty ("beats", x.beats, nullptr).setProperty ("unit", x.unit, nullptr).setProperty ("key", x.key, nullptr).setProperty ("minor", x.minor, nullptr).setProperty ("swing", x.swing, nullptr), nullptr); }
+    if (s.stage) root.setProperty ("stage", true, nullptr); root.setProperty ("version", 8, nullptr).setProperty ("bpm", s.bpm, nullptr).setProperty ("lpb", s.lpb, nullptr); { const auto& x = s.sheet; root.appendChild (ValueTree ("SHEET").setProperty ("title", x.title, nullptr).setProperty ("composer", x.composer, nullptr).setProperty ("beats", x.beats, nullptr).setProperty ("unit", x.unit, nullptr).setProperty ("key", x.key, nullptr).setProperty ("minor", x.minor, nullptr).setProperty ("swing", x.swing, nullptr), nullptr); }
     juce::StringArray ord; for (int o : s.order) ord.add (String (o));
     root.setProperty ("order", ord.joinIntoString (","), nullptr); if (s.anyLoop()) { juce::StringArray l; for (int i = 0; i < (int) s.order.size(); ++i) if (s.looped (i)) l.add (juce::String (i)); root.setProperty ("loops", l.joinIntoString (","), nullptr); }
     juce::StringArray lay; for (int t : s.layout) lay.add (String (t)); root.setProperty ("layout", lay.joinIntoString (","), nullptr);
@@ -204,7 +204,7 @@ std::shared_ptr<Song> loadSong (juce::InputStream& in)
     if (! root.hasType ("TWINLANE")) return nullptr;
     auto s = std::make_shared<Song>();
     s->patterns.clear(); s->order.clear(); if (auto* mb = root["video"].getBinaryData()) s->video->data = *mb;
-    s->bpm = juce::jlimit (20.0, 999.0, (double) root["bpm"]); s->lpb = juce::jlimit (1, 32, (int) root["lpb"]);
+    s->stage = (bool) root["stage"]; s->bpm = juce::jlimit (20.0, 999.0, (double) root["bpm"]); s->lpb = juce::jlimit (1, 32, (int) root["lpb"]);
 
     std::vector<SamplePtr> smp;
     for (auto v : root.getChildWithName ("SAMPLES"))

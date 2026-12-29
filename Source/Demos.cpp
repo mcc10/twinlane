@@ -6,7 +6,7 @@
 #include "ProjectIO.h"
 #include <BinaryData.h>
 
-// The demo songs and the games. Most are project files in Demos/, written by Tests/Songs.cpp and Tests/MakeGames.cpp. Nothing here comes from a recording: every sound is a synth, code, the built-in kit and piano, or made below.
+// The demo songs. Most are project files in Demos/, written by Tests/Songs.cpp. (The games are project files too, in Games/, and not in the program.) Nothing here comes from a recording: every sound is a synth, code, the built-in kit and piano, or made below.
 namespace tl
 {
 using juce::String;
@@ -98,6 +98,4 @@ schedule("clock", 0, -1)
 SamplePtr demoBreak() { return makeBreak(); }
 const juce::StringArray& demoNames() { static const juce::StringArray n { "Four Minds: four languages play together", "Glass Teeth: breakcore", "Thirteen Stairs: a prog band, for the sheet music", "Peace Love Music: ambient, with pictures in the sound" }; return n; }
 std::shared_ptr<Song> demoSong (int k) { return k == 3 ? drawn() : song (demoNames()[k].upToFirstOccurrenceOf (":", false, false)); }
-const juce::StringArray& gameNames() { static const juce::StringArray n { "Bell or Duck", "Follow Me", "Keep the Beat", "Higher or Lower", "Spirit Sound" }; return n; }
-std::shared_ptr<Song> gameSong (int k) { return song (gameNames()[k]); }
 } // namespace tl

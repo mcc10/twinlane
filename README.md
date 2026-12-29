@@ -22,7 +22,11 @@ A new project holds one modular synth: play it with the Z and Q rows of the keyb
 
 ## Games
 
-File > **Play a game**. Press Space, then Z for easy, X for medium or C for hard, and play with the computer keys or a MIDI keyboard. The rules and your points are in the picture.
+Five mini games come as project files, in the **Games** folder beside the program. They are not built in.
+
+1. File > **Open...**, and choose a game. Press **Allow** when it asks about the code. The picture comes up by itself.
+2. Press Space, then Z for easy, X for medium or C for hard. If nothing happens, click the picture once and try again.
+3. Play with the computer keys or a MIDI keyboard. The rules and your points are in the picture.
 
 - **Bell or Duck:** press a key the moment you hear the bell, and only then. At the gong the rule changes.
 - **Follow Me:** listen to the tune, then play it back. It grows by a note each time.
@@ -31,6 +35,8 @@ File > **Play a game**. Press Space, then Z for easy, X for medium or C for hard
 - **Spirit Sound:** find the hidden note. The nearer you are, the faster its heart beats.
 
 A game is an ordinary song. The rules are ChucK code on the channel called Game, and the picture is a project in the video editor. Change either, and it is your own game.
+
+Any song can do the same: File > **This song opens with its picture, and the keys play notes there**. It is saved with the song.
 
 ## The window
 
@@ -107,7 +113,7 @@ Its documents are tabs: + or Ctrl+N for a new one, Ctrl+O to open files, Ctrl+S 
 
 **Workstation**, in that window, opens `workstation.scd`: seven instruments with sliders, presets, morphing between sounds, modulation and a step sequencer. It is plain SuperCollider, so it also runs outside Twinlane. Twinlane keeps its copy beside its settings; change it as you like, or delete it to get the original back.
 
-Code can do anything a program can. When you open a song with code that has never been run on this computer, that code waits until you press Run.
+Code can do anything a program can. When you open a song with code that has never been run on this computer, Twinlane asks you once. Until you press **Allow**, or Run on a cell, the code waits.
 
 Code plays live, so MIDI and WAV export leave it out. To keep it, record it in the Code view:
 

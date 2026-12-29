@@ -577,7 +577,7 @@ struct Song
     std::vector<Lfo> lfos;        // up to kLfos
     std::array<ReturnBus, kReturns> returns;
     std::array<Group, kGroups> groups;
-    struct Sheet { juce::String title, composer; int beats = 4, unit = 4, key = 99; bool minor = false, swing = false; } sheet; // key: sharps, minus flats, 99 = work it out
+    struct Sheet { juce::String title, composer; int beats = 4, unit = 4, key = 99; bool minor = false, swing = false; } sheet; bool stage = false; /* opens with the picture in view, and there the computer keys play notes */ // key: sharps, minus flats, 99 = work it out
     int nextFx = 1; int newFx (int type) { const int id = nextFx; nextFx += fxIds (type); return id; }
     // Everything goes through the master channel last.
     // How a document of the Patterns window plays. clock: the channel whose tempo it follows, or the master; with `vary` it runs at `ratio` times that. bang: more than 0, every so many beats

@@ -18,7 +18,7 @@ struct ExportJob { std::vector<int> tracks, patterns; bool mix = true, stems = t
 int exportFiles (const Song&, const juce::File& folder, double rate, const ExportJob&, const std::function<void (juce::String)>& progress = {});
 InstPtr makeInstrument (SamplePtr);
 std::shared_ptr<Song> starterSong (bool withDemoPattern);
-const juce::StringArray& demoNames(); std::shared_ptr<Song> demoSong (int); const juce::StringArray& gameNames(); std::shared_ptr<Song> gameSong (int); // see Demos.cpp
+const juce::StringArray& demoNames(); std::shared_ptr<Song> demoSong (int); // see Demos.cpp
 std::vector<int> findTransients (const SampleData&, size_t most = 64);
 // Every place where a sound might begin, with how clearly it does (0 to 1): for slicing. pickHits takes the ones a sensitivity of 0 to 1 lets through.
 struct Hit { int at = 0; float how = 0, loud = 1; }; constexpr int kMaxSlices = 128 - kSliceBase; // one for every key from the first pad up
