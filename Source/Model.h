@@ -621,6 +621,17 @@ struct Song
     // The song is a list of patterns. The same one several times in a row is one block that repeats.
     struct Run { int at = 0, times = 1; int end() const { return at + times; } };
     std::vector<Run> runs() const { std::vector<Run> v; for (int i = 0; i < (int) order.size(); ++i) { if (! v.empty() && order[(size_t) v.back().at] == order[(size_t) i]) ++v.back().times; else v.push_back ({ i, 1 }); } return v; }
+    // Places that are looped. Those that touch go round together, until the switch is turned off. Always whole blocks.
+    std::vector<char> loops; bool looped (int place) const { return place >= 0 && place < (int) loops.size() && place < (int) order.size() && loops[(size_t) place] != 0; } bool anyLoop() const { for (int i = 0; i < (int) order.size(); ++i) if (looped (i)) return true; return false; }
+    int after (int place) const { const int n = (int) order.size(); if (! looped (place)) return n > 0 ? (place + 1) % n : 0; if (looped (place + 1)) return place + 1; while (looped (place - 1)) --place; return place; } // what plays next
+    void loop (const Run& r, bool on) { loops.resize (order.size(), 0); for (int i = r.at; i < r.end(); ++i) loops[(size_t) i] = on; }
+    std::vector<const Pattern*> places() const { std::vector<const Pattern*> v; for (int k : order) v.push_back (k >= 0 && k < (int) patterns.size() ? patterns[(size_t) k].get() : nullptr); return v; } // deleting a pattern gives the others new numbers
+    void keepLoops (const std::vector<const Pattern*>& was, const std::vector<char>& on) // the order has changed: what was looped still is, wherever it went
+    {
+        const auto is = places(); const int a = (int) was.size(), b = (int) is.size(); int head = 0, tail = 0; while (head < a && head < b && was[(size_t) head] == is[(size_t) head]) ++head; while (tail < a - head && tail < b - head && was[(size_t) (a - 1 - tail)] == is[(size_t) (b - 1 - tail)]) ++tail; auto lit = [&] (int i) { return i < (int) on.size() && on[(size_t) i] != 0; }; loops.assign ((size_t) b, 0);
+        for (int i = 0; i < head; ++i) loops[(size_t) i] = lit (i); for (int i = 0; i < tail; ++i) loops[(size_t) (b - 1 - i)] = lit (a - 1 - i); std::vector<const Pattern*> seen; for (int i = head; i < a - tail; ++i) { const auto* k = was[(size_t) i]; const auto nth = std::count (seen.begin(), seen.end(), k); seen.push_back (k); if (! lit (i)) continue; auto at = nth; for (int j = head; j < b - tail; ++j) if (is[(size_t) j] == k && at-- == 0) { loops[(size_t) j] = 1; break; } }
+        for (auto& r : runs()) { bool any = false; for (int i = r.at; i < r.end(); ++i) any |= loops[(size_t) i] != 0; if (any) loop (r, true); }
+    }
     // Has the chosen blocks (numbers in runs()) play so many times each. Returns where in the song a place is afterwards.
     int repeatBlocks (const std::vector<int>& which, int times, int place = 0)
     {

@@ -39,6 +39,8 @@ The numbered blocks at the top are the song. Drag across them or Shift+click to 
 - **The box above a block** (x1, x2, x4) is how many times it plays before the song goes on: x1 is once, x4 is four times. Click it for a list, scroll over it, or drag it up and down. With several blocks chosen, all of them change. While the song plays it counts, such as 2/4. It is the same as writing `2x4` in the song box, and it needs **Song**, not **Pattern**, on.
 - **Duplicate** copies the selection right after itself, as new patterns. **Delete** takes it out, along with patterns that nothing else uses. Undo brings them back.
 - With more blocks than fit, use the arrows at the ends or the mouse wheel. **All** opens the whole song at once.
+- **M on the Master** silences every channel and all code at once, while the sound of the video goes on. Use it once you have recorded your song into the Video view, to hear only the recording. An exported video then has only the recording too.
+- **Loop:** the round arrow over a pattern keeps the song there. Drag across several arrows to loop them together. Click it off while it plays, and the song goes on when the loop reaches its end. Exports take no notice of loops.
 - Right-click for **Repeat** (the same patterns again, so a change to one changes both), moving and changing.
 
 Every setting shows its real value and unit, with its range on the bar. Drag the bar, click the number to type a value such as `-6`, `2k` or `120 ms`, double-click the bar to reset it, and hold Shift for fine moves. Alt+click to automate it.

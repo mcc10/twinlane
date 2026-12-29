@@ -121,6 +121,7 @@ public:
     void stop() { command = 2; } void fireSignal (int id, float value); /* from another program: any thread but the audio one, one at a time */
     void panic() { panicFlag = true; }
 
+    std::atomic<bool> loopBlocks { false }; // the switches over the patterns count: not when a song is exported
     std::atomic<bool> playing { false }, recording { false }, songMode { false }, quantise { true }, metronome { false };
     std::atomic<bool> ringOut { false };              // on Stop, let sent audio finish (used by export)
     std::atomic<int> pickKeys { 0xfff }; std::atomic<bool> pickMove { false }; /* a key for the guitar as a keyboard; all twelve: none */ std::atomic<int> editPattern { 0 }, seqPos { 0 }, midiTrack { 0 }, currentInst { 0 }, recordLatency { 0 };

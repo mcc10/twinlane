@@ -54,7 +54,7 @@ void saveSong (const Song& s, juce::OutputStream& out)
     ValueTree root ("TWINLANE");
     root.setProperty ("version", 8, nullptr).setProperty ("bpm", s.bpm, nullptr).setProperty ("lpb", s.lpb, nullptr); { const auto& x = s.sheet; root.appendChild (ValueTree ("SHEET").setProperty ("title", x.title, nullptr).setProperty ("composer", x.composer, nullptr).setProperty ("beats", x.beats, nullptr).setProperty ("unit", x.unit, nullptr).setProperty ("key", x.key, nullptr).setProperty ("minor", x.minor, nullptr).setProperty ("swing", x.swing, nullptr), nullptr); }
     juce::StringArray ord; for (int o : s.order) ord.add (String (o));
-    root.setProperty ("order", ord.joinIntoString (","), nullptr);
+    root.setProperty ("order", ord.joinIntoString (","), nullptr); if (s.anyLoop()) { juce::StringArray l; for (int i = 0; i < (int) s.order.size(); ++i) if (s.looped (i)) l.add (juce::String (i)); root.setProperty ("loops", l.joinIntoString (","), nullptr); }
     juce::StringArray lay; for (int t : s.layout) lay.add (String (t)); root.setProperty ("layout", lay.joinIntoString (","), nullptr);
     for (int g = 0; g < kGroups; ++g) if (const auto& x = s.groups[(size_t) g]; x.used) root.appendChild (ValueTree ("GROUP").setProperty ("i", g, nullptr).setProperty ("name", x.name, nullptr).setProperty ("colour", x.colour, nullptr)
         .setProperty ("level", x.level, nullptr).setProperty ("mute", x.mute, nullptr).setProperty ("solo", x.solo, nullptr).setProperty ("folded", x.folded, nullptr), nullptr);
@@ -398,6 +398,7 @@ std::shared_ptr<Song> loadSong (juce::InputStream& in)
         if (s->instruments.empty()) s->instruments.push_back (makeSynth (0));
     }
     for (int o : ints (root["order"].toString())) if (o >= 0 && o < (int) s->patterns.size()) s->order.push_back (o);
+    if (root.hasProperty ("loops")) for (int l : ints (root["loops"].toString())) if (l >= 0 && l < (int) s->order.size()) { s->loops.resize (s->order.size(), 0); s->loops[(size_t) l] = 1; }
     if (s->order.empty()) s->order.push_back (0);
     return s;
 }

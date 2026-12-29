@@ -514,7 +514,7 @@ void Engine::process (juce::AudioBuffer<float>& out, const juce::AudioBuffer<flo
         {
             const int was = currentPattern(), len = song->patterns[(size_t) was]->lines;
             free = std::max (0.0, free - len);
-            if (songMode) seqPos = (seqPos + 1) % (int) song->order.size();
+            if (songMode) seqPos = loopBlocks && patternRecord.phase == 0 ? song->after (seqPos) : (seqPos + 1) % (int) song->order.size();
             const int now = currentPattern(); if (patternRecord.phase == 1) beginPatternTake(); else if (patternRecord.phase == 2) { ++takeTurn; if (patternRecord.left > 0 && --patternRecord.left == 0) endPatternTake(); }
             for (int t = 0; t < kTracks; ++t)
             {

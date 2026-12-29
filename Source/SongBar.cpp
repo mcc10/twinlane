@@ -63,6 +63,13 @@ void SongBar::move (Processor& p, int by)
     p.edit ([&] (Song& s) { now = s.moveBlocks (which, by, now); }); p.engine.seqPos = now; p.ui.picked = which; p.ui.pickFrom = which[0]; if (! p.engine.songMode) p.engine.editPattern = p.song().order[(size_t) which[0]]; p.sendChangeMessage();
 }
 
+// Loops a block of the song, or lets it go on. In Pattern mode there is no song to stay in, so it turns to Song.
+void SongBar::loop (Processor& p, int block, bool on)
+{
+    const auto runs = p.song().runs(); if (block < 0 || block >= (int) runs.size() || p.song().looped (runs[(size_t) block].at) == on) return; const auto r = runs[(size_t) block]; p.edit ([&] (Song& s) { s.loop (r, on); });
+    if (on && ! p.engine.songMode) { const auto& o = p.song().order; const int now = p.patternIndex(); p.engine.seqPos = o[(size_t) r.at] == now ? r.at : (int) std::min (o.size() - 1, (size_t) (std::find (o.begin(), o.end(), now) - o.begin())); p.engine.songMode = true; } p.sendChangeMessage();
+}
+
 int SongBar::perRow() const { return std::max (1, getWidth() / cellW()); }
 int SongBar::room() const { return std::max (1, (getWidth() - 2 * 20) / cellW()); }
 void SongBar::scroll (int by) { left = juce::jlimit (0, std::max (0, (int) p.song().runs().size() - room()), left + by); looked = true; refresh(); }
@@ -78,7 +85,7 @@ void SongBar::refresh()
     repaint();
 }
 int SongBar::height() const { return ((int) p.song().runs().size() + perRow() - 1) / perRow() * rowH; }
-void SongBar::resized() { less.setBounds (0, timesH, 18, getHeight() - timesH); more.setBounds (getWidth() - 18, timesH, 18, getHeight() - timesH); }
+void SongBar::resized() { less.setBounds (0, topH, 18, getHeight() - topH); more.setBounds (getWidth() - 18, topH, 18, getHeight() - topH); }
 Rectangle<int> SongBar::cell (int i) const { if (wrap) return { i % perRow() * cellW(), i / perRow() * rowH, cellW() - 2, rowH - 2 }; const int x = (int) p.song().runs().size() > getWidth() / cellW() ? 20 : 0; return { x + (i - left) * cellW(), 0, cellW() - 2, getHeight() }; }
 int SongBar::blockAt (juce::Point<int> at) const { const int n = (int) p.song().runs().size(); for (int i = wrap ? 0 : left; i < n; ++i) { if (cell (i).expanded (1, 1).contains (at)) return i; if (! wrap && i > left + room() + 2) break; } return -1; }
 void SongBar::paint (juce::Graphics& g)
@@ -86,7 +93,11 @@ void SongBar::paint (juce::Graphics& g)
     const auto& o = p.song().order; const auto runs = p.song().runs(); const int n = (int) runs.size(), cur = p.patternIndex(), shown = wrap ? n : std::min (n, left + (n > getWidth() / cellW() ? room() : n)), pos = p.engine.seqPos; const auto on = runsOf (runs, targets (p));
     for (int i = wrap ? 0 : left; i < shown; ++i)
     {
-        const auto& r = runs[(size_t) i]; auto q = cell (i); const auto top = q.removeFromTop (timesH); const bool here = p.engine.songMode ? pos >= r.at && pos < r.end() : o[(size_t) r.at] == cur, sel = on.size() > 1 && on.count (i) > 0, busy = here && p.engine.songMode && p.engine.playing && r.times > 1;
+        const auto& r = runs[(size_t) i]; auto q = cell (i); const auto ring = q.removeFromTop (loopH); const auto top = q.removeFromTop (timesH);
+        { // the loop switch: those that touch are one
+            const bool lit = p.song().looped (r.at), next = lit && p.song().looped (r.end()), warm = i == overLoop; auto b = ring.withTrimmedBottom (3); g.setColour (lit ? col::play : col::bg); g.fillRect (next ? b.withWidth (cellW()) : b); if (! lit) { g.setColour (warm ? juce::Colours::white : col::line.brighter (0.3f)); g.drawRect (b); }
+            g.setColour (lit ? juce::Colours::black : juce::Colours::white.withAlpha (warm ? 1.0f : 0.5f)); const auto c = b.toFloat().getCentre(); juce::Path a; a.addCentredArc (c.x, c.y, 6.0f, 3.8f, 0, 0.9f, juce::MathConstants<float>::twoPi + 0.1f, true); g.strokePath (a, juce::PathStrokeType (1.5f)); juce::Path t; t.addTriangle (c.x - 0.5f, c.y - 7.0f, c.x - 0.5f, c.y - 0.6f, c.x + 4.4f, c.y - 3.8f); g.fillPath (t);
+        } const bool here = p.engine.songMode ? pos >= r.at && pos < r.end() : o[(size_t) r.at] == cur, sel = on.size() > 1 && on.count (i) > 0, busy = here && p.engine.songMode && p.engine.playing && r.times > 1;
         // how often it plays, and while it does, which time this is
         const bool hot = i == over, more = r.times > 1; const auto box = top.withTrimmedBottom (3); g.setColour (more ? col::audio.withAlpha (hot ? 0.75f : 0.5f) : col::bg); g.fillRect (box); g.setColour (hot ? juce::Colours::white : more ? col::audio : col::line.brighter (0.3f)); g.drawRect (box);
         g.setColour (more || hot ? juce::Colours::white : col::text); g.setFont (sans (13, more)); g.drawText (busy ? String (pos - r.at + 1) + "/" + String (r.times) : "x" + String (r.times), box, juce::Justification::centred, false);
@@ -98,24 +109,24 @@ void SongBar::paint (juce::Graphics& g)
 void SongBar::timesMenu (int block)
 {
     PopupMenu m; const int now = p.song().runs()[(size_t) block].times; m.addSectionHeader ("Plays this many times"); for (int n : { 1, 2, 3, 4, 5, 6, 7, 8, 12, 16, 24, 32, 64 }) m.addItem (n == 1 ? String ("1   once") : String (n), true, n == now, [this, n] { repeat (p, n); }); if (! p.engine.songMode) { m.addSeparator(); m.addItem ("Repeats count when Song is on, not Pattern", false, false, [] {}); }
-    m.showMenuAsync (PopupMenu::Options().withTargetScreenArea (localAreaToGlobal (cell (block).removeFromTop (timesH))));
+    m.showMenuAsync (PopupMenu::Options().withTargetScreenArea (localAreaToGlobal (cell (block).withTrimmedTop (loopH).removeFromTop (timesH))));
 }
 void SongBar::pickForTimes (int i) { const auto runs = p.song().runs(); if (const auto on = runsOf (runs, targets (p)); on.size() > 1 && on.count (i)) return; p.ui.picked = { runs[(size_t) i].at }; p.ui.pickFrom = runs[(size_t) i].at; if (! (p.engine.songMode && p.engine.playing)) go (p, runs[(size_t) i].at); }
-void SongBar::mouseMove (const juce::MouseEvent& e) { const int i = blockAt (e.getPosition()), was = std::exchange (over, i >= 0 && onTimes (i, e.getPosition()) ? i : -1); if (over != was) { setMouseCursor (over >= 0 ? juce::MouseCursor::PointingHandCursor : juce::MouseCursor::NormalCursor); repaint(); } }
-void SongBar::mouseUp (const juce::MouseEvent& e) { const int i = std::exchange (timing, -1); if (i >= 0 && ! e.mouseWasDraggedSinceMouseDown()) timesMenu (i); }
-String SongBar::getTooltip() { return over >= 0 ? "How many times this pattern plays before the song goes on. Click for a list, or drag up and down" : wrap ? String() : "The song. Drag across blocks to choose several, right-click for more. The number above each is how many times it plays"; }
+void SongBar::mouseMove (const juce::MouseEvent& e) { const int i = blockAt (e.getPosition()), wasLoop = std::exchange (overLoop, i >= 0 && onLoop (i, e.getPosition()) ? i : -1); const int was = std::exchange (over, i >= 0 && onTimes (i, e.getPosition()) ? i : -1); if (over != was || overLoop != wasLoop) { setMouseCursor (over >= 0 || overLoop >= 0 ? juce::MouseCursor::PointingHandCursor : juce::MouseCursor::NormalCursor); repaint(); } }
+void SongBar::mouseUp (const juce::MouseEvent& e) { looping = -1; const int i = std::exchange (timing, -1); if (i >= 0 && ! e.mouseWasDraggedSinceMouseDown()) timesMenu (i); }
+String SongBar::getTooltip() { return overLoop >= 0 ? String (p.song().looped (p.song().runs()[(size_t) std::min (overLoop, (int) p.song().runs().size() - 1)].at) ? "Looped: the song stays here. Click and it goes on after this pattern" : "Loop this pattern. Drag across several to loop them together") : over >= 0 ? "How many times this pattern plays before the song goes on. Click for a list, or drag up and down" : wrap ? String() : "The song. Drag across blocks to choose several, right-click for more. The number above each is how many times it plays"; }
 void SongBar::range (int to) { auto& v = p.ui.picked; v.clear(); for (int i = std::min (to, p.ui.pickFrom); i <= std::max (to, p.ui.pickFrom); ++i) v.push_back (i); p.sendChangeMessage(); } // places in the song
 void SongBar::mouseDown (const juce::MouseEvent& e)
 {
     if (auto* ed = findParentComponentOfClass<Editor>(); ed && ! wrap) ed->grabKeyboardFocus();
-    const int block = blockAt (e.getPosition()); drag = block; timing = -1; if (block < 0) return; if (onTimes (block, e.getPosition())) { pickForTimes (block); drag = -1; timing = block; timesFrom = p.song().runs()[(size_t) block].times; timesMoved = false; return; }
+    const int block = blockAt (e.getPosition()); drag = block; timing = -1; looping = -1; if (block < 0) return; if (onLoop (block, e.getPosition())) { drag = -1; if (e.mods.isPopupMenu()) { PopupMenu m; m.addItem ("Loop nothing", p.song().anyLoop(), false, [this] { p.edit ([] (Song& s) { s.loops.clear(); }); p.sendChangeMessage(); }); m.showMenuAsync (PopupMenu::Options()); return; } looping = block; loopTo = ! p.song().looped (p.song().runs()[(size_t) block].at); loop (p, block, loopTo); return; } if (onTimes (block, e.getPosition())) { pickForTimes (block); drag = -1; timing = block; timesFrom = p.song().runs()[(size_t) block].times; timesMoved = false; return; }
     const auto runs = p.song().runs(); const int i = runs[(size_t) block].at; auto v = targets (p); const bool in = std::binary_search (v.begin(), v.end(), i);
     if (e.mods.isPopupMenu()) { if (! in) { p.ui.picked = { i }; p.ui.pickFrom = i; go (p, i); } drag = -1; return menu(); }
     if (e.mods.isShiftDown()) { if (blocks (p) == 1) p.ui.pickFrom = v[0]; return range (i); }
     if (e.mods.isCommandDown()) { auto& w = p.ui.picked; if (in) std::erase_if (w, [&] (int x) { return runAt (runs, x) == block; }); else w.push_back (i); std::sort (w.begin(), w.end()); p.ui.pickFrom = i; if (runsOf (runs, w).size() == 1 && ! p.engine.songMode) go (p, w[0]); p.sendChangeMessage(); return; }
     p.ui.picked = { i }; p.ui.pickFrom = i; go (p, i);
 }
-void SongBar::mouseDrag (const juce::MouseEvent& e) { if (timing >= 0) { const int to = juce::jlimit (1, 99, timesFrom - e.getDistanceFromDragStartY() / 8); if (timing < (int) p.song().runs().size() && to != p.song().runs()[(size_t) timing].times) { repeat (p, to, ! timesMoved); timesMoved = true; } return; } if (drag < 0 || e.mods.isCommandDown() || e.mods.isPopupMenu()) return; if (! wrap && e.x > getWidth() - 18) scroll (1); else if (! wrap && e.x < 18) scroll (-1); if (const int i = blockAt (e.getPosition()); i >= 0 && i != drag) { drag = i; range (p.song().runs()[(size_t) i].at); } }
+void SongBar::mouseDrag (const juce::MouseEvent& e) { if (looping >= 0) { if (const int i = blockAt (e.getPosition()); i >= 0 && i != looping) { const int step = i > looping ? 1 : -1; while (looping != i) { looping += step; loop (p, looping, loopTo); } } return; } if (timing >= 0) { const int to = juce::jlimit (1, 99, timesFrom - e.getDistanceFromDragStartY() / 8); if (timing < (int) p.song().runs().size() && to != p.song().runs()[(size_t) timing].times) { repeat (p, to, ! timesMoved); timesMoved = true; } return; } if (drag < 0 || e.mods.isCommandDown() || e.mods.isPopupMenu()) return; if (! wrap && e.x > getWidth() - 18) scroll (1); else if (! wrap && e.x < 18) scroll (-1); if (const int i = blockAt (e.getPosition()); i >= 0 && i != drag) { drag = i; range (p.song().runs()[(size_t) i].at); } }
 void SongBar::mouseWheelMove (const juce::MouseEvent& e, const juce::MouseWheelDetails& w) { if (const int i = blockAt (e.getPosition()); i >= 0 && onTimes (i, e.getPosition())) { const float d = w.deltaY; if (d == 0) return; pickForTimes (i); return repeat (p, p.song().runs()[(size_t) i].times + (d > 0 ? 1 : -1)); } if (wrap) return juce::Component::mouseWheelMove (e, w); const float d = std::abs (w.deltaX) > std::abs (w.deltaY) ? w.deltaX : w.deltaY; scroll (d > 0 ? -2 : 2); }
 void SongBar::menu()
 {

@@ -418,11 +418,12 @@ public:
     SongBar (Processor&, bool wrap); void paint (juce::Graphics&) override; void resized() override; void refresh(); int height() const;
     void mouseDown (const juce::MouseEvent&) override; void mouseDrag (const juce::MouseEvent&) override; void mouseWheelMove (const juce::MouseEvent&, const juce::MouseWheelDetails&) override;
     static std::vector<int> targets (Processor&); static void go (Processor&, int block); static void step (Processor&, int by, bool extend); static void duplicate (Processor&, bool fresh); static void erase (Processor&); static void move (Processor&, int by); static void repeat (Processor&, int times, bool undoable = true); static int blocks (Processor&);
-    void mouseMove (const juce::MouseEvent&) override; void mouseExit (const juce::MouseEvent&) override { over = -1; repaint(); } void mouseUp (const juce::MouseEvent&) override; juce::String getTooltip() override;
-    static constexpr int timesH = 22; // the row of numbers on top
+    void mouseMove (const juce::MouseEvent&) override; void mouseExit (const juce::MouseEvent&) override { over = overLoop = -1; repaint(); } void mouseUp (const juce::MouseEvent&) override; juce::String getTooltip() override;
+    static constexpr int loopH = 18, timesH = 22, topH = loopH + timesH; // the row of loop switches, and the row of numbers under it
+    static void loop (Processor&, int block, bool on);
 private:
-    bool onTimes (int block, juce::Point<int> q) const { return cell (block).removeFromTop (timesH).contains (q); } void timesMenu (int block), pickForTimes (int block); int over = -1, timing = -1, timesFrom = 1; bool timesMoved = false;
-    static constexpr int rowH = 52; int cellW() const { return wrap ? 40 : 34; } int perRow() const, room() const; void scroll (int by); juce::Rectangle<int> cell (int i) const; int blockAt (juce::Point<int>) const; void range (int to); void menu();
+    bool onTimes (int block, juce::Point<int> q) const { return cell (block).withTrimmedTop (loopH).removeFromTop (timesH).contains (q); } bool onLoop (int block, juce::Point<int> q) const { return cell (block).removeFromTop (loopH).contains (q); } int overLoop = -1, looping = -1; bool loopTo = false; void timesMenu (int block), pickForTimes (int block); int over = -1, timing = -1, timesFrom = 1; bool timesMoved = false;
+    static constexpr int rowH = 70; int cellW() const { return wrap ? 40 : 34; } int perRow() const, room() const; void scroll (int by); juce::Rectangle<int> cell (int i) const; int blockAt (juce::Point<int>) const; void range (int to); void menu();
     Processor& p; bool wrap, looked = false; int left = 0, drag = -1, seen = -1; Btn less { "<" }, more { ">" };
 };
 struct SongPanel : juce::Component, juce::ChangeListener

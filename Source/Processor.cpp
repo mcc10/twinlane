@@ -27,7 +27,7 @@ Processor::Processor()
     keys.reset (44100);
     userSynthFolder() = settings().getValue ("synthFolder"); code.onDef = [this] (int id, bool ok, juce::String t) { if (! ScForge::get().heard (id, ok, t)) mySynths.heard (id, ok, t); }; loadPadMap(); model = *starterSong (false);
     plugins.enabled = true; engine.setShelf (&plugins); offlineShelf() = [this] (const Song& s, double r) { return plugins.copies (s, r); };
-    if (wrapperType == wrapperType_Standalone) { writeCrashesTo (settings().getFile().getSiblingFile ("crash.txt").getFullPathName().toWideCharPointer(), JucePlugin_VersionString); plugins.vst = true; plugins.scan (false); crashed = runningMark().existsAsFile() && recoveryFile().existsAsFile(); if (crashed) recoveryFile().moveFileTo (recoveryFile().getSiblingFile ("recovered.twinlane")); runningMark().replaceWithText ("1"); }
+    engine.loopBlocks = true; if (wrapperType == wrapperType_Standalone) { writeCrashesTo (settings().getFile().getSiblingFile ("crash.txt").getFullPathName().toWideCharPointer(), JucePlugin_VersionString); plugins.vst = true; plugins.scan (false); crashed = runningMark().existsAsFile() && recoveryFile().existsAsFile(); if (crashed) recoveryFile().moveFileTo (recoveryFile().getSiblingFile ("recovered.twinlane")); runningMark().replaceWithText ("1"); }
     publish();
     startTimerHz (60); if (inHost() && settings().getBoolValue ("directMidi")) juce::MessageManager::callAsync ([this, ok = std::weak_ptr<int> (living)] { if (! ok.expired()) useControllers (true); });
 }
@@ -106,7 +106,7 @@ void Processor::pushUndo()
 void Processor::undo() { if (undos.empty()) return; redos.push_back (model); model = undos.back(); undos.pop_back(); publish(); }
 void Processor::redo() { if (redos.empty()) return; undos.push_back (model); model = redos.back(); redos.pop_back(); publish(); }
 
-void Processor::edit (const std::function<void (Song&)>& f, bool undoable) { if (undoable) pushUndo(); f (model); publish(); }
+void Processor::edit (const std::function<void (Song&)>& f, bool undoable) { if (undoable) pushUndo(); if (model.anyLoop()) { const auto order = model.order; const auto was = model.places(); const auto loops = model.loops; f (model); if (model.order != order && model.loops == loops) model.keepLoops (was, loops); } else f (model); publish(); }
 void Processor::editPattern (const std::function<void (Pattern&)>& f, bool undoable)
 {
     const auto i = (size_t) patternIndex();
