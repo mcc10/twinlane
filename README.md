@@ -887,6 +887,14 @@ notes  Cm7 - - - - - - -  Fm9 - - - - - - -
 
 **From your own SuperCollider code:** `~toGrid.("Drums", [[36, 110, 0], [38, 100, 1]])` writes notes on the channel of that name, as note, velocity, beat and, if you like, length. A pattern works too, with how many beats of it: `~toGrid.("Bass", Pbind(\degree, Pseq([0, 3, 5], inf), \dur, 0.5), 16)`. A generator that ends in a function `~writeMIDI.(name, events, channel)` with the same order of numbers can write here instead: run `~writeMIDI = { |name, events| ~toGrid.(name, events) }` after loading it.
 
+**Chords, bars and themes** in the same window:
+
+- **Where the chords go:** chords that lead on, four that go round, down in fifths, jazz (two, five, one), twelve-bar blues, borrowed from the other mode, thirds apart as in films, or over one bass note. Beside it: plain, sevenths, ninths, suspended, added ninths or mixed. Held chords move from one to the next with as little motion as a hand would.
+- **Type chords:** `Em7 C G D/F#` is one to a bar, `Em7 A7 | Dmaj7 | %` has several in a bar. Bass, chords and melody follow them.
+- **Bars of** 3/4, 5/4, 7/8, 13/16 and mixed ones such as 7/8 three times and then 4/4. **Whole song** then makes patterns of that length.
+- **Bass:** also walking. **Chords:** also jazz guitar shells, stabs of five over sixteen, and a wide arpeggio.
+- **Melody:** a theme that is repeated, moved, cut short, turned upside down and played backwards before it comes home; question and answer; a theme with a second voice; or more like a line of your own, with **More like mine**.
+
 ## MIDI files
 
 Drop a `.mid` file on a channel, from the Files tab or from Windows, or use **File > Import MIDI onto this channel**.
