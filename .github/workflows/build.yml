@@ -86,7 +86,7 @@ jobs:
           # What "Check for updates" in Twinlane reads: the version, the languages, and a checksum for each program.
           v=$(sed -n 's/^project(Twinlane VERSION \([0-9.]*\).*/\1/p' "$GITHUB_WORKSPACE/CMakeLists.txt"); [ -n "$v" ]
           { echo "Twinlane|$v"; grep -v '^#' "$GITHUB_WORKSPACE/Languages.txt" | cut -d'|' -f1-3; for f in Standalone/Twinlane.exe VST3/Twinlane.vst3/Contents/x86_64-win/Twinlane.vst3; do echo "file|$f|$(sha256sum "$f" | cut -c1-64)"; done; } | tr -d '\r' > version.txt; cat version.txt
-          (cd "$GITHUB_WORKSPACE/build" && find . -name 'Twinlane*.map' -print0 | xargs -0 -r 7z a -tzip "$out/maps.zip" > /dev/null) || true; ls -la "$out" # which function lies where, to read a crash.txt with. Not for the zip that people get
+          mkdir -p "$out/maps"; for m in Standalone/Twinlane.map VST3/Twinlane.vst3/Contents/x86_64-win/Twinlane.map; do f="$GITHUB_WORKSPACE/build/Twinlane_artefacts/Release/$m"; [ -f "$f" ] && gzip -c "$f" > "$out/maps/$(echo "$m" | cut -d/ -f1).map.gz"; done; ls -la "$out" "$out/maps" # which function lies where, to read a crash.txt with. Not for the zip that people get
           printf '* -text\n' > .gitattributes
           # Builds can finish in another order than they began: an older one never replaces a newer one.
           b=$([ "$GITHUB_REF_NAME" = build-video ] && echo twinlane-build-try || echo twinlane-build); there=$(curl -fsS "https://raw.githubusercontent.com/$GITHUB_REPOSITORY/$b/version.txt" | sed -n 's/^Twinlane|//p' | tr -d '\r' || true)
