@@ -5,6 +5,7 @@
 #include "../Source/ProjectIO.h"
 #include "../Source/Engine.h"
 #include "../Source/Kits.h"
+#include "../Source/Score.h"
 #include "../Source/SynthText.h"
 #include <iostream>
 using namespace tl;
@@ -85,7 +86,7 @@ static std::shared_ptr<Song> breakcore()
     fx (*s, brk, 0, fxDrive, { { 0, 0.32f }, { 3, 0.44f } }); fx (*s, brk, 0, fxComp, { { 4, 0.12f } }); fx (*s, dust, 0, fxCrush, { { 0, 0.6f }, { 1, 0.5f } }); fx (*s, dust, 0, fxDelay, { { 3, 1 }, { kMix, 0.25f } }); fx (*s, kick, 0, fxDrive, { { 0, 0.62f }, { 1, one (1, 4) }, { 3, 0.4f } }); fx (*s, box, 0, fxDelay, { { 1, 0.5f }, { 3, 1 }, { kMix, 0.32f } }); fx (*s, box, 0, fxReverb, { { 0, 0.75f }, { kMix, 0.35f } });
     fx (*s, stab, kNoteChain, nfChord, { { 0, one (7, 18) } }); fx (*s, stab, kNoteChain, nfLength, { { 0, one (5, 16) } }); fx (*s, stab, 0, fxDrive, { { 0, 0.3f }, { 3, 0.42f } }); fx (*s, stab, 0, fxReverb, { { 0, 0.4f }, { kMix, 0.2f } }); ceiling (*s);
     auto& x = s->tracks[code].code; const char* pool = "\\type, \\sample, \\sample, \\";  const String smp = String (pool) + "chopper";
-    x.text[0] = "// shredder\n// The break from the grid, torn up by dice: sometimes a slice sticks.\nPbind(" + smp + ",\n\t\\slice, Pstutter(Pwrand([1, 2, 4], [6, 2, 1].normalizeSum, inf), Pwrand([0, 2, 5, 10, 13, 15], [5, 5, 2, 3, 1, 1].normalizeSum, inf)),\n\t\\dur, Pstutter(4, Pwrand([0.25, 0.125, 1/12], [5, 3, 1].normalizeSum, inf)),\n\t\\rate, Pwrand([1, 1.5, -1, 2], [8, 1, 1, 1].normalizeSum, inf),\n\t\\pan, Pwhite(-0.4, 0.4), \\amp, 0.42)";
+    x.text[0] = "// shredder\n// The break from the grid, torn up by dice: sometimes a slice sticks.\nPbind(" + smp + ",\n\t\\slice, Pdup(Pwrand([1, 2, 4], [6, 2, 1].normalizeSum, inf), Pwrand([0, 2, 5, 10, 13, 15], [5, 5, 2, 3, 1, 1].normalizeSum, inf)),\n\t\\dur, Pdup(4, Pwrand([0.25, 0.125, 1/12], [5, 3, 1].normalizeSum, inf)),\n\t\\rate, Pwrand([1, 1.5, -1, 2], [8, 1, 1, 1].normalizeSum, inf),\n\t\\pan, Pwhite(-0.4, 0.4), \\amp, 0.42)";
     x.text[1] = "// rain\n(\nSynthDef(\\ps_drop, { |out, freq = 2000, amp = 0.1, pan = 0|\n\tvar env = EnvGen.kr(Env.perc(0.001, 0.25), doneAction: 2);\n\tOut.ar(out, Pan2.ar(Ringz.ar(Impulse.ar(0), freq * [1, 1.51, 2.3], [0.1, 0.05, 0.02]).sum * env, pan, amp));\n}).add;\nPbind(\\instrument, \\ps_drop, \\scale, Scale.harmonicMinor, \\root, 2, \\octave, Prand([7, 8], inf),\n\t\\degree, Pwhite(0, 7), \\dur, Pn(Pgeom(0.5, 0.86, 12)), \\pan, Pwhite(-0.9, 0.9), \\amp, Pwhite(0.05, 0.16))\n)";
     x.text[2] = "// drill\n// One snare, faster and faster, and up.\nPbind(" + smp + ",\n\t\\slice, 2, \\dur, Pn(Pgeom(0.25, 0.9, 24)), \\rate, Pn(Pgeom(0.8, 1.05, 24)), \\amp, Pn(Pgeom(0.2, 1.04, 24)))";
     x.text[3] = "// under the floor\n{\n\tvar f = 36.708 * [1, 1.006, 0.994, 2.003];\n\tvar sig = RLPF.ar(Saw.ar(f).sum, LFNoise2.kr(0.6).exprange(90, 900), 0.4);\n\tsig = sig + (PinkNoise.ar * LFNoise2.kr(0.4).range(0, 0.12));\n\tSplay.ar([sig, DelayN.ar(sig, 0.03, 0.021)]) * 0.12 * Line.kr(0, 1, 2)\n}";
@@ -120,6 +121,432 @@ static std::shared_ptr<Song> trance()
     x.text[3] = "// the rise\n// Noise and a siren that climb for four bars. The step after them cuts it off.\n{\n\tvar t = Line.kr(0, 1, 16 * 60 / 138);\n\tvar air = BPF.ar(WhiteNoise.ar(1 ! 2), t.linexp(0, 1, 300, 9000), 0.6);\n\tvar up = LPF.ar(Saw.ar(t.linexp(0, 1, 92.5, 740) * [1, 1.007]), t.linexp(0, 1, 400, 8000));\n\t(air * t.squared * 0.5) + (up * t.squared * 0.1)\n}";
     return s;
 }
+
+// ====== The demos that come with the program, in Demos/ (File > Load a demo). "TwinlaneTests --demos Demos" writes them again.
+static void speak (Song& s, int t, int k, const char* lang, const char* text) { auto& c = s.tracks[(size_t) t].code; c.lang[(size_t) k] = lang; c.text[(size_t) k] = String::fromUTF8 (text).trimStart(); }
+
+// ---- Four Minds: ChucK picks the chords and the tune, Pure Data walks under it, Csound answers it and SuperCollider hangs the sky. They only know what they tell each other.
+static std::shared_ptr<Song> fourMinds()
+{
+    auto s = blank (96, "Four Minds"); enum { ck, pd, cs, sc, drums }; s->instruments = { makeRack (true) };
+    track (*s, ck, "ChucK decides", 0.7f, 0.44f); track (*s, pd, "Pd walks", 0.8f); track (*s, cs, "Csound answers", 0.62f, 0.56f); track (*s, sc, "SuperCollider", 0.62f); track (*s, drums, "Drums", 0.5f, 0.5f, 4);
+    auto pat = [&] { return std::make_shared<Pattern> (64); }; auto a = pat(), b = pat(), c = pat(), d = pat(), e = pat(), f = pat(), g = pat(), h = pat(), z = pat();
+    auto on = [&] (std::shared_ptr<Pattern>& p, int w, int x, int y, int q) { int v[] = { w, x, y, q }; for (int t = 0; t < 4; ++t) p->tracks[(size_t) t].setCode (0, v[t]); };
+    on (a, 0, -1, -1, -1); on (b, 0, 0, -1, -1); on (c, 0, 0, 0, -1); on (d, 0, 0, 0, 0); on (e, 0, 0, 0, 0); on (f, 1, 1, 0, 1); on (g, -1, -1, 1, 0); on (h, 1, 1, 0, 2); on (z, 0, -1, 1, -1); z->tracks[ck].setCode (32, -1); z->tracks[cs].setCode (48, -1);
+    auto beat = [&] (Pattern& p, bool full) { Writer w { p }; for (int l = 0; l < 64; l += 16) { w.drums (drums, 0, l, 0, l % 32 ? "X.....x..xx....." : "X.....x...x....."); w.drums (drums, 0, l, full ? 1 : 2, "....X.......X..."); w.drums (drums, 0, l, 4, full ? "x.oxx.ox.oxxx.ox" : "x...x...x...x..."); if (full) w.drums (drums, 0, l, 6, "..............x."); } };
+    beat (*d, false); beat (*e, false); beat (*f, true); beat (*h, true); Writer { *f }.drums (drums, 0, 0, 12, "X"); Writer { *h }.drums (drums, 0, 0, 12, "X"); for (int l = 60; l < 64; ++l) { cmd (*e, drums, l, 'R', 2); Writer { *e }.drums (drums, 0, l, 1, "x"); } Writer { *g }.drums (drums, 0, 56, 0, "X.....X.");
+    s->patterns = { a, b, c, d, e, f, g, h, z }; s->order = { 0, 1, 2, 3, 4, 5, 5, 6, 7, 7, 8 };
+    const char* decides = R"CK(
+// decides
+// ChucK thinks for the others. It picks a chord for every bar and a tune over it, and it tells them:
+//   @next   the root of the next chord, half a bar early
+//   @root   the root of this one
+//   !say    each note of the tune, at the moment it plays
+[38, 34, 31, 33] @=> int root[];
+[[0, 3, 7, 10, 14], [0, 4, 7, 11, 14], [0, 3, 7, 10, 14], [0, 5, 7, 10, 16]] @=> int chord[][];
+[1, 0, 0, 1, 0, 1, 0, 0,  1, 0, 1, 0, 0, 1, 0, 1] @=> int plays[];
+[4, 2, 3, 1, 2, 4, 1, 3] @=> int order[];
+SinOsc wobble => SinOsc tone => ADSR e => Gain out => dac;  2 => tone.sync;
+out => Delay d => Gain back => d;  d => dac;  0.62::second => d.max => d.delay;  0.35 => back.gain;  0.4 => d.gain;
+0.2 => out.gain;  e.set(3::ms, 500::ms, 0.12, 300::ms);
+0 => int k;
+while (true)
+{
+    TL.sync(0.5);
+    (TL.at() * 2 + 0.25) $ int => int n;
+    (n / 8) % 4 => int bar;
+    if (n % 8 == 0) TL.send("root", root[bar]);
+    if (n % 8 == 4) TL.send("next", root[(bar + 1) % 4]);
+    if (plays[n % 16])
+    {
+        root[bar] + 24 + chord[bar][order[(k * 3 + n / 16) % 8]] => int note;  k + 1 => k;
+        Std.mtof(note) => tone.freq => wobble.freq;  3.01 * wobble.freq() => wobble.freq;
+        120 + 60 * (n % 3) => wobble.gain;
+        e.keyOn();  TL.fire("say", note);  90::ms => now;  e.keyOff();
+    }
+}
+)CK";
+    speak (*s, ck, 0, "ck", decides); const String quick = String (decides).trimStart().replace ("// decides\n", "// decides faster\n").replace ("TL.sync(0.5);", "TL.sync(0.25);").replace ("(TL.at() * 2 + 0.25) $ int => int n;", "(TL.at() * 4 + 0.25) $ int => int step;  step / 2 => int n;").replace ("if (n % 8 == 0) TL", "if (step % 16 == 0) TL").replace ("if (n % 8 == 4) TL", "if (step % 16 == 8) TL").replace ("if (plays[n % 16])", "if (plays[step % 16] || step % 8 == 6)").replace ("90::ms => now", "60::ms => now").replace ("500::ms, 0.12", "260::ms, 0.1"); speak (*s, ck, 1, "ck", quick.toRawUTF8());
+    auto walk = [] (const char* name, const char* steps, const char* octave, const char* bright) { return String (R"PD(#N canvas 80 60 700 520 12;
+#X obj 20 60 tl-clock 4;
+#X obj 20 90 mod 16;
+#X obj 20 120 sel STEPS;
+#X obj 200 120 sel OCTAVE;
+#X obj 320 60 r @root;
+#X obj 20 170 f 38;
+#X obj 200 170 f 38;
+#X obj 200 200 + 12;
+#X obj 20 240 t f b;
+#X obj 20 270 mtof;
+#X obj 20 300 sig~;
+#X obj 20 330 phasor~;
+#X obj 20 360 -~ 0.5;
+#X msg 200 270 1 3 \, 0 190 6;
+#X obj 200 300 vline~;
+#X obj 200 330 *~ BRIGHT;
+#X obj 200 360 +~ 140;
+#X obj 20 400 vcf~ 2.5;
+#X obj 20 430 *~;
+#X obj 20 460 *~ 0.55;
+#X obj 20 490 dac~;
+#X text 20 16 NAME. The root comes from ChucK \, as @root.;
+#X connect 0 0 1 0;
+#X connect 1 0 2 0;
+#X connect 1 0 3 0;
+#X connect 4 0 5 1;
+#X connect 4 0 6 1;
+HITS#X connect 5 0 8 0;
+#X connect 6 0 7 0;
+#X connect 7 0 8 0;
+#X connect 8 0 9 0;
+#X connect 8 1 13 0;
+#X connect 9 0 10 0;
+#X connect 10 0 11 0;
+#X connect 11 0 12 0;
+#X connect 12 0 17 0;
+#X connect 13 0 14 0;
+#X connect 14 0 15 0;
+#X connect 15 0 16 0;
+#X connect 16 0 17 1;
+#X connect 17 0 18 0;
+#X connect 14 0 18 1;
+#X connect 18 0 19 0;
+#X connect 19 0 20 0;
+#X connect 19 0 20 1;
+)PD").replace ("NAME", name).replace ("STEPS", steps).replace ("OCTAVE", octave).replace ("BRIGHT", bright); };
+    auto hits2 = [] (String t, int n, int m) { String c; for (int k = 0; k < n; ++k) c << "#X connect 2 " << k << " 5 0;\n"; for (int k = 0; k < m; ++k) c << "#X connect 3 " << k << " 6 0;\n"; return t.replace ("HITS", c); };
+    speak (*s, pd, 0, "pd", hits2 (walk ("Walks", "0 6 10", "13", "700"), 3, 1).toRawUTF8()); speak (*s, pd, 1, "pd", hits2 (walk ("Runs", "0 3 6 8 10 14", "2 7 13", "1900"), 6, 3).toRawUTF8()); s->tracks[pd].code.names[0] = "walks"; s->tracks[pd].code.names[1] = "runs";
+    speak (*s, cs, 0, "cs", R"CS(
+; answers
+; Csound hears every note that ChucK says, thinks for a moment, and answers it higher up, twice.
+instr on_say
+  ibeat = 60 / max(chnget:i("bpm"), 40)
+  schedule("bell", ibeat * 0.75, 2.6, p4 + 12, 0.11, 0.2)
+  schedule("bell", ibeat * 1.5, 2.6, p4 + 19, 0.06, 0.8)
+endin
+instr bell
+  kbright = expseg:k(4, p3, 0.05)
+  a1 = foscili(p5 * expseg:k(1, p3, 0.001), cpsmidinn(p4), 1, 3.5, kbright)
+  a2 = poscil(p5 * 0.4 * expseg:k(1, p3 * 0.6, 0.001), cpsmidinn(p4) * 2.76)
+  aL, aR pan2 a1 + a2, p6
+  outs aL, aR
+  chnmix(aL * 0.35, "wet1")
+  chnmix(aR * 0.35, "wet2")
+endin
+instr room
+  aL, aR reverbsc chnget:a("wet1"), chnget:a("wet2"), 0.86, 7000
+  outs aL, aR
+  chnclear("wet1")
+  chnclear("wet2")
+endin
+schedule("room", 0, -1)
+)CS");
+    speak (*s, cs, 1, "cs", R"CS(
+; remembers
+; The others are gone. Csound has kept the chords, and bows them.
+instr clock
+  kbar = int(chnget:k("beat") / 4 + 0.001) % 4
+  if changed2(kbar) == 1 then
+    kroot = (kbar == 0 ? 50 : (kbar == 1 ? 46 : (kbar == 2 ? 43 : 45)))
+    ktop = (kbar == 1 ? 11 : 10)
+    schedulek("bow", 0, 3.4, kroot, 0.3)
+    schedulek("bow", 0.05, 3.4, kroot + 7, 0.7)
+    schedulek("bow", 0.1, 3.4, kroot + ktop, 0.45)
+    schedulek("bow", 0.15, 3.4, kroot + 14, 0.6)
+  endif
+endin
+instr bow
+  kamp = linsegr:k(0, 0.7, 0.05, p3 - 1.4, 0.04, 0.7, 0, 0.5, 0)
+  kvib = 1 + poscil:k(0.004, 4.7 + p5)
+  asig = vco2(kamp, cpsmidinn(p4) * kvib) + vco2(kamp, cpsmidinn(p4) * kvib * 1.004)
+  asig = butterlp(asig, 900 + 1400 * linseg:k(0, p3 / 2, 1, p3 / 2, 0))
+  aL, aR pan2 asig, p5
+  aw1, aw2 reverbsc aL, aR, 0.8, 6000
+  outs aL + aw1 * 0.4, aR + aw2 * 0.4
+endin
+schedule("clock", 0, -1)
+)CS");
+    speak (*s, sc, 0, "", R"SC(
+// the sky
+// ChucK sends the next root half a bar early, as \next. The pad reads it when it writes the next chord.
+(
+SynthDef(\fm_sky, { |out, freq = 220, amp = 0.1, pan = 0, gate = 1|
+	var env = EnvGen.kr(Env.asr(1.1, 1, 1.6), gate, doneAction: 2);
+	var sig = LFSaw.ar(freq * [0.997, 1.003, 1, 2.002], 0, [0.4, 0.4, 0.3, 0.12]).sum;
+	sig = RLPF.ar(sig, SinOsc.kr(0.11, freq % 6).exprange(500, 2200), 0.6);
+	Out.ar(out, Pan2.ar(sig * env, pan, amp));
+}).add;
+Pbind(\instrument, \fm_sky,
+	\midinote, Pfunc({ var r = ~get.(\next, 38).round; r + 24 + if(r == 34) { [0, 4, 7, 11] } { if(r == 33) { [0, 5, 7, 10] } { [0, 3, 7, 10] } } }),
+	\dur, 4, \legato, 0.85, \pan, [-0.6, 0.5, -0.2, 0.6], \amp, 0.13)
+)
+)SC");
+    const char* sparks = R"SC(
+// sparks
+// SuperCollider hears the tune too: each note of it throws a spark.
+{
+	var hit = ~on.(\say) > 0, note = ~get.(\say, 60);
+	var env = EnvGen.ar(Env.perc(0.001, 0.35), hit);
+	var f = TRand.ar(2000, 6000, hit);
+	var sig = Ringz.ar(hit * 0.9, f * [1, 1.31, 1.77], 0.08).sum + (HPF.ar(WhiteNoise.ar, 6000) * env * 0.05);
+	Pan2.ar(sig, TRand.ar(-0.8, 0.8, hit), 0.25)
+}
+)SC";
+    speak (*s, sc, 1, "", sparks); speak (*s, sc, 2, "", String (s->tracks[sc].code.text[0]).replace ("// the sky", "// the sky, higher").replace ("r + 24", "r + 36").replace ("\\amp, 0.13", "\\amp, 0.1").toRawUTF8());
+    fx (*s, ck, 0, fxReverb, { { 0, 0.5f }, { kMix, 0.18f } }); fx (*s, sc, 0, fxReverb, { { 0, 0.85f }, { kMix, 0.35f } }); fx (*s, pd, 0, fxDrive, { { 0, 0.25f }, { 3, 0.45f } }); fx (*s, drums, 0, fxReverb, { { 0, 0.3f }, { kMix, 0.1f } }); ceiling (*s); return s;
+}
+
+// ---- Glass Teeth: breakcore. The grid cuts the break; the four languages cut in. The kick in the grid fires the Pd one under it, and the snare rolls are ChucK's.
+static std::shared_ptr<Song> glassTeeth()
+{
+    auto s = blank (208, "Glass Teeth"); enum { brk, kick, sub, pluck, ck, pd, cs, sc }; enum { chopI, kickI, subI, pluckI };
+    { auto i = std::make_shared<Instrument> (*makeInstrument (demoBreak())); for (int k = 0; k < 16; ++k) i->slices.push_back (i->sample->length() / 16 * k); i->release = 0.01f; i->fine = 45; i->name = "Break"; s->instruments = { i, preset (8, "Hard kick"), preset (2, "Reese"), preset (4, "Glass pluck") }; }
+    track (*s, brk, "Break", 0.82f); track (*s, kick, "Kick", 0.6f); track (*s, sub, "Reese", 0.52f); track (*s, pluck, "Glass", 0.6f, 0.42f, 3); track (*s, ck, "ChucK", 0.6f, 0.6f); track (*s, pd, "Pd", 0.55f); track (*s, cs, "Csound", 0.85f, 0.4f); track (*s, sc, "SuperCollider", 0.6f);
+    auto pat = [&] (int n = 64) { return std::make_shared<Pattern> (n); }; auto intro = pat(), a = pat(), b = pat(), trade = pat(), five = pat (60), calm = pat(), wild = pat(), end = pat();
+    auto low = [&] (Pattern& p, const char* t) { Writer { p }.notes (sub, subI, 0, 4, t, 112); }; auto glass = [&] (Pattern& p, int vol) { Writer { p }.notes (pluck, pluckI, 0, 2, "c5' g4 eb5 g4 ab5 g4 eb5 d5  c5' ab4 eb5 ab4 g5 ab4 eb5 c5  bb4' f4 d5 f4 ab5 f4 d5 bb4  b4' g4 d5 g4 f5 g4 d5 b4", vol); };
+    auto roll = [&] (Pattern& p, std::initializer_list<std::pair<int, int>> r) { for (auto [l, n] : r) cmd (p, brk, l, 'R', n); }; auto kicks = [&] (Pattern& p, const char* t) { Writer { p }.notes (kick, kickI, 0, 1, t); };
+    const char* bassA = "c2' . . c2 . . eb2 .  ab1' . . ab1 . . g1 ."; const char* four = "c4' . . c4 . . c4 . . . c4 . . . . .  c4' . . c4 . . c4 . . c4 . . c4 . c4 .  c4' . . c4 . . c4 . . . c4 . . . . .  c4' . . c4 . . c4 . c4 c4 . c4 c4' . c4' c4'";
+    { glass (*intro, 80); Writer w { *intro }; w.chop (brk, chopI, 32, "0.......0......."); w.chop (brk, chopI, 48, "0...2...0.2.2f2f"); roll (*intro, { { 60, 2 }, { 61, 3 }, { 62, 4 }, { 63, 8 } }); intro->tracks[cs].setCode (0, 1); }
+    { Writer w { *a }; w.chop (brk, chopI, 0, "0.1.2..20.0.2.7." "0.0.2.3.a.0.2222" "8.9.a..a0.0.a.f." "0.2.0.2a0a2affff"); roll (*a, { { 15, 4 }, { 29, 3 }, { 47, 6 }, { 61, 3 }, { 62, 4 }, { 63, 8 } }); low (*a, bassA); glass (*a, 66); a->tracks[cs].setCode (0, -1); a->tracks[ck].setCode (0, 1); }
+    { Writer w { *b }; w.chop (brk, chopI, 0, "0.02.2.00.2.a.22" "0a0.2.2.5.0.2fff" "8.0.a.2.0.8aa.2." "02020a0aa2a2dddd"); roll (*b, { { 6, 3 }, { 14, 4 }, { 15, 6 }, { 31, 8 }, { 45, 5 } }); for (int l = 56; l < 64; ++l) cmd (*b, brk, l, 'R', 2 + (l - 56)); cmd (*b, brk, 38, 'B', 1); kicks (*b, four); low (*b, bassA); b->tracks[pd].setCode (0, 0); b->tracks[ck].setCode (0, 1); b->tracks[cs].setCode (0, 0); }
+    { // a bar for each language, the grid only holds the kick
+        kicks (*trade, "c4' . . . . . . . c4 . . . . . . .  c4' . . . . . . . c4 . . . . . . .  c4' . . . . . . . c4 . . . . . . .  c4' . . . c4' . . . c4 . c4 . c4 c4 c4 c4"); for (int t : { ck, pd, cs, sc }) trade->tracks[(size_t) t].setCode (0, -1); trade->tracks[ck].setCode (0, 0); trade->tracks[ck].setCode (16, -1); trade->tracks[pd].setCode (16, 1); trade->tracks[pd].setCode (32, 0); trade->tracks[cs].setCode (32, 0); trade->tracks[cs].setCode (48, -1); trade->tracks[sc].setCode (48, 0); }
+    { // five beats a bar
+        Writer w { *five }; for (int l = 0; l < 60; l += 20) { w.chop (brk, chopI, l, l == 40 ? "0.2.0.0a2.0.2.a22222" : "0.2.0.0a2.0.2.a.5.2."); Writer { *five }.notes (kick, kickI, l, 2, "c4' . c4 . . c4 . c4 . c4"); Writer { *five }.notes (sub, subI, l, 2, l == 40 ? "g1' . g1 b1 . g1 . d2 . f2" : "c2' . c2 eb2 . c2 . g1 . bb1", 112); Writer { *five }.notes (pluck, pluckI, l, 4, l == 40 ? "g4|b4|d5 . . g4|b4|f5 ." : "c5|eb5|g5 . . c5|eb5|ab5 .", 84); } roll (*five, { { 7, 4 }, { 19, 6 }, { 27, 4 }, { 39, 8 }, { 56, 3 }, { 57, 4 }, { 58, 6 }, { 59, 8 } }); five->tracks[sc].setCode (0, 0); five->tracks[pd].setCode (0, 0); five->tracks[ck].setCode (0, -1); five->tracks[cs].setCode (0, -1); }
+    { glass (*calm, 92); low (*calm, "c2' . . . . . . .  ab1' . . . . . g1 ."); for (int t : { ck, pd, cs, sc }) calm->tracks[(size_t) t].setCode (0, -1); calm->tracks[cs].setCode (0, 1); calm->tracks[sc].setCode (0, 1); calm->tracks[ck].setCode (48, 0); calm->tracks[ck].setCode (63, -1); }
+    { Writer w { *wild }; w.chop (brk, chopI, 0, "02.202a022.00aff" "0.2220.2a0a2.222" "2a0a.0.0a.a.0202" "0a2a0a2addddffff"); for (int l = 0; l < 64; ++l) { const int r = std::array { 0, 0, 3, 0, 0, 0, 4, 0, 0, 0, 0, 6, 0, 0, 4, 8 }[(size_t) l % 16]; if (r) cmd (*wild, brk, l, 'R', r); if (l % 32 == 21) cmd (*wild, brk, l, 'B', 1); } for (int l = 32; l < 48; l += 4) wild->tracks[brk].cell (l, 0).step.bend = (float) (l - 32) / 2; wild->tracks[brk].cell (56, 0).step.speed = 2;
+      kicks (*wild, four); low (*wild, bassA); glass (*wild, 88); wild->tracks[pd].setCode (0, 0); wild->tracks[ck].setCode (0, 1); wild->tracks[cs].setCode (0, 0); wild->tracks[sc].setCode (0, -1); wild->tracks[sc].setCode (48, 0); }
+    { Writer { *end }.notes (pluck, pluckI, 0, 4, "c5' g4 eb5 g4 c5 = ", 80); Writer { *end }.chop (brk, chopI, 0, "0"); Writer { *end }.notes (sub, subI, 0, 16, "c2 . =", 100); Writer { *end }.notes (kick, kickI, 0, 1, "c4'"); for (int t : { ck, pd, sc }) end->tracks[(size_t) t].setCode (0, -1); end->tracks[cs].setCode (0, 1); end->tracks[cs].setCode (40, -1); }
+    s->patterns = { intro, a, b, trade, five, calm, wild, end }; s->order = { 0, 1, 2, 1, 2, 3, 4, 4, 5, 3, 6, 4, 4, 6, 7 };
+    speak (*s, ck, 0, "ck", R"CK(
+// teeth
+// A snare that rolls: every eighth it rolls the dice for how many hits, and for how far they climb.
+Noise n => BPF f => ADSR e => dac;  SinOsc s => e;  0.3 => s.gain;  2 => f.Q;  1.6 => n.gain;
+e.set(0.5::ms, 45::ms, 0, 1::ms);
+[1, 2, 3, 4, 6, 8, 12] @=> int many[];
+while (true)
+{
+    TL.sync(0.5);
+    many[Math.random2(0, 6)] => int hits;
+    Math.random2f(0.94, 1.12) => float climb;
+    Math.random2f(900, 2600) => float freq;
+    for (0 => int i; i < hits; i++)
+    {
+        freq => f.freq;  freq / 9 => s.freq;  climb *=> freq;
+        e.keyOn();  TL.beat() * 0.48 / hits => now;
+    }
+}
+)CK");
+    speak (*s, ck, 1, "ck", R"CK(
+// splinters
+// The glass tune from the grid, broken: ChucK hears which note it is ("note4") and throws pieces of it.
+SinOsc m => SinOsc s => ADSR e => Pan2 p => dac;  2 => s.sync;  0.16 => s.gain;  e.set(1::ms, 60::ms, 0, 1::ms);
+while (true)
+{
+    TL.on("note4") => now;
+    if (Math.random2(0, 2) == 0) continue;
+    TL.value("note4") => float note;
+    Math.random2(2, 5) => int pieces;
+    for (0 => int i; i < pieces; i++)
+    {
+        Std.mtof(note + 12 * Math.random2(0, 2)) => s.freq;  s.freq() * 1.41 => m.freq;  400 => m.gain;
+        Math.random2f(-0.8, 0.8) => p.pan;
+        e.keyOn();  TL.beat() / 8 => now;
+    }
+}
+)CK");
+    speak (*s, pd, 0, "pd", R"PD(#N canvas 80 60 620 420 12;
+#X obj 20 60 r !ch2;
+#X obj 20 90 t b b;
+#X msg 20 130 1 0.5 \, 0 170 8;
+#X msg 240 130 1 0 \, 0 60 0;
+#X obj 20 170 vline~;
+#X obj 240 170 vline~;
+#X obj 240 210 expr~ 44 + 420 * $v1 * $v1 * $v1;
+#X obj 240 240 osc~;
+#X obj 20 280 *~;
+#X obj 20 310 *~ 6;
+#X obj 20 340 expr~ tanh($v1) * 0.6;
+#X obj 20 370 lop~ 5000;
+#X obj 20 400 dac~;
+#X text 20 16 Every kick in the grid (channel 2) fires this one under it.;
+#X connect 0 0 1 0;
+#X connect 1 0 2 0;
+#X connect 1 1 3 0;
+#X connect 2 0 4 0;
+#X connect 3 0 5 0;
+#X connect 4 0 8 0;
+#X connect 5 0 6 0;
+#X connect 6 0 7 0;
+#X connect 7 0 8 1;
+#X connect 8 0 9 0;
+#X connect 9 0 10 0;
+#X connect 10 0 11 0;
+#X connect 11 0 12 0;
+#X connect 11 0 12 1;
+)PD");
+    speak (*s, pd, 1, "pd", R"PD(#N canvas 80 60 620 420 12;
+#X obj 20 60 tl-clock 4;
+#X obj 20 90 random 9;
+#X obj 20 120 * 6;
+#X obj 20 150 + 30;
+#X obj 20 180 t f b;
+#X obj 20 210 mtof;
+#X obj 20 240 osc~;
+#X obj 20 270 *~ 900;
+#X obj 20 300 +~ 300;
+#X obj 20 330 osc~;
+#X obj 20 360 *~;
+#X msg 240 210 1 1 \, 0 85 3;
+#X obj 240 240 vline~;
+#X obj 20 390 *~ 0.4;
+#X obj 20 420 dac~;
+#X text 20 16 A machine that talks in sixteenths.;
+#X connect 0 0 1 0;
+#X connect 1 0 2 0;
+#X connect 2 0 3 0;
+#X connect 3 0 4 0;
+#X connect 4 0 5 0;
+#X connect 4 1 11 0;
+#X connect 5 0 6 0;
+#X connect 6 0 7 0;
+#X connect 7 0 8 0;
+#X connect 8 0 9 0;
+#X connect 9 0 10 0;
+#X connect 11 0 12 0;
+#X connect 12 0 10 1;
+#X connect 10 0 13 0;
+#X connect 13 0 14 0;
+#X connect 13 0 14 1;
+)PD");
+    speak (*s, cs, 0, "cs", R"CS(
+; tin
+; Struck metal on the off-beats, tuned to the song, a different piece each time.
+instr clock
+  ksix = int(chnget:k("beat") * 4 + 0.001)
+  if changed2(ksix) == 1 then
+    kdice = random:k(0, 1)
+    if ksix % 4 == 2 || kdice > 0.72 then
+      schedulek("tin", 0, 0.12 + kdice * 0.25, 72 + int(random:k(0, 4.99)) * 3, 0.16)
+    endif
+  endif
+endin
+instr tin
+  aex = mpulse(p5 * 3, 0) + rand:a(expseg:k(p5, 0.01, 0.0005, 1, 0.0001))
+  icps = cpsmidinn(p4)
+  a1 = mode(aex, icps, 60) + mode(aex, icps * 2.71, 90) * 0.6 + mode(aex, icps * 5.18, 120) * 0.4
+  a1 = tanh(a1 * 0.6 * linseg:k(1, p3, 0))
+  aL, aR pan2 a1 * 0.5, random:i(0.1, 0.9)
+  outs aL, aR
+endin
+schedule("clock", 0, -1)
+)CS");
+    speak (*s, cs, 1, "cs", R"CS(
+; choir behind the glass
+instr clock
+  kbar = int(chnget:k("beat") / 4 + 0.001) % 4
+  if changed2(kbar) == 1 then
+    kroot = (kbar == 0 ? 48 : (kbar == 1 ? 44 : (kbar == 2 ? 46 : 43)))
+    kthird = (kbar == 0 ? 3 : 4)
+    schedulek("voice", 0, 1.6, kroot, 0.3)
+    schedulek("voice", 0, 1.6, kroot + kthird, 0.7)
+    schedulek("voice", 0, 1.6, kroot + 7, 0.5)
+    schedulek("voice", 0, 1.6, kroot + 12, 0.6)
+  endif
+endin
+instr voice
+  kamp = linsegr:k(0, 0.25, 0.1, p3 - 0.5, 0.08, 0.3, 0, 0.3, 0)
+  asrc = buzz(kamp, cpsmidinn(p4) * (1 + poscil:k(0.005, 5 + p5)), 30, -1)
+  av = butterbp(asrc, 650, 90) * 3 + butterbp(asrc, 1080, 110) * 2 + butterbp(asrc, 2650, 170)
+  aL, aR pan2 av, p5
+  aw1, aw2 reverbsc aL, aR, 0.82, 7000
+  outs aL + aw1 * 0.5, aR + aw2 * 0.5
+endin
+schedule("clock", 0, -1)
+)CS");
+    speak (*s, sc, 0, "", R"SC(
+// chews
+// The break from the grid, in SuperCollider's mouth.
+Pbind(\type, \sample, \sample, \break,
+	\slice, Pdup(Pwrand([1, 2, 4], [4, 3, 2].normalizeSum, inf), Pwrand([0, 2, 5, 10, 15], [4, 5, 1, 3, 2].normalizeSum, inf)),
+	\dur, Pdup(6, Pwrand([0.25, 0.125, 1/12, 1/16], [4, 4, 2, 1].normalizeSum, inf)),
+	\rate, Pwrand([1, 1.5, -1, 2, 0.75], [6, 2, 2, 1, 1].normalizeSum, inf),
+	\pan, Pwhite(-0.5, 0.5), \amp, 0.42)
+)SC");
+    speak (*s, sc, 1, "", R"SC(
+// under the ice
+{
+	var f = 32.703 * [1, 1.005, 0.995, 2.004];
+	var sig = RLPF.ar(Saw.ar(f).sum, LFNoise2.kr(0.6).exprange(90, 800), 0.4);
+	sig = sig + (PinkNoise.ar * LFNoise2.kr(0.4).range(0, 0.1));
+	Splay.ar([sig, DelayN.ar(sig, 0.03, 0.021)]) * 0.11 * Line.kr(0, 1, 2)
+}
+)SC");
+    s->tracks[pd].code.names[0] = "under the kick"; s->tracks[pd].code.names[1] = "talks";
+    fx (*s, brk, 0, fxDrive, { { 0, 0.32f }, { 3, 0.44f } }); fx (*s, brk, 0, fxComp, { { 4, 0.12f } }); fx (*s, kick, 0, fxDrive, { { 0, 0.5f }, { 3, 0.4f } }); fx (*s, pluck, 0, fxDelay, { { 1, 0.45f }, { 3, 1 }, { kMix, 0.28f } }); fx (*s, pluck, 0, fxReverb, { { 0, 0.75f }, { kMix, 0.32f } }); fx (*s, ck, 0, fxDelay, { { 1, 0.3f }, { 3, 1 }, { kMix, 0.18f } }); ceiling (*s); return s;
+}
+
+// ---- Thirteen Stairs: a prog band on paper. Sevens, fives, thirteens; two guitars with tab, bass, organ and drums.
+static std::shared_ptr<Song> stairs()
+{
+    auto s = blank (144, "Thirteen Stairs"); enum { left, right, bass, keys, drums, code }; enum { gtrI, leadI, bassI, keyI, kitI };
+    auto named = [] (InstPtr x, const char* n) { auto i = std::make_shared<Instrument> (*x); i->name = n; return i; }; s->instruments = { named (makeSynth (7), "Guitar"), named (makeSynth (5), "Lead guitar"), named (makeSynth (1), "Bass guitar"), named (makePiano(), "Piano"), named (makeRack (true), "Kit") };
+    track (*s, left, "Guitar", 0.7f, 0.3f, 6); track (*s, right, "Lead guitar", 0.55f, 0.66f, 2); track (*s, bass, "Bass guitar", 0.55f); track (*s, keys, "Piano", 0.72f, 0.58f, 4); track (*s, drums, "Drums", 0.52f, 0.5f, 4); track (*s, code, "Air (code)", 0.6f);
+    const int parts[] = { partGuitar, partGuitar, partBassGuitar, partPiano, partDrums, partOut }; for (int t = 0; t < 6; ++t) s->tracks[(size_t) t].part.as = parts[t]; s->sheet.composer = "Twinlane demo"; s->sheet.key = 1; s->sheet.minor = true;
+    auto pat = [&] (int n) { return std::make_shared<Pattern> (n); }; auto a = pat (56), a2 = pat (56), b = pat (80), c = pat (52), c2 = pat (52), d = pat (96), e = pat (64);
+    auto off = [&] (Pattern& p, std::initializer_list<std::pair<int, int>> which) { for (auto [t, n] : which) for (int k = 0; k < n; ++k) if (auto& x = p.tracks[(size_t) t].cell (0, k); x.note == kEmpty) x = { kOff, -1, -1, 0 }; };
+    for (auto* p : { a.get(), a2.get() }) { // 7/8: a riff climbs, first alone, then all of them
+        Writer w { *p }; const char* bars[] = { "e2' b2 e3 f#3 g3 b3 a3", "e2' b2 e3 g3 f#3 b3 d4", "c3' g3 c4 e4 d4 b3 g3", "d3' a3 d4 f#4 e4 d4 a3" }; const char* lows[] = { "e2' . e2 . e2 g2 a2", "e2' . e2 . e2 b2 d3", "c2' . c2 . c3 b2 g2", "d2' . d2 . d3 a2 f#2" };
+        for (int k = 0; k < 4; ++k) { w.notes (left, gtrI, k * 14, 2, bars[k], 104); if (p == a2.get()) { w.notes (bass, bassI, k * 14, 2, lows[k], 108); w.drums (drums, kitI, k * 14, 0, k % 2 ? "X.....x.x....." : "X.....x..x...."); w.drums (drums, kitI, k * 14, 1, k == 3 ? "....X.....xoxX" : "....X.....X..."); w.drums (drums, kitI, k * 14, 4, "x.x.x.x.x.x.x."); } }
+        if (p == a2.get()) { w.notes (right, leadI, 0, 2, "b4' . . . a4 g4 f#4  e4 . . . . . .  g4' . . . a4 b4 d5  a4 . . . . . =", 96); w.drums (drums, kitI, 0, 12, "X"); } else p->tracks[code].setCode (0, 0); }
+    { // 5/4: stops, with the piano between them
+        Writer w { *b }; const char* ch[] = { "e2|b2|e3", "g2|d3|g3", "a2|e3|a3", "c3|g3|c4" }; const char* lo[] = { "e2", "g2", "a2", "c2" }; const char* run[] = { "e4 g4 b4 e5 d5 b4", "g4 b4 d5 g5 f#5 d5", "a4 c5 e5 a5 g5 e5", "g4 c5 e5 g5 f#5 d#5" };
+        for (int k = 0; k < 4; ++k) { const int l = k * 20; const String x (ch[k]), y (lo[k]); w.notes (left, gtrI, l, 2, x + "' . . " + x + " . " + x + "' = . . .", 110); w.notes (bass, bassI, l, 2, y + "' . . " + y + " . " + y + "' . " + y + " . " + y, 108); w.notes (keys, keyI, l + 8, 2, run[k], 88); w.drums (drums, kitI, l, 0, "X.....x...X...x....."); w.drums (drums, kitI, l, 1, k == 3 ? "....X.......X...xxXX" : "....X.......X......."); w.drums (drums, kitI, l, 13, "x...x...x...x...x..."); } w.drums (drums, kitI, 0, 12, "X"); w.notes (right, leadI, 0, 4, "b4' . d5 . b4  d5' . g5 . f#5  e5' . . c5 a4  g4' . b4 d#5 f#5", 92); b->tracks[code].setCode (0, -1); }
+    for (auto* p : { c.get(), c2.get() }) { // 13/8: 3 + 3 + 3 + 4, in unison, the second time in harmony
+        Writer w { *p }; for (int k = 0; k < 2; ++k) { const int l = k * 26; const char* r = k ? "e2' g2 bb2 a2' c3 eb3 d3' f3 ab3 g3' f#3 d3 b2" : "e2' g2 bb2 a2' c3 eb3 d3' f3 ab3 g3' eb3 c3 bb2"; w.notes (left, gtrI, l, 2, r, 112); w.notes (bass, bassI, l, 2, r, 104); if (p == c2.get()) { w.notes (right, leadI, l, 2, k ? "b4' d5 f5 e5' g5 bb5 a5' c6 eb6 d6' b5 a5 f#5" : "b4' d5 f5 e5' g5 bb5 a5' c6 eb6 d6' bb5 g5 f5", 96); w.notes (keys, keyI, l, 6, "e3|bb3|d4 a3|c4|eb4 d3|ab3|c4 g3|b3|f4", 84); } w.drums (drums, kitI, l, 0, "X.....X.....X.....X...x..."); w.drums (drums, kitI, l, 1, k ? "....x.....x.....x...X.xxXX" : "....x.....x.....x...X....."); w.drums (drums, kitI, l, 4, "x.x.x.x.x.x.x.x.x.x.x.x.x."); } w.drums (drums, kitI, 0, 12, "X"); off (*p, { { keys, 4 }, { right, 1 } }); }
+    { // 6/4, wide open: the tune
+        Writer w { *d }; w.notes (left, gtrI, 0, 2, "e2' b2 g3 b3 e4 b3 g3 b3 e4 b3 g3 b2  c3' g3 b3 e4 g4 e4 b3 e4 g4 e4 b3 g3  g2' d3 b3 d4 g4 d4 b3 d4 g4 d4 b3 d3  d3' a3 d4 f#4 a4 f#4 d4 f#4 a4 f#4 d4 a3", 88); w.notes (bass, bassI, 0, 4, "e2' . . b2 . g2  c2' . . g2 . e2  g2' . . d2 . b2  d2' . . a2 . f#2", 100);
+        w.notes (right, leadI, 0, 4, "g5' . . f#5 e5 b4  e5 . . . d5 b4  d5' . . b4 g4 b4  a4 . . . . =", 98); w.notes (keys, keyI, 0, 12, "e3|b3|g4 e3|b3|f#4 c3|g3|e4 c3|g3|d4 g3|b3|d4 g3|b3|g4 d3|a3|f#4 d3|a3|e4", 72); for (int l = 0; l < 96; l += 24) { w.drums (drums, kitI, l, 0, "X.........x.x..........."); w.drums (drums, kitI, l, 1, "........X...........X..."); w.drums (drums, kitI, l, 13, "x...x...x...x...x...x..."); } w.drums (drums, kitI, 0, 12, "X"); w.drums (drums, kitI, 48, 12, "x"); d->tracks[code].setCode (0, 1); d->tracks[code].setCode (95, -1); }
+    { Writer w { *e }; w.notes (left, gtrI, 0, 32, "e2|b2|e3|g3|b3|e4' c3|g3|c4|e4", 104); w.notes (bass, bassI, 0, 32, "e2' c2"); w.notes (keys, keyI, 0, 4, "e4 g4 b4 e5 b4 g4 f#4 b4  e4 g4 c5 e5 c5 g4 e4 =", 70); w.notes (right, leadI, 0, 32, "b4 g4", 80); for (int t = 0; t < 3; ++t) for (int k = 0; k < (t == left ? 6 : 1); ++k) e->tracks[(size_t) t].cell (60, k) = { kOff, -1, -1, 0 }; w.drums (drums, kitI, 0, 12, "X"); w.drums (drums, kitI, 0, 0, "X"); w.drums (drums, kitI, 32, 12, "x"); e->tracks[code].setCode (0, 0); e->tracks[code].setCode (56, -1); }
+    for (auto* p : { a.get(), a2.get() }) p->bar = 14; b->bar = 20; for (auto* p : { c.get(), c2.get() }) p->bar = 26; d->bar = 24; s->patterns = { a, a2, b, c, c2, d, e }; s->order = { 0, 1, 1, 2, 3, 4, 1, 5, 5, 3, 4, 2, 6 }; s->master.level = 0.7f;
+    fx (*s, left, 0, fxDrive, { { 0, 0.34f }, { 3, 0.42f } }); fx (*s, left, 0, fxCab, { { 0, 0.3f } }); fx (*s, right, 0, fxDrive, { { 0, 0.42f }, { 3, 0.4f } }); fx (*s, right, 0, fxCab, { { 0, 0.45f } }); fx (*s, right, 0, fxDelay, { { kMix, 0.22f } }); fx (*s, keys, 0, fxReverb, { { kMix, 0.2f } }); fx (*s, drums, 0, fxReverb, { { kMix, 0.1f } }); ceiling (*s);
+    speak (*s, code, 0, "ck", R"CK(
+// organ in the next room
+[52, 52, 48, 50] @=> int root[];
+SinOsc a[4];  Gain g => LPF f => JCRev r => dac;  0.25 => r.mix;  900 => f.freq;  0.03 => g.gain;
+for (0 => int i; i < 4; i++) a[i] => g;
+while (true)
+{
+    (TL.at() / 3.5 + 0.01) $ int => int bar;
+    root[bar % 4] => int n;
+    Std.mtof(n) => a[0].freq;  Std.mtof(n + 7) => a[1].freq;  Std.mtof(n + 12) => a[2].freq;  Std.mtof(n + 19) => a[3].freq;
+    20::ms => now;
+}
+)CK");
+    speak (*s, code, 1, "cs", R"CS(
+; strings: they hear what the bass plays ("note3") and hold it, two octaves up
+instr on_note3
+  schedule("bow", 0, 2.4, p4 + 24, 0.3)
+  schedule("bow", 0.1, 2.4, p4 + 31, 0.7)
+endin
+instr bow
+  kamp = linsegr:k(0, 0.6, 0.02, p3 - 1.2, 0.015, 0.6, 0, 0.4, 0)
+  asig = vco2(kamp, cpsmidinn(p4) * (1 + poscil:k(0.004, 5))) + vco2(kamp, cpsmidinn(p4) * 1.003)
+  asig = butterlp(asig, 2200)
+  aL, aR pan2 asig, p5
+  aw1, aw2 reverbsc aL, aR, 0.85, 7000
+  outs aL + aw1 * 0.5, aR + aw2 * 0.5
+endin
+)CS");
+    return s;
+}
+
+static void report (const char* name, const std::shared_ptr<Song>& s, const juce::File& f)
+{
+    f.deleteFile(); { juce::FileOutputStream o (f); saveSong (*s, o); } juce::FileInputStream i (f); const auto back = loadSong (i); double lines = 0; for (int k : s->order) lines += s->patterns[(size_t) k]->lines;
+    std::cout << name << ": " << f.getSize() / 1024 << " KB, " << lines / s->lpb / s->bpm * 60 << " s, " << (back ? "loads" : "DOES NOT LOAD") << "\n";
+}
+void writeDemos (const juce::File& folder) { folder.createDirectory(); report ("Four Minds", fourMinds(), folder.getChildFile ("Four Minds.twinlane")); report ("Glass Teeth", glassTeeth(), folder.getChildFile ("Glass Teeth.twinlane")); report ("Thirteen Stairs", stairs(), folder.getChildFile ("Thirteen Stairs.twinlane")); }
 
 void writeSongs (const juce::File& folder)
 {

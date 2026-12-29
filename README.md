@@ -15,10 +15,22 @@ In the standalone, pick your interface under Options > Audio/MIDI Settings. For 
 
 A new project holds one modular synth: play it with the Z and Q rows of the keyboard. For something busier, pick one under File > Load a demo, then press Space:
 
-- **Drum and bass, all synths.** The hats run at 3:2 against everything else, and every sound is a synth patch.
-- **Paper Trail**, a band piece made to test the sheet music: guitar with tab, chords, triplets, ties, 7/8 bars, an alto sax part and drums. Its code lane brings SuperCollider parts in and out. See Windows > Sheet music.
-- **Loose Threads**, chopped breaks: retriggers, reversed slices, lanes at 3:2 and 5:4 that drift, a lane that changes speed, and a part where the code lane takes the break over from the grid and shuffles its slices. The break is made by Twinlane, not sampled.
+- **Four Minds.** ChucK picks the chords and the tune, Pure Data walks under it, Csound answers every note, and SuperCollider hangs the sky. They only know what they tell each other: open **Code** to read how.
+- **Glass Teeth**, breakcore. The grid cuts up the break, and each language gets a bar of its own. The kick in the grid also fires a kick in Pure Data.
+- **Thirteen Stairs**, a prog band in 7/8, 5/4, 13/8 and 6/4, with two guitars, bass, piano and drums. See Windows > Sheet music for the score and the tab.
+- **Peace Love Music**, ambient, with pictures in the sound. To see them, go to Windows > **Eyes**, remove the layer that is there, add **+ Layer > Pictures in the sound**, and switch the open eye on.
 
+## Games
+
+File > **Play a game**. Press Space, then Z for easy, X for medium or C for hard, and play with the computer keys or a MIDI keyboard. The rules and your points are in the picture.
+
+- **Bell or Duck:** press a key the moment you hear the bell, and only then. At the gong the rule changes.
+- **Follow Me:** listen to the tune, then play it back. It grows by a note each time.
+- **Keep the Beat:** the clicks stop, and you go on without them.
+- **Higher or Lower:** two notes. Was the second higher or lower? They come closer together.
+- **Spirit Sound:** find the hidden note. The nearer you are, the faster its heart beats.
+
+A game is an ordinary song. The rules are ChucK code on the channel called Game, and the picture is a project in the video editor. Change either, and it is your own game.
 
 ## The window
 
@@ -326,11 +338,13 @@ ChucK is a language where time is part of the code: `1::second => now;` waits a 
 
 ## Example songs
 
-The **Examples** folder of the repository has whole songs made with grid and code together: chiptune, breakcore and trance. Open them with File > Open. The code in a song asks for your permission the first time.
+The **Examples** folder of the repository has whole songs made with grid and code together: chiptune, breakcore and trance. They are not in the download. Open them with File > Open. The code in a song asks for your permission the first time.
 
 ## Audio files
 
 WAV, AIFF, MP3, FLAC and OGG load everywhere a sample can go: slots, pads, lanes, kits and the browser. So do AIFC, CAF, AU and SND, W64, RF64, VOC, IFF and 8SVX. M4A and AAC load on Windows, except on its N editions. Opus does not load.
+
+**Pictures are sounds too.** Drop a PNG or JPG anywhere a sample can go. Time runs from left to right, high notes are at the top, and bright means loud, so a spectrogram of the sound shows the picture. A drawing on white paper is turned around first, so that the ink is what you hear. All of it is made of the harmonics of a low D, from 440 to 6900 Hz: play it on other keys to change the pitch. Wide pictures last longer. Strong shapes on a plain background work best.
 
 ## Finding an instrument
 
@@ -920,6 +934,7 @@ The channel goes onto the song's own clock, so that it stays with the rest. One 
 - Each track says how it is written: treble, bass, piano, viola, guitar with tab, bass guitar with tab, drums, or an instrument in Bb, Eb or F, which gets its part already transposed. Twinlane guesses; press the name to change it. All drum tracks share one staff.
 - **Guitar** is written an octave up, as usual, with tab beneath it. Twinlane picks strings and frets that stay in one place on the neck. Choose a tuning or type your own.
 - Notes are tidied into values people can read, including triplets and dotted notes. Lanes at 3:2 come out as triplets. **Swing eighths** writes swung notes as plain ones with Swing at the top.
+- **Odd meters:** right-click a block at the top > **Bars in the sheet music** and choose 5/4, 7/8, 13/8 and so on for that pattern. It changes only the paper, not what plays.
 - Each block of the song starts a new measure with its own letter, and the same block always has the same letter. A block that does not fill its last measure gets a shorter one.
 - Up to two voices per staff. If more notes overlap, the oldest ends early on paper.
 - Audio and live SuperCollider code are not written down.

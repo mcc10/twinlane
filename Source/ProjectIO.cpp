@@ -155,7 +155,7 @@ void saveSong (const Song& s, juce::OutputStream& out)
     for (auto& p : s.patterns)
     {
         ValueTree v ("PATTERN");
-        v.setProperty ("lines", p->lines, nullptr);
+        v.setProperty ("lines", p->lines, nullptr); if (p->bar > 0) v.setProperty ("bar", p->bar, nullptr);
         for (int t = 0; t < kTracks; ++t)
         {
             const auto& pt = p->tracks[(size_t) t];
@@ -305,7 +305,7 @@ std::shared_ptr<Song> loadSong (juce::InputStream& in)
         }
         else if (v.hasType ("PATTERN"))
         {
-            auto p = std::make_shared<Pattern> ((int) v["lines"]);
+            auto p = std::make_shared<Pattern> ((int) v["lines"]); p->bar = juce::jlimit (0, 512, (int) v.getProperty ("bar", 0));
             for (int t = 0; t < std::min (kTracks, v.getNumChildren()); ++t)
             {
                 auto& pt = p->tracks[(size_t) t]; { const int off = v.getChild (t)["off"]; pt.noNotes = off & 1; pt.noTwin = off & 2; pt.noCode = off & 4; const auto q = juce::StringArray::fromTokens (v.getChild (t)["loops"].toString(), " ", ""); for (int c = 0; c < std::min (kCols, q.size()); ++c) pt.loop[(size_t) c] = juce::jlimit (0, p->lines, q[c].getIntValue()); }
@@ -405,7 +405,7 @@ std::shared_ptr<Song> loadSong (juce::InputStream& in)
 
 static const char* const kMoreSounds = ".aifc;.w64;.rf64;.caf;.au;.snd;.voc;.iff;.8svx;.svx;.sf;.paf;.xi;.wve;.sds;.avr;.sd2"; // read by libsndfile
 SamplePtr loadWithWindows (const juce::File&, double maxSeconds); const char* windowsSounds(); // WindowsMedia.cpp
-juce::String audioWildcard() { juce::AudioFormatManager fm; fm.registerBasicFormats(); juce::StringArray all = juce::StringArray::fromTokens (fm.getWildcardForAllFormats(), ";", ""); for (auto& e : juce::StringArray::fromTokens (juce::String (kMoreSounds) + ";" + windowsSounds(), ";", "")) if (e.isNotEmpty()) all.addIfNotAlreadyThere ("*" + e); return all.joinIntoString (";"); }
+juce::String audioWildcard() { juce::AudioFormatManager fm; fm.registerBasicFormats(); juce::StringArray all = juce::StringArray::fromTokens (fm.getWildcardForAllFormats(), ";", ""); for (auto& e : juce::StringArray::fromTokens (juce::String (kMoreSounds) + ";" + windowsSounds(), ";", "")) if (e.isNotEmpty()) all.addIfNotAlreadyThere ("*" + e); return all.joinIntoString (";") + ";" + kPictures; }
 
 static SamplePtr loadOther (const juce::File& f, double maxSeconds)
 {
@@ -421,6 +421,7 @@ static SamplePtr loadOther (const juce::File& f, double maxSeconds)
 }
 SamplePtr loadAudioFile (const juce::File& f, double maxSeconds)
 {
+    if (isPicture (f)) return soundFromPicture (juce::ImageFileFormat::loadFrom (f), f.getFileNameWithoutExtension());
     juce::AudioFormatManager fm; fm.registerBasicFormats();
     std::unique_ptr<juce::AudioFormatReader> r (fm.createReaderFor (f));
     if (! r || r->lengthInSamples < 2 || r->sampleRate <= 0) { if (auto s = loadOther (f, maxSeconds)) return s; return loadWithWindows (f, maxSeconds); }

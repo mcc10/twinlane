@@ -1586,7 +1586,7 @@ void Editor::showMixer (bool on) { if (coding) showCode (false); if (film) showV
 void Editor::showVideo (bool on)
 {
     if (on == (film != nullptr)) return; auto* peer = getPeer(); if (on) { showCode (false); releaseKeys (true); if (peer) drawnBy = peer->getCurrentRenderingEngine(); film = p.video().view(); addAndMakeVisible (*film); film->grabKeyboardFocus(); }
-    else { film.reset(); if (peer && drawnBy >= 0 && peer->getCurrentRenderingEngine() != drawnBy) peer->setCurrentRenderingEngine (drawnBy); grabKeyboardFocus(); } resized(); refresh(); // the video editor has its window drawn another way (see plainDrawing in Video/Source/Ui.h)
+    else { gaming = false; film.reset(); if (peer && drawnBy >= 0 && peer->getCurrentRenderingEngine() != drawnBy) peer->setCurrentRenderingEngine (drawnBy); grabKeyboardFocus(); } resized(); refresh(); // the video editor has its window drawn another way (see plainDrawing in Video/Source/Ui.h)
 }
 void Editor::showCode (bool on) { if (on == coding) return; if (on && film) showVideo (false); coding = on; if (on) code.open (p.ui.master ? kMaster : p.ui.track); else { code.store(); grabKeyboardFocus(); } resized(); refresh(); }
 String Editor::chainText() const { String t; const auto& o = p.song().order; for (size_t i = 0; i < o.size();) { size_t k = i; while (k < o.size() && o[k] == o[i]) ++k; t << (i ? " " : "") << (o[i] + 1); if (k - i > 1) t << "x" << (int) (k - i); i = k; } return t; }
@@ -1654,6 +1654,7 @@ void Editor::timerCallback()
     const bool pl = p.engine.playing; playB.setToggleState (pl, juce::dontSendNotification); playB.setButtonText (! pl ? (p.engine.waiting && p.engine.codeBusy ? "Waits" : "Play") : Processor::stopMode() != Processor::stopCodeOnly ? "Stop" : p.hushed ? "Code on" : "Code off");
     if (pl) { lines.set (p.pattern().lines); pat.set (p.patternIndex() + 1); }
     song.refresh();
+    if (film && gaming) { auto* f = juce::Component::getCurrentlyFocusedComponent(); if (f && film->isParentOf (f) && ! dynamic_cast<juce::TextEditor*> (f) && ! juce::ModifierKeys::getCurrentModifiersRealtime().isAnyMouseButtonDown()) grabKeyboardFocus(); } // in a game the keys are notes, wherever you clicked
     if (film) {} else if (coding) code.tick(); else { if (tab == tChannel) channel.tick(); else if (tab == tEffects) rack.refresh(); else if (tab == tLfo) lfo.tick(); else if (tab == tSound) sampler.tick(); if (p.rec.state != Processor::recIdle) sampler.tick(); { const bool c = clips.wanted() && ! p.ui.master; clips.setVisible (c); if (c) clips.refresh(); else steps.refresh(); } view.repaint(); }
     repaint (meter); repaint (status);
 }
@@ -1698,7 +1699,7 @@ bool Editor::keyPressed (const juce::KeyPress& k)
     if (code == K::tabKey && ! m.isCommandDown()) { if (! tabDown) { tabDown = true; tabUsed = false; tabBack = m.isShiftDown(); nameTabs(); } return true; } // held with a number: a view. Tapped: the next track, once it is let go
     if (code == K::spaceKey) { playPause (m.isShiftDown()); return true; }
     if (code == K::homeKey && m.isCommandDown()) { p.toStart(); return true; }
-    if (film) { if (m.isCommandDown() && code == 'S') { saveFile(); return true; } if (m.isCommandDown() && code == 'O') { openFile(); return true; } if (code == K::escapeKey) { showVideo (false); return true; } if (m.isCommandDown() && (code == 'Z' || code == 'Y')) { code == 'Y' || m.isShiftDown() ? p.video().redo() : p.video().undo(); return true; } return false; }
+    if (film) { if (m.isCommandDown() && code == 'S') { saveFile(); return true; } if (m.isCommandDown() && code == 'O') { openFile(); return true; } if (code == K::escapeKey) { showVideo (false); return true; } if (m.isCommandDown() && (code == 'Z' || code == 'Y')) { code == 'Y' || m.isShiftDown() ? p.video().redo() : p.video().undo(); return true; } if (gaming && ! m.isCommandDown() && ! m.isAltDown()) { if (code == ']' || code == '[') { oct.push (p.ui.octave + (code == ']' ? 1 : -1)); return true; } return noteKey (code); } return false; }
     if (code == K::escapeKey && p.linkLfo >= 0) { p.linkLfo = -1; repaint(); return true; }
     if (code == K::escapeKey && view.dropCode()) return true;
     if (code == K::escapeKey && view.key (k)) { refresh(); return true; }
@@ -1713,6 +1714,10 @@ bool Editor::keyPressed (const juce::KeyPress& k)
     if (view.key (k)) { refresh(); return true; }
     if (code == K::numberPadMultiply || code == ']') { oct.push (p.ui.octave + 1); return true; } if (code == K::numberPadDivide || code == '[') { oct.push (p.ui.octave - 1); return true; }
     if (m.isCommandDown() || m.isAltDown()) return false;
+    return noteKey (code);
+}
+bool Editor::noteKey (int code)
+{
     const int n = noteForKey (code); if (n < 0) return false;
     if (held.count (code) == 0) // ignore key repeat
     {
@@ -1757,8 +1762,9 @@ void Editor::setCurrent (const juce::File& f) { current = f; p.songFile = f.getF
 
 void Editor::fileMenu()
 {
-    PopupMenu m; m.addItem ("New", [this] { p.ui.curve.fill (-1); p.replaceSong (starterSong (false)); setCurrent (juce::File()); }); PopupMenu demos; for (int k = 0; k < demoNames().size(); ++k) demos.addItem (demoNames()[k], [this, k] { auto d = demoSong (k); for (int t : d->layout) for (auto& x : d->tracks[(size_t) t].code.text) if (x.isNotEmpty()) p.allow (x); // code that comes with Twinlane
-        p.replaceSong (d); p.engine.songMode = d->order.size() > 1; p.ui.curve.fill (-1); if (k == 0) { p.ui.curve[3] = pCutoff; for (auto& x : p.song().tracks[1].fx[0]) if (x.type == fxSend && x.target >= kPaths) p.ui.curve[1] = fxKey (x.id, kMix); } view.resized(); setCurrent (juce::File()); refresh(); }); m.addSubMenu ("Load a demo", demos);
+    PopupMenu m; m.addItem ("New", [this] { p.ui.curve.fill (-1); p.replaceSong (starterSong (false)); setCurrent (juce::File()); }); const auto play = [this] (std::shared_ptr<Song> d, bool game) { if (! d) return; for (int t : d->layout) for (auto& x : d->tracks[(size_t) t].code.text) if (x.isNotEmpty()) p.allow (x); // code that comes with Twinlane
+        p.replaceSong (d); p.engine.songMode = d->order.size() > 1; p.ui.curve.fill (-1); view.resized(); setCurrent (juce::File()); refresh(); if (game) { p.selectTrack (d->layout[0]); showVideo (true); gaming = true; grabKeyboardFocus(); } };
+    PopupMenu demos, games; for (int k = 0; k < demoNames().size(); ++k) demos.addItem (demoNames()[k], [play, k] { play (demoSong (k), false); }); for (int k = 0; k < gameNames().size(); ++k) games.addItem (gameNames()[k], [play, k] { play (gameSong (k), true); }); m.addSubMenu ("Load a demo", demos); m.addSubMenu ("Play a game", games);
     m.addSeparator(); m.addItem ("Open...", [this] { openFile(); }); if (const auto f = p.recovery().getSiblingFile ("recovered.twinlane"); f.existsAsFile()) m.addItem ("Open recovered song  (" + f.getLastModificationTime().toString (true, true, false) + ")", [this, f] { juce::FileInputStream in (f); if (auto s = in.openedOk() ? loadSong (in) : nullptr) { p.replaceSong (s); setCurrent (juce::File()); } else tell ("Could not open", "The recovered song is damaged."); }); m.addItem ("Save as...", [this] { saveFile (true); }); { PopupMenu top; static const char* const n[] = { "The song's name, and the logo", "A scope in place of the logo, and no name", "The scope and the name", "Only the logo" }; for (int k = 0; k < 4; ++k) top.addItem (n[k], true, shows() == k, [this, k] { setShows (k); }); m.addSubMenu ("At the top, show", top); } m.addSeparator();
     m.addItem ("Import MIDI onto this channel...", [this] { chooser = std::make_unique<juce::FileChooser> ("Import MIDI", juce::File(), "*.mid;*.midi"); chooser->launchAsync (juce::FileBrowserComponent::openMode | juce::FileBrowserComponent::canSelectFiles | juce::FileBrowserComponent::canSelectMultipleItems, [this] (const juce::FileChooser& c) { juce::StringArray f; for (auto& x : c.getResults()) f.add (x.getFullPathName()); if (! f.isEmpty()) dropMidi (p, f, p.ui.track); }); }); m.addItem ("Sheet music...", [this] { openWindow (p, scoreWindow); }); { PopupMenu q; q.addItem ("One file for each track", [this] { exportTo (true); }); q.addItem ("Everything in one file", [this] { exportTo (true, midiTogether); }); q.addItem ("Only the selected tracks, a file each", [this] { exportTo (true, midiPerTrack, true); }); m.addSubMenu ("Export MIDI", q); } m.addItem ("Export WAV mix and tracks...", [this] { showExport (p); }); m.addSeparator();
     m.addItem ("Redo", [this] { p.redo(); }); m.addItem ("Stop all sound", [this] { p.engine.panic(); p.code.eval ("CmdPeriod.run"); }); m.showMenuAsync (PopupMenu::Options().withTargetComponent (file));

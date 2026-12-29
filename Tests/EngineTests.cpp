@@ -485,6 +485,16 @@ static void testGuitarSynth()
 }
 static void testMidiIn()
 {
+    { // pictures as sounds, and the songs and games that come with the program
+        std::printf ("Pictures as sounds, demos and games\n"); auto pic = [] (bool paper) { juce::Image i (juce::Image::RGB, 400, 200, true); juce::Graphics g (i); g.fillAll (paper ? juce::Colours::white : juce::Colours::black); g.setColour (paper ? juce::Colours::black : juce::Colours::white); g.fillRect (0, 98, 200, 4); g.fillRect (200, 10, 200, 4); return i; }; // a line in the middle, then one near the top
+        for (bool paper : { false, true })
+        {
+            const auto d = soundFromPicture (pic (paper), "lines"); CHECK (d && std::abs (d->length() / d->rate - 4.58) < 0.01 && d->audio.getMagnitude (0, d->length()) < 0.81f); auto at = [&] (double secs, double hz) { double a = 0, b = 0; const int from = (int) (secs * d->rate), n = 9600; for (int i = 0; i < n; ++i) { const double w = 0.5 - 0.5 * std::cos (6.283185307 * i / n), p = 6.283185307 * hz * i / d->rate; a += w * d->audio.getSample (0, from + i) * std::sin (p); b += w * d->audio.getSample (0, from + i) * std::cos (p); } return std::sqrt (a * a + b * b) / n; };
+            auto best = [&] (double secs) { double top = 0, hz = 0; for (int k = 12; k < 188; ++k) if (const double x = at (secs, k * 36.708); x > top) { top = x; hz = k * 36.708; } return hz; }; CHECK (std::abs (best (1) - 3670) < 90 && std::abs (best (3.4) - 6500) < 90);
+        }
+        CHECK (! soundFromPicture ({}, "none") && ! soundFromPicture (juce::Image (juce::Image::RGB, 50, 50, true), "black") && audioWildcard().contains ("*.png"));
+        for (int k = 0; k < demoNames().size(); ++k) { const auto s = demoSong (k); CHECK (s && s->order.size() > 5 && s->layout.size() >= 5); } for (int k = 0; k < gameNames().size(); ++k) { const auto s = gameSong (k); CHECK (s && s->tracks[1].code.playing == 0 && ! s->video->data.isEmpty()); }
+    }
     std::printf ("MIDI files\n"); auto file = [] (double bpm, std::vector<std::tuple<int, double, double, int, int>> notes, bool two = false) { juce::MidiMessageSequence q; if (bpm > 0) q.addEvent (juce::MidiMessage::tempoMetaEvent ((int) std::round (6.0e7 / bpm)), 0); if (two) q.addEvent (juce::MidiMessage::tempoMetaEvent (400000), 9600); for (auto [ch, at, len, note, vel] : notes) { q.addEvent (juce::MidiMessage::noteOn (ch, note, (juce::uint8) vel), at * 480); q.addEvent (juce::MidiMessage::noteOff (ch, note), (at + len) * 480); } q.sort(); juce::MidiFile f; f.setTicksPerQuarterNote (480); f.addTrack (q); juce::MemoryOutputStream o; f.writeTo (o); juce::MemoryInputStream in (o.getData(), o.getDataSize(), false); MidiSong m; CHECK (readMidi (in, m)); return m; };
     auto song = [] { Song s; s.bpm = 120; s.lpb = 4; s.addTrack (0); s.addTrack (1); s.patterns = { std::make_shared<Pattern> (16) }; s.order = { 0 }; s.instruments = { makeSynth (0), makeRack (true) }; return s; };
     { // tempo, timing, length, velocity, chords
@@ -1259,6 +1269,7 @@ int main (int argc, char** argv)
     std::cout << std::unitbuf; // so a crash does not swallow what came before it
     if (argc > 1 && juce::String (argv[1]) == "--sidechain") { testSideChain(); std::cout << (failures ? "FAILURES" : "All passed") << "\n"; return failures; }
     if (argc > 1 && juce::String (argv[1]) == "--twins") { testTwins(); std::cout << (failures ? "FAILURES" : "All passed") << "\n"; return failures; }
+    if (argc > 2 && juce::String (argv[1]) == "--demos") { void writeDemos (const juce::File&); writeDemos (juce::File::getCurrentWorkingDirectory().getChildFile (argv[2])); return 0; }
     if (argc > 2 && juce::String (argv[1]) == "--songs") { void writeSongs (const juce::File&); writeSongs (juce::File::getCurrentWorkingDirectory().getChildFile (argv[2])); return 0; }
     if (argc > 1 && juce::String (argv[1]) == "--guitar") { testGuitarSynth(); std::cout << (failures ? "FAILURES" : "All passed") << "\n"; return failures; }
     if (argc > 1 && juce::String (argv[1]) == "--points") { testMutes(); testRendering(); testPatternText(); testMidiIn(); testTracks (false); testHarmonies(); testGenerators(); testLoopsAndHand(); testRepeats(); testSending(); testPoints(); testLfo(); testChannels(); testRates(); std::cout << (failures ? "FAILURES" : "All passed") << "\n"; return failures; }

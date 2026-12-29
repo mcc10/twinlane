@@ -17,7 +17,7 @@ Colour colourAt (int k, float v, float turn)
 {
     const auto& a = maps()[(size_t) juce::jlimit (0, colourCount() - 1, k)].at; v = juce::jlimit (0.0f, 1.0f, v); size_t i = 1; while (i + 1 < a.size() && a[i].first < v) ++i; const float t = juce::jlimit (0.0f, 1.0f, (v - a[i - 1].first) / (a[i].first - a[i - 1].first)); const auto c = Colour (a[i - 1].second).interpolatedWith (Colour (a[i].second), t); return std::abs (turn) < 0.002f ? c : c.withRotatedHue (turn);
 }
-const juce::StringArray& presetNames() { static const juce::StringArray n { "Spectrogram", "Melodic range", "Peak frequencies", "Spectrum", "Waveform", "Stereo picture" }; return n; }
+const juce::StringArray& presetNames() { static const juce::StringArray n { "Spectrogram", "Melodic range", "Peak frequencies", "Spectrum", "Waveform", "Stereo picture", "Pictures in the sound" }; return n; }
 Layer preset (int k)
 {
     Layer l; l.name = presetNames()[k]; switch (k)
@@ -27,6 +27,7 @@ Layer preset (int k)
         case 3: l.kind = spectrum; l.window = 12; l.hi = 20000; l.lo = 25; l.names = true; l.ruler = rulerHz; l.plot = plotBlocks; break;
         case 4: l.kind = wave; l.seconds = 4; l.scale = scaleLinear; l.colour = 3; l.sides = sidesButterfly; break;
         case 5: l.kind = stereo; l.scale = scaleLinear; l.colour = 4; break;
+        case 6: l.window = 11; l.map = mapLinear; l.lo = 380; l.hi = 7100; l.seconds = 20; l.colour = 1; break;
         default: l.ruler = rulerHz; break;
     } return l;
 }

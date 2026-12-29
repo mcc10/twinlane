@@ -1,0 +1,9 @@
+grid|## The window :: The grid while a song plays. The green line is now.
+sounds|## Finding an instrument :: New opens one list of every instrument.
+effects|## Effects :: A chain of effects on one channel.
+mixer|## Mixer :: The mixer.
+generate|## Generate notes :: Drums, bass, chords and a melody, written for you.
+sheet|## Sheet music :: The first page of Thirteen Stairs.
+code|## Blocks in four languages :: Each channel has a stack of code blocks.
+game|## Games :: Follow Me, one of the five games.
+drawing|## Audio files :: A picture as a sound, seen in the open eye.

@@ -81,7 +81,7 @@ jobs:
           # One commit, replaced every time, so the repo does not grow with each build.
           out="$RUNNER_TEMP/out"; mkdir -p "$out"
           cp -r build/Twinlane_artefacts/Release/Standalone build/Twinlane_artefacts/Release/VST3 "$out"; find "$out" -name "*.map" -delete
-          cp README.md LICENSES.txt SuperCollider/workstation.scd "$out"; if [ "$GITHUB_REF_NAME" = build-video ] && [ -d build/video-inside ]; then mkdir "$out/pictures" && cp build/video-inside/*.png "$out/pictures"; fi
+          cp README.md LICENSES.txt SuperCollider/workstation.scd "Manual/Twinlane Manual.pdf" "Manual/Twinlane Manual.txt" "$out"; if [ "$GITHUB_REF_NAME" = build-video ] && [ -d build/video-inside ]; then mkdir "$out/pictures" && cp build/video-inside/*.png "$out/pictures"; fi
           cd "$out"
           # What "Check for updates" in Twinlane reads: the version, the languages, and a checksum for each program.
           v=$(sed -n 's/^project(Twinlane VERSION \([0-9.]*\).*/\1/p' "$GITHUB_WORKSPACE/CMakeLists.txt"); [ -n "$v" ]

@@ -267,7 +267,7 @@ struct PatternTrack
 
 struct Pattern
 {
-    int lines = 64;
+    int lines = 64, bar = 0; // bar: steps in a bar on paper, 0 as the whole song
     std::array<PatternTrack, kTracks> tracks;
     explicit Pattern (int n = 64) { resize (n); }
     void resize (int n)

@@ -1,0 +1,18 @@
+\usepackage{graphicx}
+\usepackage{xcolor}\definecolor{ink}{HTML}{16181D}\definecolor{link}{HTML}{1F5FA8}\definecolor{soft}{HTML}{F2F4F7}
+\usepackage{titlesec}
+\titleformat{\chapter}{\normalfont\huge\bfseries\color{ink}}{}{0pt}{}
+\titlespacing*{\chapter}{0pt}{-12pt}{14pt}
+\titleformat{\section}{\normalfont\Large\bfseries\color{link}}{}{0pt}{}
+\titleformat{\subsection}{\normalfont\large\bfseries\color{ink}}{}{0pt}{}
+\titleformat{\subsubsection}{\normalfont\normalsize\bfseries\color{ink}}{}{0pt}{}
+\setcounter{secnumdepth}{-1}
+\usepackage{fancyhdr}\pagestyle{fancy}\fancyhf{}\fancyhead[L]{\footnotesize\leftmark}\fancyhead[R]{\footnotesize\thepage}\renewcommand{\headrulewidth}{0.3pt}
+\renewcommand{\chaptermark}[1]{\markboth{#1}{}}
+\fancypagestyle{plain}{\fancyhf{}\fancyhead[R]{\footnotesize\thepage}\renewcommand{\headrulewidth}{0pt}}
+\setlength{\parindent}{0pt}\setlength{\parskip}{5pt plus 2pt}
+\usepackage{enumitem}\setlist{itemsep=2pt,topsep=2pt,leftmargin=14pt}
+\usepackage{fvextra}\DefineVerbatimEnvironment{verbatim}{Verbatim}{breaklines,breakanywhere,fontsize=\small,frame=leftline,framerule=1.4pt,rulecolor=\color{link},framesep=7pt}
+\usepackage{etoolbox}\AtBeginEnvironment{longtable}{\footnotesize}
+\sloppy\emergencystretch=3em
+\setkeys{Gin}{width=\linewidth,height=0.8\textheight,keepaspectratio}

@@ -101,7 +101,8 @@ struct ScoreView : juce::Component, juce::ChangeListener
     static String keyName (int k, bool minor) { static const char* const n[] = { "Cb", "Gb", "Db", "Ab", "Eb", "Bb", "F", "C", "G", "D", "A", "E", "B", "F#", "C#", "G#", "D#", "A#" }; return String (n[k + 7 + (minor ? 3 : 0)]) + (minor ? " minor" : " major"); }
     void changeListenerCallback (juce::ChangeBroadcaster*) override { if (! waiting) { waiting = true; juce::Component::SafePointer<ScoreView> me (this); juce::Timer::callAfterDelay (150, [me] { if (me) { me->waiting = false; me->rebuild(); } }); } }
     void rebuild()
-    {
+    { if (! title.hasKeyboardFocus (true)) title.setText (p.song().sheet.title, false); if (! composer.hasKeyboardFocus (true)) composer.setText (p.song().sheet.composer, false); // another song may have been opened
+       
         const auto& s = p.song(); if (s.layout != shown) { shown = s.layout; rows.clear(); for (int t : shown) { rows.push_back (std::make_unique<Row> (*this, t)); list.addAndMakeVisible (*rows.back()); } } for (auto& r : rows) r->update(); const auto made = std::make_shared<const Score> (makeScore (s)); const auto& o = *made; sheets.show (made); time.setButtonText ("Time " + String (s.sheet.beats) + "/" + String (s.sheet.unit)); key.setButtonText (s.sheet.key == 99 ? keyName (o.key, o.minor) + "  (worked out)" : keyName (o.key, o.minor)); swing.setToggleState (s.sheet.swing, juce::dontSendNotification);
         note = o.parts.empty() ? String ("There are no notes in this song yet. Audio in the twinlanes and live code cannot be written down.") : String (o.parts.size()) + (o.parts.size() == 1 ? " part, " : " parts, ") + String (o.bars.size()) + (o.bars.size() == 1 ? " measure. " : " measures. ") + (o.notes.isEmpty() ? String ("Drum tracks share one staff.") : o.notes.joinIntoString (" ")); go.setEnabled (! o.parts.empty()); resized(); repaint();
     }
