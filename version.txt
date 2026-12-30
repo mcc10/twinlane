@@ -1,0 +1,11 @@
+Twinlane|0.507.0
+SuperCollider|3.14.1|code, synths, Patchbay
+sc3-plugins|3.14.1|more sounds for SuperCollider
+Csound|7.1.0-dev|patches and code
+ChucK|1.5.6.0-dev|patches and code
+Pure Data|0.57-1|patches
+libpd|0.16.1|runs Pure Data in here
+Hydra|1.4.0|live pictures
+Verovio|6.4.1|sheet music
+file|Standalone/Twinlane.exe|14c7aa6124edf2df9a54402d696a7663fb162610bec0267abdf4707baf1dbd2e
+file|VST3/Twinlane.vst3/Contents/x86_64-win/Twinlane.vst3|12808064932e190c2998fe982dddb59003429f512e46d62b553fe2d8f70a2544
