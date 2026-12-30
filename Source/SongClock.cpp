@@ -26,7 +26,7 @@ juce::String SongClock::now() const
 int SongClock::wide() const { return juce::jlimit (90, 420, juce::roundToInt (juce::GlyphArrangement::getStringWidth (sans (12), (left ? juce::String() : juce::String ("-")) + text)) + 16); }
 void SongClock::timerCallback()
 {
-    if (! isShowing()) return; const auto t = now(); if (t == text) return; text = t; if (const int w = wide(); std::abs (w - was) > 6) { was = w; if (onWidth) onWidth(); } repaint();
+    if (! isShowing() || (Processor::audioOnly() && (++turn & 1) != 0)) return; const auto t = now(); if (t == text) return; text = t; if (const int w = wide(); std::abs (w - was) > 6) { was = w; if (onWidth) onWidth(); } repaint();
 }
 void SongClock::paint (juce::Graphics& g) { g.setFont (sans (12)); g.setColour (isMouseOver() || p.engine.playing ? col::text : col::text.withAlpha (0.8f)); g.drawText (text, getLocalBounds(), juce::Justification::centredRight); }
 void SongClock::keep() { settings().setValue ("clockLeft", left); settings().setValue ("clockMs", ms); settings().setValue ("clockUnit", unit); timerCallback(); }

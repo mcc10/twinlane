@@ -711,6 +711,8 @@ A track with code clips has a third lane, to the right of its twinlane, that sta
 
 **Stop all**, the red button beside Play, ends everything at once: the song, clips, code, terminal, previews, held notes, and the tails of delays and reverbs. **F12** does the same in every window of the program. Right-click the button to give it a pad, a key or a pedal of your controller. Clips that were playing come back with Play, and a looper keeps its loop.
 
+**Audio only** (File menu) is for a computer that has enough to do with the sound. It switches off the video editor, both eyes and the small scope at the top, and draws the window half as often. A song that has a video keeps it, but you neither see nor hear it until you switch back. Twinlane remembers the setting.
+
 **Terminal on/off**, on the Master strip and in the terminal's own window, silences what you ran there and leaves the clips alone. It keeps running unheard and comes back in its place. To end it for good use **Stop all** in the terminal.
 
 **After Stop**, in the code clips area, decides about the clips that were on when the song stopped: **come back** starts the same ones again with Play, **reset** switches them all off. Clips started by steps in the code lane are not affected; the steps start them again.
@@ -854,6 +856,7 @@ Press **Record** on the Sound tab.
 
 - The top line says where it will go: the selected pad, a slot, a new slot or the track's twinlane. **Change** picks another. Hitting a pad on your controller picks that pad.
 - Choose the input (or Twinlane's own sound), how it starts (at once, when it hears a sound, or after a bar counted in) and whether it stops by itself after 1, 2, 4 or 8 bars.
+- **A phone's microphone:** install Twinlane Camera on an Android phone and open it, on the same Wi-Fi. Press the input button, then **A phone's microphone...**, choose the phone and type the 6 numbers on its screen (only the first time). Now Record takes the phone, into a slot, a new slot, a pad or a layer on a pad. The sound arrives a moment late, so **Start when it hears a sound** gives the tightest start. It does not record onto a twinlane.
 - **Record**, **Stop**, **Play**, then **Keep** or **Try again**. Nothing is replaced until you press Keep. On the twinlane, Stop puts the take where you played it.
 - **Next pad after Keep** moves on by one, to fill a bank quickly. **Trim silence** moves the start point; nothing is cut away.
 

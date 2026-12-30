@@ -19,6 +19,7 @@ struct Card : juce::Thread // the sound card
 static void png (const juce::Image& i, const juce::File& f) { f.deleteFile(); juce::FileOutputStream o (f); juce::PNGImageFormat().writeImageToStream (i, o); }
 static SamplePtr tone (double hz) { auto d = std::make_shared<SampleData>(); d->rate = 48000; d->name = "tone"; d->audio.setSize (1, 48000); for (int i = 0; i < 48000; ++i) d->audio.setSample (0, i, 0.5f * (float) std::sin (i * hz * juce::MathConstants<double>::twoPi / 48000)); d->buildPeaks(); return d; }
 
+void putText (Processor& p) { p.video().editor().edit ([] (tv::Project& q) { auto c = tv::makeClip (q, tv::kText, 0, 8); q.add (q.freeTrack (0, 8, "Text"), c); }); }
 int videoInside (Processor& p, juce::File out)
 {
     out.createDirectory(); Card card (p); std::unique_ptr<juce::DocumentWindow> win; Editor* ed = nullptr; int track = 0;

@@ -12,5 +12,5 @@ struct SongClock : juce::Component, juce::SettableTooltipClient, private juce::T
     explicit SongClock (Processor&); int wide() const; std::function<void()> onWidth;
     void paint (juce::Graphics&) override; void mouseDown (const juce::MouseEvent&) override;
 private:
-    Processor& p; juce::String text; bool left = false, ms = false; int unit = tl::clockAuto; mutable int was = 0; void timerCallback() override; juce::String now() const; void keep(), menu();
+    Processor& p; juce::String text; bool left = false, ms = false; int unit = tl::clockAuto; mutable int was = 0; unsigned turn = 0; void timerCallback() override; juce::String now() const; void keep(), menu();
 };

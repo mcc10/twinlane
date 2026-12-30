@@ -143,7 +143,7 @@ public:
     std::array<std::atomic<int>, 8> heldKeys {};       // effect knobs under a hand, by automation number
 
     // Sample recorder: raw audio out through a FIFO; the message thread trims and files it.
-    enum CaptureSource { fromInput, fromOutput, fromCode }; // fromCode: what code plays into one channel, before its effects and fader
+    enum CaptureSource { fromInput, fromOutput, fromCode, fromPhone }; /* fromPhone does not pass through the engine: see PhoneMic.h */ // fromCode: what code plays into one channel, before its effects and fader
     std::atomic<int> captureChannel { kMaster }; std::atomic<double> captureBeats { 0 }; /* beats: waits for the next multiple of so many on that channel's clock; 0 once it runs */ std::array<std::atomic<int>, kCodeChannels> codeHeard {}; /* samples left of the second after code was last heard there */ void captureCode();
     std::atomic<bool> capturing { false }; std::atomic<int> captureSource { fromInput }, captureActive { fromInput }; // the setting, and what this recording uses
     std::atomic<double> captureLine { -1 }, captureLinc { 0 }; std::atomic<int> capturePattern { 0 };

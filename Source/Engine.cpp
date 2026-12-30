@@ -552,7 +552,7 @@ void Engine::process (juce::AudioBuffer<float>& out, const juce::AudioBuffer<flo
         }
     }
 
-    if (cap && captureActive != fromCode)
+    if (cap && captureActive < fromCode)
     {
         const bool own = captureActive == fromOutput; const auto& src = own ? out : in;
         if (src.getNumChannels() > 0)

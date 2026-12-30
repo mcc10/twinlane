@@ -11,6 +11,7 @@
 #include "SynthLibrary.h"
 #include "UserSynths.h"
 #include "VideoRoom.h"
+#include "PhoneMic.h"
 #include <set>
 
 // Remembered between sessions, shared by the app and the plugin. It holds a timer, so it must close
@@ -41,7 +42,7 @@ public:
 
     // ---- transport, controls ----
     std::unique_ptr<Bridge> bridge; void letBlender (bool); std::unique_ptr<OscBridge> osc; void letOsc (bool); static juce::String oscTo(); // the link to Blender, off unless switched on
-    void togglePlay (double fromLine = 0); void toStart(); void goTo (int place, double line); /* a place in the song. What plays goes on from there */ VideoRoom& video(); VideoRoom* videoIfAny() const { return room.get(); } /* video: opens the video editor when it is not there yet */ void stopSong(); static bool clipsReset(); static void setClipsReset (bool); bool terminalOff = false; void setTerminalOff (bool); void cueCode(); bool stepped (int track, int clip) const; double cued[tl::kTracks] {}; juce::uint32 cuedEpoch = 0; enum StopMode { stopGrid, stopCodeOnly, stopBoth }; static int stopMode(); static void setStopMode (int); void spaceBar (double fromLine); void setHushed (bool); void applyHush() { code.hush (hushed, hushed || terminalOff); } bool hushed = false; // stopMode: what Space stops. hushed: Space silenced the code while the grid goes on
+    void togglePlay (double fromLine = 0); void toStart(); void goTo (int place, double line); /* a place in the song. What plays goes on from there */ static bool audioOnly(); void setAudioOnly (bool); /* no video at all, whatever the song has: that stays in the song */ VideoRoom& video(); VideoRoom* videoIfAny() const { return room.get(); } /* video: opens the video editor when it is not there yet */ void stopSong(); static bool clipsReset(); static void setClipsReset (bool); bool terminalOff = false; void setTerminalOff (bool); void cueCode(); bool stepped (int track, int clip) const; double cued[tl::kTracks] {}; juce::uint32 cuedEpoch = 0; enum StopMode { stopGrid, stopCodeOnly, stopBoth }; static int stopMode(); static void setStopMode (int); void spaceBar (double fromLine); void setHushed (bool); void applyHush() { code.hush (hushed, hushed || terminalOff); } bool hushed = false; // stopMode: what Space stops. hushed: Space silenced the code while the grid goes on
     void setRecording (bool);
     void setArmed (int track, bool);
     // `key` is an automation number: a strip knob or an effect knob (see fxKey in Model.h)
@@ -66,11 +67,11 @@ public:
     enum RecordTo { toInstrument, toLane, toPanel, toPad, toClip };
     enum RecState { recIdle, recWaiting, recRunning };
     struct { int to = toInstrument, state = recIdle, track = 0, line = 0, pattern = 0, slot = -1, goTo = toInstrument; bool wait = false, silent = false, mix = false; std::vector<float> l, r; size_t from = 0; size_t skip = 0, limit = 0; tl::SamplePtr take; bool code = false; juce::String name; int pad = 0; } rec; // skip: the count-in; limit: stop by itself after so many samples; take: what the recorder panel caught
-    enum StartHow { startNow, startHeard, startCounted }; void recordTake (bool lane, int how, int bars); // for the recorder panel
+    enum StartHow { startNow, startHeard, startCounted }; void recordTake (bool lane, int how, int bars, bool ofPhone = false); /* for the recorder panel */ PhoneMic phone; void readTake(); double takeRate() const { return rec.state != recIdle && engine.captureActive == tl::Engine::fromPhone ? PhoneMic::rate : rate(); } // how many numbers a second what is being recorded has
     std::atomic<int> inputMode { 0 };            // 0 stereo, 1 left to both, 2 right to both
     void toggleSampleRecord (int slot = -1);     // with a slot: always your input, always into that slot
     juce::String inputProblem() const;           // empty if there is an input to record
-    double recordedSeconds() const { return rec.state == recRunning ? (double) (rec.l.size() - std::min (rec.l.size(), rec.from)) / rate() : 0; }
+    double recordedSeconds() const { return rec.state == recRunning ? (double) (rec.l.size() - std::min (rec.l.size(), rec.from)) / takeRate() : 0; }
     void selectTrack (int); void selectInstrument (int);
     int  addInstrument (tl::InstPtr);            // first free slot
     void insertAtCursor (int note, int vel);

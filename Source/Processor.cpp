@@ -96,7 +96,7 @@ void Processor::publish()
     settleTwins (model); plugins.sync (model); auto s = std::make_shared<const Song> (model);
     padsDirty = true; feedLibrary(); engine.setSong (s); routeKeyboards();
     { const juce::ScopedLock sl (stateLock); published = s; }
-    if (room) room->songChanged(); else if (bool any = false; [&] { const juce::ScopedLock l (model.video->lock); any = ! model.video->data.isEmpty(); return any; }()) { room = std::make_unique<VideoRoom> (*this); roomNow = room.get(); } // a song that has a video is heard and saved with it, also when nobody looks
+    if (room) room->songChanged(); else if (bool any = false; ! audioOnly() && [&] { const juce::ScopedLock l (model.video->lock); any = ! model.video->data.isEmpty(); return any; }()) { room = std::make_unique<VideoRoom> (*this); roomNow = room.get(); } // a song that has a video is heard and saved with it, also when nobody looks
     sendChangeMessage();
 }
 
@@ -182,6 +182,12 @@ void Processor::toStart()
 void Processor::goTo (int k, double line)
 {
     if (model.order.empty()) return; k = juce::jlimit (0, (int) model.order.size() - 1, k); engine.seqPos = k; engine.editPattern = model.order[(size_t) k]; ui.line = (int) line; if (engine.playing) { prepareTakes(); engine.play (line); } sendChangeMessage();
+}
+bool Processor::audioOnly() { return settings().getBoolValue ("audioOnly", false); }
+void Processor::setAudioOnly (bool b)
+{
+    if (b == audioOnly()) return; settings().setValue ("audioOnly", b); if (! b) { publish(); return; }
+    if (room) { room->keep (true); roomNow = nullptr; { const juce::ScopedLock sl (getCallbackLock()); } room.reset(); } sendChangeMessage();
 }
 VideoRoom& Processor::video()
 {
@@ -609,13 +615,14 @@ void Processor::recordToClip (int c, int r)
     if (rec.state != recIdle) { finishRecording(); return; } if (c == kMaster || model.codeOf (c).part (r) == nullptr) return; selectTrack (c); toggleSampleRecord (0); if (rec.state == recIdle) return; engine.captureActive = engine.captureSource.load(); rec.goTo = toClip; rec.track = c; rec.slot = r; rec.state = recRunning; sendChangeMessage();
 }
 // The recorder panel's way in: the take waits in rec.take until it is kept, except on the twinlane, where it goes straight to where you played it.
-void Processor::recordTake (bool lane, int how, int bars)
+void Processor::readTake() { if (engine.captureActive == Engine::fromPhone) phone.read (rec.l, rec.r); else engine.readCapture (rec.l, rec.r); }
+void Processor::recordTake (bool lane, int how, int bars, bool ofPhone)
 {
-    if (rec.state != recIdle) return; configureStandalone(); engine.audition (nullptr); engine.readCapture (rec.l, rec.r); rec.l.clear(); rec.r.clear(); rec.take = nullptr; rec.track = ui.track; rec.line = ui.line; rec.pattern = patternIndex(); rec.mix = rec.code = false; rec.slot = -1; rec.goTo = lane ? toLane : toPanel; engine.captureActive = engine.captureSource.load();
-    const double beat = rate() * 60 / model.bpm; rec.limit = (size_t) (beat * 4 * bars); rec.from = 0; rec.skip = 0; rec.state = how == startHeard ? recWaiting : recRunning;
+    if (rec.state != recIdle) return; configureStandalone(); engine.audition (nullptr); engine.readCapture (rec.l, rec.r); rec.l.clear(); rec.r.clear(); rec.take = nullptr; rec.track = ui.track; rec.line = ui.line; rec.pattern = patternIndex(); rec.mix = rec.code = false; rec.slot = -1; rec.goTo = lane ? toLane : toPanel; engine.captureActive = ofPhone ? (int) Engine::fromPhone : engine.captureSource.load(); if (ofPhone) phone.clear(); const double hz = ofPhone ? PhoneMic::rate : rate();
+    const double beat = hz * 60 / model.bpm; rec.limit = (size_t) (beat * 4 * bars); rec.from = 0; rec.skip = 0; rec.state = how == startHeard ? recWaiting : recRunning;
     if (how == startCounted)
     {
-        auto c = std::make_shared<SampleData>(); c->rate = rate(); c->name = "Count-in"; const int n = (int) (beat * 4); c->audio.setSize (1, n); c->audio.clear(); for (int b = 0; b < 4; ++b) for (int i = 0; i < (int) (rate() * 0.04) && (int) (b * beat) + i < n; ++i) c->audio.setSample (0, (int) (b * beat) + i, 0.6f * (float) (std::sin (i * 2 * juce::MathConstants<double>::pi * (b == 0 ? 1500 : 1000) / rate()) * std::exp (-i / (rate() * 0.008)))); c->buildPeaks();
+        auto c = std::make_shared<SampleData>(); c->rate = hz; c->name = "Count-in"; const int n = (int) (beat * 4); c->audio.setSize (1, n); c->audio.clear(); for (int b = 0; b < 4; ++b) for (int i = 0; i < (int) (hz * 0.04) && (int) (b * beat) + i < n; ++i) c->audio.setSample (0, (int) (b * beat) + i, 0.6f * (float) (std::sin (i * 2 * juce::MathConstants<double>::pi * (b == 0 ? 1500 : 1000) / hz) * std::exp (-i / (hz * 0.008)))); c->buildPeaks();
         rec.skip = rec.from = (size_t) n + (size_t) (engine.captureActive == Engine::fromInput ? std::max (0, engine.recordLatency.load()) : 0); engine.capturing = true; engine.audition (c);
     }
     engine.capturing = true; sendChangeMessage();
@@ -624,26 +631,26 @@ void Processor::recordTake (bool lane, int how, int bars)
 void Processor::pollRecorder()
 {
     if (rec.state == recIdle) return;
-    const size_t seen = rec.l.size();
-    engine.readCapture (rec.l, rec.r);
+    const size_t seen = rec.l.size(); const double hz = takeRate();
+    readTake();
     if (rec.state == recWaiting)
     {
         for (size_t i = seen; i < rec.l.size(); ++i)
             if (std::max (std::abs (rec.l[i]), std::abs (rec.r[i])) > (rec.code ? 0.002f : 0.012f)) // about -38 dB
             {
-                const auto lead = (size_t) (rate() * 0.008); rec.from = i > lead ? i - lead : 0; // keep the very start of the attack
+                const auto lead = (size_t) (hz * 0.008); rec.from = i > lead ? i - lead : 0; // keep the very start of the attack
                 rec.state = recRunning; sendChangeMessage(); return;
             }
-        if (rec.l.size() > (size_t) (rate() * 60)) { finishRecording(); } // a minute of silence: give up
+        if (rec.l.size() > (size_t) (hz * 60)) { finishRecording(); } // a minute of silence: give up
     }
     else if (rec.limit > 0 && rec.l.size() >= rec.from + rec.limit) finishRecording();
-    else if (rec.l.size() > rec.from + (size_t) (rate() * 600)) finishRecording();
+    else if (rec.l.size() > rec.from + (size_t) (hz * 600)) finishRecording();
 }
 
 void Processor::finishRecording()
 {
     const bool heard = rec.state == recRunning;
-    engine.capturing = false; engine.readCapture (rec.l, rec.r); rec.state = recIdle;
+    const double hz = takeRate(); engine.capturing = false; readTake(); rec.state = recIdle;
     const double lineAtStart = engine.captureLine, linc = engine.captureLinc;
     size_t from = rec.from; double line = rec.line, spl = linc > 0 ? 1.0 / linc : samplesPerLine (model, rate());
     int pat = rec.pattern;
@@ -665,7 +672,7 @@ void Processor::finishRecording()
     if (heard && rec.l.size() > from + 64)
     {
         const int n = (int) (rec.limit > 0 ? std::min (rec.limit, rec.l.size() - from) : rec.l.size() - from);
-        auto d = std::make_shared<SampleData>(); d->rate = rate(); d->name = "Recording " + juce::Time::getCurrentTime().formatted ("%H.%M.%S");
+        auto d = std::make_shared<SampleData>(); d->rate = hz; d->name = (engine.captureActive == Engine::fromPhone ? "Phone " : "Recording ") + juce::Time::getCurrentTime().formatted ("%H.%M.%S");
         const bool mono = std::equal (rec.l.begin() + (long) from, rec.l.begin() + (long) from + n, rec.r.begin() + (long) from);
         d->audio.setSize (mono ? 1 : 2, n); d->audio.copyFrom (0, 0, rec.l.data() + from, n); if (! mono) d->audio.copyFrom (1, 0, rec.r.data() + from, n);
         const int fade = std::min (n / 4, 96); d->audio.applyGainRamp (n - fade, fade, 1, 0); d->buildPeaks();

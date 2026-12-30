@@ -224,7 +224,7 @@ class RecorderView : public juce::Component
 public:
     RecorderView (Processor&, PadsView&); void paint (juce::Graphics&) override; void resized() override; void refresh(); void tick(); void opened(); void toggle(); std::function<void()> onClose;
 private:
-    enum Target { thisPad, thisSlot, newSlot, lane, padLayer }; bool isRack() const; juce::String where() const; void keep(); void placeStart (tl::Instrument*, int slot, int pad);
+    enum Target { thisPad, thisSlot, newSlot, lane, padLayer }; bool isRack() const; juce::String where() const; void keep(); void placeStart (tl::Instrument*, int slot, int pad); void sources(), phoneMenu(), usePhone (const PhoneMic::Phone&), leavePhone(); bool ofPhone() const { return p.phone.chosen() && target != lane; } juce::uint32 looking = 0;
     Processor& p; PadsView& pads; int target = newSlot, how = Processor::startNow, bars = 0; bool nextPad = true, trim = true; int seen = -1; float meter = 0; juce::Rectangle<int> title, wave, bar;
     Btn to { "" }, from { "" }, start { "" }, length { "" }, rec { "Record", col::rec }, play { "Play" }, keepB { "Keep", col::play }, again { "Try again" }, nextB { "Next pad after Keep" }, trimB { "Trim silence at the start" }, done { "Done" };
 };
@@ -441,7 +441,7 @@ struct SongPanel : juce::Component, juce::ChangeListener
 class Editor : public juce::AudioProcessorEditor, public juce::DragAndDropContainer, private juce::Timer, private juce::ChangeListener
 {
 public:
-    explicit Editor (Processor&); ~Editor() override;
+    explicit Editor (Processor&); ~Editor() override; void setAudioOnly (bool), showVideo (bool);
     void paint (juce::Graphics&) override; void resized() override;
     bool keyPressed (const juce::KeyPress&) override; bool keyStateChanged (bool) override;
     void mouseDown (const juce::MouseEvent&) override; void mouseMove (const juce::MouseEvent&) override; void mouseDrag (const juce::MouseEvent&) override; void mouseUp (const juce::MouseEvent&) override;
@@ -452,7 +452,7 @@ private:
     Processor& p; Look look; juce::TooltipWindow tips { this, 600 };
     Btn file { "File" }, windows { "Windows" }, playB { "Play", col::audio }, allOff { "Stop all", col::rec }, startB { "To start" }, recB { "Rec / edit", col::rec }, mode { "Pattern" }, follow { "Follow" }, quant { "Quantise" }, chordB { "Chord" }, click { "Click" }, undoB { "Undo" }, commandsB { "Commands" }, addPat { "+ Pattern" }, dupPat { "Duplicate" }, delPat { "Delete" }, allPat { "All" }, offB { "Note off (A)" }, codeB { "Code", col::code }, videoB { "Video", col::code };
     NumberBox bpm { "BPM", 20, 999, 1, 1 }, lpb { "Steps/beat", 1, 32, 1, 0 }, pat { "Pattern", 1, 999, 1, 0 }, lines { "Steps", 1, 512, 1, 0 }, oct { "Octave", 0, 8, 1, 0 }, step { "Advance", 0, 16, 1, 0 };
-    juce::TextEditor chain; enum Tab { tChannel, tSound, tEffects, tFiles, tLfo }; std::array<Btn, 5> tabs { Btn { "Channel" }, Btn { "Sound" }, Btn { "Effects" }, Btn { "Files" }, Btn { "LFO" } }; int tab = tSound; bool coding = false, mixing = false; void showMixer (bool); std::unique_ptr<juce::Component> film; int drawnBy = -1; void showVideo (bool), playPause (bool fromCursor); bool away() const { return coding || film != nullptr; } /* film: the video editor, in place of everything below the two rows of buttons. away: the pattern is not in view */ bool onStage() const { return film != nullptr && p.song().stage; } /* the keys play notes while the pictures are in view */ void opened (const juce::File&); void askForCode(); bool noteKey (int code); bool tabDown = false, tabUsed = false, tabBack = false; void goTo (int digit); void nameTabs();
+    void videoPressed(); juce::TextEditor chain; enum Tab { tChannel, tSound, tEffects, tFiles, tLfo }; std::array<Btn, 5> tabs { Btn { "Channel" }, Btn { "Sound" }, Btn { "Effects" }, Btn { "Files" }, Btn { "LFO" } }; int tab = tSound; bool coding = false, mixing = false; void showMixer (bool); std::unique_ptr<juce::Component> film; int drawnBy = -1; void playPause (bool fromCursor); bool away() const { return coding || film != nullptr; } /* film: the video editor, in place of everything below the two rows of buttons. away: the pattern is not in view */ bool onStage() const { return film != nullptr && p.song().stage; } /* the keys play notes while the pictures are in view */ void opened (const juce::File&); void askForCode(); bool noteKey (int code); bool tabDown = false, tabUsed = false, tabBack = false; void goTo (int digit); void nameTabs();
     int tickCount = 0; std::array<juce::int64, 5> songSeen {}; juce::String saidLast;
     PatternView view; SamplerView sampler; RackView rack; BrowserView browser; LfoView lfo; ChannelView channel; StepView steps; LaneBar lanes; ClipView clips; MixerView mixer; CodeView code; SongBar song; SongClock songClock { p };
     juce::Rectangle<int> meter, panel, logo, status; size_t shownTracks = 0; int panelW = 420; bool sizing = false; std::map<int, int> held; std::unique_ptr<juce::FileChooser> chooser; juce::File current; float cpuShown = 0; int dropsSeen = 0; juce::uint32 dropsAt = 0;
