@@ -3,6 +3,7 @@
 #include "Looper.h"
 #include "NoteFx.h"
 #include "PitchEar.h"
+#include "Stream.h"
 #include <atomic>
 #include <bitset>
 
@@ -101,7 +102,10 @@ struct TrackTap { virtual ~TrackTap() = default; virtual void put (int track, co
 class BlockRack; class PatternRack; struct PatNote;
 class Engine
 {
+    std::shared_ptr<Feeder> feeder = Feeder::get(); // first, so that it is there until the last voice has gone
 public:
+    int gapsFromDisk() const { return diskGaps.load(); } std::atomic<int> diskGaps { 0 }; // how often a sound was not there in time
+    bool offline = false; // an export: it waits for the disk
     Engine(); ~Engine();
     void prepare (double rate, int block);
     void setShelf (PluginShelf* s) { shelf = s; }  // message thread; before setSong
@@ -186,7 +190,7 @@ private:
         InstPtr inst; const SampleData* data = nullptr; int pad = -1, slot = -1; // data is owned by inst; pad, slot: which pad of which rack
         float attack = 0, decay = 0, sustain = 1, release = 0; int loop = loopOff; bool oneShot = true;
         double pos = 0, inc = 1, start = 0, end = 0, ls = 0, le = 0;
-        float gain = 1, env = 0, fade = 1, left = 1, right = 1; const Zone* zone = nullptr; int wait = 0, hold = 0; /* zone: of a SoundFont, owned by inst, with its own envelope. wait, hold: samples before it begins, and at the top */ const ColMod* mod = nullptr; float was = 1; // was: the level its commands gave it a moment ago
+        float gain = 1, env = 0, fade = 1, left = 1, right = 1; const Zone* zone = nullptr; int wait = 0, hold = 0; bool plain = false, streamed = false; float have = 1; StreamWay way; StreamHold tap; /* plain: a sampler instrument from disk. streamed: pos counts what was heard, way says where that is in the sample, tap reads it */ /* zone: of a SoundFont, owned by inst, with its own envelope. wait, hold: samples before it begins, and at the top */ const ColMod* mod = nullptr; float was = 1; // was: the level its commands gave it a moment ago
         juce::int64 age = 0; Shape shape;
         int from = -1; bool points = false, moved = false, entered = false; double ghost = 0; int ghostLeft = 0, ghostLen = 1, ghostDir = 1; // from: its instrument. points: its start, end and loop can be moved while it sounds; moved: they have been. entered: it has reached its loop. ghost: what it leaves behind when it jumps, fading
     };
@@ -232,7 +236,7 @@ private:
     void collect (int t, const PatternTrack&, int len, double scanEnd, double linc, int n);
     struct HeldNote { int id = 0, note = 0, lane = 0, track = 0, inst = -1; double left = -1, lines = 0; int pattern = 0, line = -1, delay = 0; }; std::array<HeldNote, 256> heldNotes; int numHeld = 0; std::array<long, kTracks> wiped {}; long takeTurn = 0; void playPatterns (int n, double endsAt), beginPatternTake(), endPatternTake(); bool ownTape (int t) const { return tapesPattern (t) || song->tracks[(size_t) t].recordOwnOutput || song->tracks[(size_t) t].recordCode; }
     void addEvent (int t, Event); void begin (Voice&, const InstPtr&, const SampleData&, const Event&, double startParam);
-    void fire (TrackState&, const Event&, float startParam); void fireFont (TrackState&, const Event&, int inst, const InstPtr&, float startParam); std::array<std::array<juce::uint16, 128>, kMaxInst> fontTurns {}; /* by instrument and key: whose turn it is */
+    void fire (TrackState&, const Event&, float startParam); void attach (Voice&); int gather (Voice&, juce::int64 from, int n, float* l, float* r); void fireFont (TrackState&, const Event&, int inst, const InstPtr&, float startParam); std::array<std::array<juce::uint16, 128>, kMaxInst> fontTurns {}; /* by instrument and key: whose turn it is */
     void renderVoice (Voice&, float* l, float* r, int n, double pitch); void playVoice (Voice&, float* l, float* r, int n, double pitch); // the second one: with what the commands do
     void fireSynth (TrackState&, const Event&, int inst);
     void renderSynths (int t, const PatternTrack&, const juce::AudioBuffer<float>& in, int inPos, float* l, float* r, int n, double line, double linc, float bend);

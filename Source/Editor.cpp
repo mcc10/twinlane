@@ -1051,7 +1051,7 @@ SamplerView::SamplerView (Processor& pr, std::function<void (int)> automate) : p
     addChildComponent (keys); keys.onSize = [this] { if (! sizing) { sizing = true; resized(); sizing = false; } }; for (auto* b : { &swapB, &hearB }) addAndMakeVisible (b); swapB.setTooltip ("Puts something else in this slot: a sample, a synth, a drum rack, a VST or a copy of another instrument. The notes stay and play the new one. You can also drop a file on the name in the list"); swapB.onClick = [this] { newMenu (true); }; hearB.setTooltip ("On: an instrument plays a note when you click it. Off: a click only selects it"); hearB.setToggleState (hears(), juce::dontSendNotification); hearB.onClick = [this] { const bool on = ! hears(); settings().setValue ("hearClick", on); hearB.setToggleState (on, juce::dontSendNotification); };
     newB.onClick = [this] { newMenu(); }; addAndMakeVisible (boardsB); boardsB.setTooltip ("Choose what your MPD, MPK or other controllers play"); boardsB.onClick = [this] { controllersMenu (p, boardsB); };
     for (auto* b : { &loadB, &sliceB, &loopB, &revB, &oneB }) addAndMakeVisible (b); addChildComponent (waveB); waveB.setTooltip ("Edit this sample: trim, cut, fade, loop and more"); waveB.onClick = [this] { editSample (p); }; addChildComponent (lfoB); lfoB.setTooltip ("Move the start, the end or the loop with an LFO. Alt+click a marker for its automation"); lfoB.onClick = [this] { lfoPointsMenu (p, p.ui.inst, -1, &lfoB); };
-    addAndMakeVisible (root); addChildComponent (fontB); fontB.onClick = [this] { const auto* i = inst(); if (! i || ! i->font) return; if (i->font->missing) findFont(); else openFont (juce::File (i->font->file), p.ui.inst); };
+    addAndMakeVisible (root); addAndMakeVisible (diskB); diskB.setTooltip ("On: the sound stays in its file and is read while it plays, so it can be hours long and the song stays small. Slices, the wave editor and LFOs on its start and end need it in memory"); diskB.onClick = [this] { switchDisk(); }; addChildComponent (fontB); fontB.onClick = [this] { const auto* i = inst(); if (! i || ! i->font) return; if (i->font->missing) findFont(); else openFont (juce::File (i->font->file), p.ui.inst); };
     loadB.onClick = [this] { load(); }; sliceB.onClick = [this] { sliceMenu(); };
     loopB.onClick = [this] { p.editInstrument (p.ui.inst, [] (Instrument& i) { i.loop = (i.loop + 1) % 3; }); };
     revB.onClick = [this] { p.editInstrument (p.ui.inst, [] (Instrument& i) { i.reverse = ! i.reverse; }); };
@@ -1091,10 +1091,14 @@ void controllersMenu (Processor& p, juce::Component& at)
     if (there > 1) { juce::StringArray all; for (int i = 0; i < there; ++i) all.add (names[i]); m.addSeparator(); m.addSubMenu (there == 2 ? "Both at once" : "All of them at once", choices (all, nullptr, true)); }
     m.showMenuAsync (PopupMenu::Options().withTargetComponent (at));
 }
+static InstPtr soundIn (const juce::File& f) // too long for memory: it stays on the disk
+{
+    if (auto s = loadAudioFile (f)) return makeInstrument (s); auto i = std::make_shared<Instrument>(); i->name = f.getFileNameWithoutExtension(); String wrong; return toDisk (*i, f, wrong) ? i : nullptr;
+}
 void SamplerView::replaceFile()
 {
     const int slot = p.ui.inst; chooser = std::make_unique<juce::FileChooser> ("Replace with a sample", juce::File(), audioWildcard() + ";" + kFonts);
-    chooser->launchAsync (juce::FileBrowserComponent::openMode | juce::FileBrowserComponent::canSelectFiles, [this, slot] (const juce::FileChooser& c) { const auto f = c.getResult(); if (f == juce::File()) return; if (isFont (f.getFullPathName())) return openFont (f, slot); if (auto s = loadAudioFile (f)) p.replaceInstrument (slot, makeInstrument (s)); else tell ("Could not load", f.getFileName()); });
+    chooser->launchAsync (juce::FileBrowserComponent::openMode | juce::FileBrowserComponent::canSelectFiles, [this, slot] (const juce::FileChooser& c) { const auto f = c.getResult(); if (f == juce::File()) return; if (isFont (f.getFullPathName())) return openFont (f, slot); if (auto i = soundIn (f)) p.replaceInstrument (slot, i); else tell ("Could not load", f.getFileName()); });
 }
 // An instrument in an empty slot, or in place of the one that is selected.
 void SamplerView::newMenu (bool replace)
@@ -1106,7 +1110,7 @@ void SamplerView::newMenu (bool replace)
     f->soundsFrom (juce::File (settings().getValue ("browserFolder")), [this, slot, replace] (juce::File x) { if (isFont (x.getFullPathName())) { juce::MessageManager::callAsync ([me = juce::Component::SafePointer<SamplerView> (this), x, slot] { juce::MessageManager::callAsync ([me, x, slot] { if (me) me->openFont (x, slot); }); }); return; } /* after this list has closed */ if (auto s = loadAudioFile (x)) { if (replace) p.replaceInstrument (slot, makeInstrument (s)); else loadInto (slot, s); } else tell ("Could not load", x.getFileName()); }); showFinder (std::move (f));
 }
 void SamplerView::showFinder (std::unique_ptr<InstFinder> f) { auto* q = f.get(); finder = std::move (f); addAndMakeVisible (*finder); resized(); q->begin(); }
-// SoundFonts and SFZ files. With more than one preset, the same list as New: click to hear one, Enter to keep it.
+, the same list as New: click to hear one, Enter to keep it.
 void SamplerView::openFont (const juce::File& f, int slot)
 {
     if (slot < 0) slot = p.emptySlot (p.ui.inst); if (slot < 0) return tell ("No empty slot", "Remove an instrument first."); String wrong; const auto all = fontPresets (f, wrong); if (all.empty()) return tell ("Could not load " + f.getFileName(), wrong + ".");
@@ -1133,9 +1137,14 @@ void SamplerView::fontFile (int slot)
     chooser = std::make_unique<juce::FileChooser> ("Open a SoundFont or an SFZ file", juce::File (settings().getValue ("fontFolder")), kFonts);
     chooser->launchAsync (juce::FileBrowserComponent::openMode | juce::FileBrowserComponent::canSelectFiles, [this, slot] (const juce::FileChooser& c) { const auto f = c.getResult(); if (! f.existsAsFile()) return; settings().setValue ("fontFolder", f.getParentDirectory().getFullPathName()); openFont (f, slot); });
 }
+void SamplerView::switchDisk()
+{
+    const auto* i = inst(); if (! i) return tell ("From disk", "Load a sound into this slot first."); auto n = *i; String wrong; if (! n.font && ! n.slices.empty()) return tell ("From disk", "This sample is sliced, and slices need it in memory. Take the slices away first."); if (! n.font && ! n.sample) return;
+    juce::MouseCursor::showWaitCursor(); const bool ok = n.font ? toMemory (n, wrong) : toDisk (n, {}, wrong); juce::MouseCursor::hideWaitCursor(); if (! ok) return tell (n.font ? "Could not take it into memory" : "Could not play it from disk", wrong + "."); p.editInstrument (p.ui.inst, [&] (Instrument& x) { x.sample = n.sample; x.zones = n.zones; x.font = n.font; });
+}
 void SamplerView::findFont() // others that are gone and lie in the same folder are found with it
 {
-    const auto* i = inst(); if (! i || ! i->font) return; const auto from = i->font->file; chooser = std::make_unique<juce::FileChooser> ("Where is " + fileNameOf (from) + "?", juce::File (settings().getValue ("fontFolder")), kFonts);
+    const auto* i = inst(); if (! i || ! i->font) return; const auto from = i->font->file; chooser = std::make_unique<juce::FileChooser> ("Where is " + fileNameOf (from) + "?", juce::File (settings().getValue ("fontFolder")), i->font->onDisk() ? "*.wav;*.aif;*.aiff;*.flac;*.ogg" : kFonts);
     chooser->launchAsync (juce::FileBrowserComponent::openMode | juce::FileBrowserComponent::canSelectFiles, [this, from] (const juce::FileChooser& c)
     {
         const auto f = c.getResult(); if (! f.existsAsFile()) return; settings().setValue ("fontFolder", f.getParentDirectory().getFullPathName()); int left = 0; p.edit ([&] (Song& s) { left = mendFonts (s, f.getParentDirectory(), from, f); });
@@ -1192,14 +1201,14 @@ void SamplerView::loadInto (int slot, SamplePtr s)
 const Instrument* SamplerView::inst() const { const auto& v = p.song().instruments; return p.ui.inst < (int) v.size() ? v[(size_t) p.ui.inst].get() : nullptr; }
 void SamplerView::refresh()
 {
-    const auto* i = inst(); const bool isSynth = i != nullptr && i->synth, isRack = i != nullptr && i->rack, isLib = i != nullptr && i->lib, isPlug = i != nullptr && i->plugin, own = isSynth || isRack || isLib || isPlug, isPiano = i != nullptr && i->zones, on = i != nullptr && ! own, recording = recOpen || (p.rec.state != Processor::recIdle && p.rec.goTo != Processor::toPanel);
+    const auto* i = inst(); const bool isSynth = i != nullptr && i->synth, isRack = i != nullptr && i->rack, isLib = i != nullptr && i->lib, isPlug = i != nullptr && i->plugin, own = isSynth || isRack || isLib || isPlug, isDisk = i != nullptr && i->font && i->font->onDisk() && ! i->font->missing, isPiano = i != nullptr && i->zones && ! isDisk, on = i != nullptr && ! own, recording = recOpen || (p.rec.state != Processor::recIdle && p.rec.goTo != Processor::toPanel);
     if (p.ui.inst != shownSlot) { shownSlot = p.ui.inst; const int room = std::max (1, list.getHeight() / 20); if (shownSlot < top) showSlots (shownSlot); else if (shownSlot >= top + room) showSlots (shownSlot - room + 1); }
     { const bool was = keys.isVisible(); keys.hidden = recording; keys.refresh(); if (was != keys.isVisible()) resized(); } recorder.setVisible (recOpen); if (recOpen) recorder.refresh(); for (auto* b : { &fromB, &toB, &waitB, &inB }) b->setVisible (false);
     fromB.setButtonText (p.engine.captureSource == Engine::fromInput ? "From input" : "From Twinlane"); toB.setButtonText (p.rec.to == Processor::toLane ? "To twinlane" : "To slot"); waitB.setToggleState (p.rec.wait, juce::dontSendNotification); inB.setButtonText (p.inputMode == 0 ? "In 1+2" : "In " + String (p.inputMode.load()));
-    boardsB.setVisible (! (i != nullptr && i->fromRack >= 0)); { int n = 0; for (auto& b : p.song().boards) n += b.inst == p.ui.inst; boardsB.setToggleState (n > 0, juce::dontSendNotification); } synth.setVisible (isSynth && ! recording); pads.setVisible (isRack && ! recording); library.setVisible (isLib && ! recording); plugin.setVisible (isPlug && ! recording); if (isRack) pads.refresh(); { const bool sliced = on && ! isPiano && i->sample != nullptr && ! i->slices.empty() && ! recording; if (sliced != sense.isVisible()) { sense.setVisible (sliced); toGridB.setVisible (sliced); resized(); } if (sliced) { sense.name = String ((int) i->slices.size()) + " slices, sensitivity"; sense.repaint(); } } files.setVisible (isRack && ! recording && pads.filesOpen); backB.setVisible (i != nullptr && i->fromRack >= 0 && i->fromRack < (int) p.song().instruments.size() && p.song().instruments[(size_t) i->fromRack] && p.song().instruments[(size_t) i->fromRack]->rack); for (auto* c : std::initializer_list<juce::Component*> { &sliceB, &loopB, &revB, &oneB, &root }) c->setVisible (! own && ! isPiano && ! recording); for (auto& k : knobs) k.setVisible (on && ! recording);
+    boardsB.setVisible (! (i != nullptr && i->fromRack >= 0)); { int n = 0; for (auto& b : p.song().boards) n += b.inst == p.ui.inst; boardsB.setToggleState (n > 0, juce::dontSendNotification); } synth.setVisible (isSynth && ! recording); pads.setVisible (isRack && ! recording); library.setVisible (isLib && ! recording); plugin.setVisible (isPlug && ! recording); if (isRack) pads.refresh(); { const bool sliced = on && ! isPiano && i->sample != nullptr && ! i->slices.empty() && ! recording; if (sliced != sense.isVisible()) { sense.setVisible (sliced); toGridB.setVisible (sliced); resized(); } if (sliced) { sense.name = String ((int) i->slices.size()) + " slices, sensitivity"; sense.repaint(); } } files.setVisible (isRack && ! recording && pads.filesOpen); backB.setVisible (i != nullptr && i->fromRack >= 0 && i->fromRack < (int) p.song().instruments.size() && p.song().instruments[(size_t) i->fromRack] && p.song().instruments[(size_t) i->fromRack]->rack); for (auto* c : std::initializer_list<juce::Component*> { &sliceB, &loopB, &revB, &oneB, &root, &diskB }) c->setVisible (! own && ! isPiano && ! recording); for (auto& k : knobs) k.setVisible (on && ! recording);
     { const bool font = isPiano && i->font && ! recording; if (font) { knobs[3].setVisible (false); knobs[4].setVisible (false); fontB.setButtonText (i->font->missing ? "Find the file..." : i->font->bank < 0 ? "Load it again, or another way of playing" : "Another preset..."); } if (font != fontB.isVisible()) { fontB.setVisible (font); resized(); } } // each of its zones has a decay and a sustain of its own
     tick();
-    for (auto* b : { &sliceB, &loopB, &revB, &oneB }) b->setEnabled (on); waveB.setVisible (on && ! isPiano && i->sample != nullptr && ! recording); lfoB.setVisible (waveB.isVisible()); { bool any = false; for (int k = 0; k < (int) p.song().lfos.size(); ++k) for (int w = 0; w < 4; ++w) for (auto& x : p.song().lfos[(size_t) k].to) any |= x.key == pointKey (p.ui.inst, w); lfoB.setToggleState (on && any, juce::dontSendNotification); }
+    for (auto* b : { &sliceB, &loopB, &revB, &oneB }) b->setEnabled (on); sliceB.setEnabled (on && ! isDisk); diskB.setToggleState (isDisk, juce::dontSendNotification); waveB.setVisible (on && ! isPiano && i->sample != nullptr && ! recording); lfoB.setVisible (waveB.isVisible()); { bool any = false; for (int k = 0; k < (int) p.song().lfos.size(); ++k) for (int w = 0; w < 4; ++w) for (auto& x : p.song().lfos[(size_t) k].to) any |= x.key == pointKey (p.ui.inst, w); lfoB.setToggleState (on && any, juce::dontSendNotification); }
     if (on)
     {
         loopB.setButtonText (i->loop == loopOff ? "Loop off" : i->loop == loopForward ? "Loop" : "Ping-pong"); loopB.setToggleState (i->loop != loopOff, juce::dontSendNotification);
@@ -1215,7 +1224,7 @@ void SamplerView::resized()
     auto r = getLocalBounds().reduced (8, 6); list = r.removeFromTop (juce::jlimit (pads.filesOpen && pads.isVisible() ? 60 : 104, 204, pads.filesOpen && pads.isVisible() ? 60 : r.getHeight() / 5) / 20 * 20); slotBar.setBounds (list.removeFromRight (12)); slotBar.setRangeLimits (0, kMaxInst); showSlots (top); r.removeFromTop (6);
     auto a = r.removeFromTop (25); loadB.setBounds (a.removeFromLeft (54)); a.removeFromLeft (3); newB.setBounds (a.removeFromLeft (44)); a.removeFromLeft (3); swapB.setBounds (a.removeFromLeft (62)); a.removeFromLeft (3); { const bool narrow = a.getWidth() < 224; auto q = a; if (narrow) { r.removeFromTop (4); q = r.removeFromTop (25); } else q.removeFromRight (83); hearB.setBounds (q.removeFromLeft (44)); q.removeFromLeft (3); boardsB.setBounds (q.removeFromLeft (std::min (110, q.getWidth()))); backB.setBounds (boardsB.getBounds()); } r.removeFromTop (4);
     recB.setBounds (a.removeFromRight (80)); if (keys.isVisible()) { const int h = keys.wants(); keys.setBounds (r.removeFromTop (h)); } r.removeFromTop (6); area = r; recorder.setBounds (r); synth.setBounds (r); { auto q = r; if (pads.filesOpen) files.setBounds (q.removeFromBottom (juce::jlimit (170, 420, q.getHeight() - 372))); pads.setBounds (q); } library.setBounds (r); plugin.setBounds (library.getBounds()); wave = r.removeFromTop (juce::jlimit (90, 220, r.getHeight() / 3)); waveB.setBounds (wave.withTrimmedTop (wave.getHeight() - 24).removeFromRight (46).withTrimmedRight (4).withTrimmedBottom (3)); lfoB.setBounds (waveB.getBounds().withX (waveB.getX() - 162).withWidth (158)); r.removeFromTop (6);
-    auto c = r.removeFromTop (26); fontB.setBounds (c); const int w5 = (c.getWidth() - 12) / 5; for (juce::Component* x : { (juce::Component*) &sliceB, (juce::Component*) &loopB, (juce::Component*) &revB, (juce::Component*) &oneB, (juce::Component*) &root }) { x->setBounds (c.removeFromLeft (w5)); c.removeFromLeft (3); }
+    auto c = r.removeFromTop (26); fontB.setBounds (c); const int w5 = (c.getWidth() - 15) / 6; for (juce::Component* x : { (juce::Component*) &sliceB, (juce::Component*) &loopB, (juce::Component*) &revB, (juce::Component*) &oneB, (juce::Component*) &diskB, (juce::Component*) &root }) { x->setBounds (c.removeFromLeft (w5)); c.removeFromLeft (3); }
     if (sense.isVisible()) { r.removeFromTop (6); auto q = r.removeFromTop (kRow).withTrimmedBottom (2); toGridB.setBounds (q.removeFromRight (104)); q.removeFromRight (4); sense.setBounds (q); }
     r.removeFromTop (6); for (size_t k = 0; k < knobs.size(); ++k) if (! fontB.isVisible() || (k != 3 && k != 4)) knobs[k].setBounds (r.removeFromTop (kRow).withTrimmedBottom (2));
 }
@@ -1256,7 +1265,7 @@ void SamplerView::paint (juce::Graphics& g)
     if (i && i->font)
     {
         const auto& x = *i->font; auto a = wave.reduced (14, 12); g.setColour (col::text); g.setFont (sans (16, true)); g.drawText (x.preset.isNotEmpty() ? x.preset : i->name, a.removeFromTop (22), juce::Justification::centredLeft); const bool bad = i->zones->empty(); g.setColour (bad ? col::rec : col::dim); g.setFont (sans (13));
-        g.drawFittedText (fileNameOf (x.file) + (x.bank >= 0 ? ", bank " + String (x.bank) + ", preset " + String (x.program) : String()) + "\n" + (x.missing ? x.says + ", so this is silent: " + x.file : x.says) + (bad ? String() : "\nThe song keeps where the file is, not its sounds"), a, juce::Justification::topLeft, 5); return;
+        g.drawFittedText (fileNameOf (x.file) + (x.bank >= 0 ? ", bank " + String (x.bank) + ", preset " + String (x.program) : String()) + "\n" + (x.missing ? x.says + ", so this is silent: " + x.file : x.says) + (x.onDisk() && ! bad ? "\nRead from disk while it plays" : String()) + (bad ? String() : "\nThe song keeps where the file is, not its sounds"), a, juce::Justification::topLeft, 5); return;
     }
     if (i && i->zones) { g.setColour (col::text); g.setFont (sans (16, true)); auto a = wave.reduced (14, 12); g.drawText ("Piano", a.removeFromTop (22), juce::Justification::centredLeft); g.setColour (col::dim); g.setFont (sans (13)); g.drawFittedText ("Yamaha C5 grand. Plays from any keyboard on the selected track; play softer for a darker tone, and the sustain pedal works. Samples: Salamander Grand by Alexander Holm, CC BY 3.0.", a, juce::Justification::topLeft, 5); return; }
     if (! i || ! i->sample) { g.setColour (col::dim); g.setFont (sans (14)); g.drawText ("Empty slot. Load or drop a sample, record one, or add a synth", wave, juce::Justification::centred); return; }
@@ -1401,7 +1410,7 @@ void SamplerView::filesDropped (const juce::StringArray& given, int x, int y)
     if (fs.size() == 1) // onto a slot, or onto the waveform to replace what is there
         if (const int slot = list.contains (x, y) ? top + (y - list.getY()) / 20 : wave.contains (x, y) && ! (inst() && (inst()->synth || inst()->lib || inst()->plugin || inst()->rack)) ? p.ui.inst : -1; slot >= 0 && slot < kMaxInst)
         {
-            if (auto s = loadAudioFile (juce::File (fs[0]))) p.replaceInstrument (slot, makeInstrument (s)); else tell ("Could not load", juce::File (fs[0]).getFileName());
+            if (auto i = soundIn (juce::File (fs[0]))) p.replaceInstrument (slot, i); else tell ("Could not load", juce::File (fs[0]).getFileName());
             return;
         }
     for (auto& f : fs) if (auto s = loadAudioFile (juce::File (f))) p.addInstrument (makeInstrument (s));
@@ -1414,7 +1423,7 @@ void SamplerView::load()
         bool first = true;
         for (auto& f : c.getResults())
         {
-            if (isFont (f.getFullPathName())) { openFont (f, -1); continue; } auto s = loadAudioFile (f); if (! s) { tell ("Could not load", f.getFileName()); continue; }
+            if (isFont (f.getFullPathName())) { openFont (f, -1); continue; } auto s = loadAudioFile (f); if (! s) { if (const auto i = soundIn (f); i && p.emptySlot (p.ui.inst) >= 0) p.replaceInstrument (p.emptySlot (p.ui.inst), i); else tell ("Could not load", f.getFileName()); continue; }
             if (std::exchange (first, false)) loadBeside (s); // each in an empty slot; Replace beside it is for the selected one
             else p.addInstrument (makeInstrument (s));
         }
@@ -1622,6 +1631,7 @@ Editor::Editor (Processor& pr) : AudioProcessorEditor (pr), p (pr), view (pr), s
     p.addChangeListener (this); p.selectTrack (p.ui.track); p.selectInstrument (p.ui.inst);
     setWantsKeyboardFocus (true); setResizable (true, true); setResizeLimits (1100, 640, 3840, 2160);
     { auto area = juce::Rectangle<int> (1400, 900); if (auto* d = juce::Desktop::getInstance().getDisplays().getPrimaryDisplay()) area = d->userArea; setSize (std::min (1440, area.getWidth() - 40), std::min (900, area.getHeight() - 70)); }
+    addAndMakeVisible (songClock); songClock.onWidth = [this] { resized(); };
     refresh(); startTimerHz (30); if (std::exchange (p.crashed, false)) juce::MessageManager::callAsync ([] { tell ("Twinlane closed unexpectedly last time", "Your song was kept. Open it with File > Open recovered song."); });
     juce::MessageManager::callAsync ([s = SafePointer<Editor> (this)] { if (s) { s->p.configureStandalone(); if (auto* w = s->findParentComponentOfClass<juce::DocumentWindow>(); w && s->p.wrapperType == juce::AudioProcessor::wrapperType_Standalone) if (const juce::File f (s->p.songFile); s->p.songFile.isNotEmpty() && f.existsAsFile()) s->current = f; s->titleButtons(); s->nameWindow(); if (s->isShowing()) s->grabKeyboardFocus(); } });
 }
@@ -1648,7 +1658,7 @@ void Editor::resized()
     put (a, file, 44); put (a, windows, 72); a.removeFromLeft (8); put (a, startB, 62); put (a, playB, 58); put (a, mode, 66); put (a, recB, 80); put (a, step, 86); a.removeFromLeft (8); put (a, bpm, 92); put (a, lpb, 102); put (a, quant, 74); put (a, chordB, 52); put (a, follow, 58); put (a, click, 48); put (a, undoB, 50); a.removeFromLeft (8); put (a, commandsB, 84); meter = a.removeFromRight (std::min (150, std::max (0, a.getWidth() - 130))); logo = a; placeScope();
     put (b, pat, 88); put (b, lines, 82); put (b, addPat, 74); put (b, dupPat, 82); put (b, delPat, 66); b.removeFromLeft (8); codeB.setBounds (b.removeFromRight (56)); b.removeFromRight (4); videoB.setBounds (b.removeFromRight (56)); b.removeFromRight (8); offB.setBounds (b.removeFromRight (92)); b.removeFromRight (4); oct.setBounds (b.removeFromRight (84)); b.removeFromRight (8);
     b.removeFromLeft (38); chain.setBounds (b.removeFromLeft (std::max (90, b.getWidth() / 5))); b.removeFromLeft (6); allPat.setBounds (b.removeFromRight (34)); b.removeFromRight (4); song.setBounds (b.withTop (songTop));
-    status = r.removeFromBottom (20); code.setVisible (coding); for (auto* c : std::initializer_list<juce::Component*> { &view, &steps, &lanes }) c->setVisible (! away() && ! mixing); mixer.setVisible (! away() && mixing); for (auto& t : tabs) t.setVisible (! away()); if (away()) clips.setVisible (false);
+    status = r.removeFromBottom (20); { const int w = songClock.wide(); songClock.setBounds (status.reduced (10, 0).withTrimmedRight (14 + 128 + 12).removeFromRight (w)); } code.setVisible (coding); for (auto* c : std::initializer_list<juce::Component*> { &view, &steps, &lanes }) c->setVisible (! away() && ! mixing); mixer.setVisible (! away() && mixing); for (auto& t : tabs) t.setVisible (! away()); if (away()) clips.setVisible (false);
     channel.setVisible (! away() && tab == tChannel); sampler.setVisible (! away() && tab == tSound); rack.setVisible (! away() && tab == tEffects); browser.setVisible (! away() && tab == tFiles); lfo.setVisible (! away() && tab == tLfo);
     if (film) { film->setBounds (r); panel = {}; return; }
     if (coding) { code.setBounds (r); panel = {}; return; }
@@ -1674,7 +1684,7 @@ void Editor::paint (juce::Graphics& g)
     }
     String s; if (p.linkLfo >= 0) s = "Now click the control that LFO " + String (p.linkLfo + 1) + " should move    Esc stops"; else if (p.learnTrack != -2) s = "Move a MIDI control now"; else if (coding) s = "Ctrl+Enter runs the cell    Ctrl+. stops all code    Esc leaves the editor"; else if (film) s = "Space  play     Del  delete     S  split     Ctrl+D  duplicate     Ctrl+Z  undo     F1  help with video     Ctrl+S  save the song and its video"; else s << (p.ui.master ? String ("Master") : "Track " + String (p.song().posOf (p.ui.track) + 1) + ", step " + String (p.ui.line)) << "     , .  velocity     ; '  chance     - =  advance     [ ]  octave     /  rec     Space  play     Alt+click a setting to automate it";
     if (const int n = p.listening()) s = "Listening for the notes in your guitar" + (n > 1 ? "    " + String (n) + " takes to go" : String ("...")); else if (p.earSays.isNotEmpty() && juce::Time::getMillisecondCounter() - p.earSaid < 8000) s = p.earSays;
-    auto foot = status.reduced (10, 0).withTrimmedRight (14); auto cpu = foot.removeFromRight (128); foot.removeFromRight (10);
+    auto foot = status.reduced (10, 0).withTrimmedRight (14); auto cpu = foot.removeFromRight (128); foot.removeFromRight (songClock.getWidth() + 22);
     { // the CPU meter: past 100% the sound breaks up
         const float use = (float) p.load.getLoadAsPercentage() / 100, v = std::max (use, cpuShown + (use - cpuShown) * 0.08f); cpuShown = v; const auto c = v > 0.85f ? col::rec : v > 0.6f ? col::play : col::audio; const int drops = p.load.getXRunCount(); if (drops != dropsSeen) { dropsSeen = drops; dropsAt = juce::Time::getMillisecondCounter(); }
         g.setFont (sans (12)); g.setColour (v > 0.6f ? c : col::text); g.drawText (dropsAt != 0 && juce::Time::getMillisecondCounter() - dropsAt < 1500 ? String ("CPU too busy") : "CPU " + String (juce::roundToInt (v * 100)) + "%", cpu.removeFromLeft (74), juce::Justification::centredLeft); auto b = cpu.withSizeKeepingCentre (cpu.getWidth(), 8); g.setColour (col::bg); g.fillRect (b); g.setColour (c); g.fillRect (b.withWidth ((int) ((float) b.getWidth() * std::min (1.0f, v))));

@@ -433,7 +433,7 @@ SamplePtr loadAudioFile (const juce::File& f, double maxSeconds)
     auto d = std::make_shared<SampleData>();
     d->audio.setSize (juce::jlimit (1, 2, (int) r->numChannels), (int) len);
     r->read (&d->audio, 0, (int) len, 0, true, true);
-    d->rate = r->sampleRate; d->name = f.getFileNameWithoutExtension(); d->buildPeaks();
+    d->rate = r->sampleRate; d->name = f.getFileNameWithoutExtension(); if (maxSeconds <= 0) d->file = f.getFullPathName(); d->buildPeaks();
     return d;
 }
 

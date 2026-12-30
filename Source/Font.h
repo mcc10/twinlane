@@ -11,6 +11,9 @@ std::vector<FontPreset> fontPresets (const juce::File&, juce::String& wrong);   
 InstPtr loadFont (const juce::File&, int bank, int program, juce::String& wrong);                   // null, and what is wrong. Any thread
 void restoreFont (Instrument&, FontRef);                            // for a song that is opened: when the file is gone the instrument is silent, and says so
 int mendFonts (Song&, const juce::File& folder, const juce::String& from = {}, const juce::File& to = {}); // files that are gone: takes `to` for `from`, and looks in a folder for the rest. Returns how many are still missing
+bool toDisk (Instrument&, const juce::File&, juce::String& wrong);  // a sampler instrument whose sample stays on the disk. With a sample in it, the file is found or written. All its settings stay
+bool toMemory (Instrument&, juce::String& wrong);                   // and back
 juce::StringArray missingFonts (const Song&);                       // their paths, each once
+juce::int64& fontsInMemory();                                       // how many frames an instrument may have before it is played from disk
 juce::String fileNameOf (const juce::String& path);                 // also of a path from another computer
 }

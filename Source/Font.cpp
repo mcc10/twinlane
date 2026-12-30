@@ -1,11 +1,14 @@
 #include "Font.h"
 #include "ProjectIO.h"
+#include "Stream.h"
+#include <thread>
 #include <mutex>
 
 namespace tl
 {
 using juce::String; using juce::File; using juce::int64; using juce::int16; using juce::uint8; using juce::uint16; using juce::uint32;
 
+int64& fontsInMemory() { static int64 n = 64000000; return n; } // 256 MB
 const char* const kFonts = "*.sf2;*.sf3;*.sfz";
 bool isFont (const String& path) { return path.endsWithIgnoreCase (".sf2") || path.endsWithIgnoreCase (".sf3") || path.endsWithIgnoreCase (".sfz"); }
 String fileNameOf (const String& path) { return path.fromLastOccurrenceOf ("/", false, false).fromLastOccurrenceOf ("\\", false, false); }
@@ -29,11 +32,28 @@ void padLoops (std::vector<Zone>& zones)
     std::map<std::tuple<const SampleData*, int, int>, SamplePtr> made; std::vector<SamplePtr> keep;
     for (auto& z : zones)
     {
-        if (z.loop == loopOff || z.loopEnd + 3 <= z.sample->length()) continue; auto& s = made[{ z.sample.get(), z.loopStart, z.loopEnd }];
+        if (z.loop == loopOff || z.sample->stream || z.loopEnd + 3 <= z.sample->length()) continue; auto& s = made[{ z.sample.get(), z.loopStart, z.loopEnd }];
         if (! s) { auto d = std::make_shared<SampleData> (*z.sample); const int size = z.loopEnd - z.loopStart; d->audio.setSize (d->audio.getNumChannels(), z.loopEnd + 4, true, true); for (int c = 0; c < d->audio.getNumChannels(); ++c) for (int i = 0; i < 4; ++i) d->audio.setSample (c, z.loopEnd + i, d->audio.getSample (c, z.loopStart + i % size)); s = d; }
         keep.push_back (z.sample); z.sample = s; // the old one stays until all is done, so that no address is used twice
     }
 }
+
+// The samples of an instrument. First only their sizes are known, which is enough to make the zones; then they are read, whole or only their beginnings.
+struct Samples
+{
+    struct One { std::shared_ptr<SampleData> data; std::shared_ptr<const Stream> from; int need = 0; bool whole = false; }; std::vector<One> all; int64 inMemory = 0, onDisk = 0;
+    SamplePtr add (std::shared_ptr<const Stream> s) { auto d = std::make_shared<SampleData>(); d->rate = s->rate; d->whole = s->frames; all.push_back ({ d, std::move (s) }); return d; }
+    String read (const std::vector<Zone>& zones) // empty, or what is wrong
+    {
+        std::map<const SampleData*, One*> by; for (auto& x : all) by[x.data.get()] = &x; for (auto& z : zones) if (const auto it = by.find (z.sample.get()); it != by.end()) { it->second->need = std::max (it->second->need, z.start); it->second->whole |= z.untilRelease; } // leaving a loop needs all of it at hand
+        std::map<const SampleData*, bool> used; for (auto& z : zones) used[z.sample.get()] = true; std::erase_if (all, [&] (auto& x) { return ! used.count (x.data.get()); });
+        int64 total = inMemory, channels = 0; for (auto& x : all) { total += (int64) x.from->frames * x.from->channels; channels += x.from->channels; } onDisk = total; const int head = total <= fontsInMemory() ? 0 : (int) juce::jlimit<int64> (16384, 65536, fontsInMemory() / std::max<int64> (1, channels)); // at least a third of a second
+        auto size = [head] (const One& x) { const int64 n = (int64) head + x.need; return head == 0 || x.whole || n * 3 / 2 > x.from->frames ? x.from->frames : (int) n; }; for (auto& x : all) inMemory += (int64) size (x) * x.from->channels; if (inMemory > kMostFrames) return "It is too big: even the beginnings of its samples need more than 1.6 GB of memory";
+        std::atomic<size_t> next { 0 }; std::atomic<int> bad { 0 }; auto work = [&] { for (size_t k; (k = next++) < all.size();) try { auto& x = all[k]; if (const auto h = x.from->head (size (x))) { x.data->audio = h->audio; x.data->stream = h->stream; x.data->whole = h->whole; x.data->name = h->name; } else { x.data->audio.setSize (1, 2); x.data->audio.clear(); x.data->whole = 0; bad = std::max (1, bad.load()); } } catch (const std::bad_alloc&) { bad = 2; } };
+        std::vector<std::thread> hands; for (int i = 0; i < 3 && all.size() > 8; ++i) hands.emplace_back (work); work(); for (auto& t : hands) t.join(); return bad == 2 ? "There is not enough memory for it" : bad == 1 && all.size() == 1 ? "Its sample cannot be read" : "";
+    }
+    String says (int count) const { return String (count) + (count == 1 ? " sample, " : " samples, ") + (inMemory == onDisk ? megabytes (inMemory) : megabytes (onDisk) + ", played from disk with " + megabytes (inMemory) + " in memory"); }
+};
 
 // ---------------------------------------------------------------- SF2
 struct Sf2
@@ -89,24 +109,21 @@ struct Sf2
         const auto at = (size_t) i * 46; const auto rate = (double) u32 (shdr, at + 36); const auto root = (int) (uint8) shdr[at + 40];
         return { text (shdr, at), (int64) u32 (shdr, at + 20), (int64) u32 (shdr, at + 24), (int64) u32 (shdr, at + 28), (int64) u32 (shdr, at + 32), rate >= 400 && rate <= 400000 ? rate : 44100.0, root <= 127 ? root : 60, (int) (juce::int8) shdr[at + 41], u16 (shdr, at + 44) };
     }
-    SamplePtr sample (const Header& h, int64& frames)
+    SamplePtr sample (const Header& h, Samples& store)
     {
-        auto d = std::make_shared<SampleData>(); d->rate = h.rate; d->name = h.name; const bool packed = (h.type & 0x10) != 0; const auto n = h.end - h.start; if (h.start < 0 || n < 2 || (h.type & 0x8000) != 0) return nullptr;
+        auto& frames = store.inMemory; auto d = std::make_shared<SampleData>(); d->rate = h.rate; d->name = h.name; const bool packed = (h.type & 0x10) != 0; const auto n = h.end - h.start; if (h.start < 0 || n < 2 || (h.type & 0x8000) != 0) return nullptr;
         if (packed) // SF3: the places count bytes, and each sample is a small Ogg file
         {
             if (h.end > smplSize) return nullptr; juce::MemoryBlock m; in.setPosition (smpl + h.start); in.readIntoMemoryBlock (m, (juce::pointer_sized_int) n); juce::OggVorbisAudioFormat ogg; std::unique_ptr<juce::AudioFormatReader> r (ogg.createReaderFor (new juce::MemoryInputStream (m, false), true));
             if (! r || r->lengthInSamples < 2 || frames + r->lengthInSamples > kMostFrames) return nullptr; d->audio.setSize (1, (int) r->lengthInSamples); r->read (&d->audio, 0, (int) r->lengthInSamples, 0, true, false); frames += r->lengthInSamples; return d;
         }
-        if (h.end * 2 > smplSize || frames + n > kMostFrames) return nullptr; juce::HeapBlock<char> raw (n * 2), low; in.setPosition (smpl + h.start * 2); if (in.read (raw, (int) (n * 2)) != (int) (n * 2)) return nullptr;
-        const bool fine = sm24 >= 0 && h.end <= sm24Size && sm24Size >= smplSize / 2; if (fine) { low.malloc (n); in.setPosition (sm24 + h.start); if (in.read (low, (int) n) != (int) n) return nullptr; }
-        d->audio.setSize (1, (int) n); auto* to = d->audio.getWritePointer (0); for (int64 i = 0; i < n; ++i) { const int x = (int16) juce::ByteOrder::littleEndianShort (raw + i * 2); to[i] = fine ? (float) (x * 256 + (int) (uint8) low[i]) / 8388608.0f : (float) x / 32768.0f; }
-        frames += n; return d;
+        if (h.end * 2 > smplSize || n > 0x7ffffff0) return nullptr; auto s = std::make_shared<Stream>(); s->file = in.getFile(); s->at = smpl + h.start * 2; if (sm24 >= 0 && h.end <= sm24Size && sm24Size >= smplSize / 2) s->low = sm24 + h.start; s->frames = (int) n; s->rate = h.rate; return store.add (std::move (s));
     }
     Loaded load (int bank, int program)
     {
         Loaded out; int which = -1; for (int i = 0; i < presets() && which < 0; ++i) if (u16 (phdr, (size_t) i * 38 + 22) == bank && u16 (phdr, (size_t) i * 38 + 20) == program) which = i;
         if (which < 0) { out.wrong = "It has no preset " + String (program) + " in bank " + String (bank); return out; }
-        auto zones = std::make_shared<std::vector<Zone>>(); std::map<int, SamplePtr> have; int64 frames = 0; int lost = 0; const int samples = (int) (shdr.getSize() / 46) - 1, instruments = (int) (inst.getSize() / 22) - 1;
+        auto zones = std::make_shared<std::vector<Zone>>(); std::map<int, SamplePtr> have; Samples store; int lost = 0; const int samples = (int) (shdr.getSize() / 46) - 1, instruments = (int) (inst.getSize() / 22) - 1;
         bags (pbag, pgen, pmod, u16 (phdr, (size_t) which * 38 + 24), u16 (phdr, (size_t) which * 38 + 62), instrument, [&] (const Gens& p)
         {
             const int k = (uint16) p.v[instrument]; if (k >= instruments) return;
@@ -114,7 +131,7 @@ struct Sf2
             {
                 const int id = (uint16) g.v[sampleId]; if (id >= samples) return; auto range = [&] (int what, int& lo, int& hi) { lo = 0; hi = 127; for (auto* x : { &p, &g }) if (x->on[(size_t) what]) { const auto v = (uint16) x->v[(size_t) what]; lo = std::max (lo, v & 255); hi = std::min (hi, v >> 8); } return lo <= hi; };
                 Zone z; if (! range (keys, z.lo, z.hi) || ! range (vels, z.loVel, z.hiVel)) return; const auto h = header (id);
-                if (! have.count (id)) have[id] = sample (h, frames); z.sample = have[id]; if (! z.sample) { ++lost; return; }
+                if (! have.count (id)) have[id] = sample (h, store); z.sample = have[id]; if (! z.sample) { ++lost; return; }
                 auto val = [&] (int what, int def) { return (g.on[(size_t) what] ? (int) g.v[(size_t) what] : def) + (p.on[(size_t) what] ? (int) p.v[(size_t) what] : 0); }; auto own = [&] (int what, int def) { return g.on[(size_t) what] ? (int) g.v[(size_t) what] : def; };
                 auto seconds = [&] (int what) { const int x = val (what, -12000); return x <= -11900 ? 0.0f : (float) std::exp2 (std::min (8000, x) / 1200.0); };
                 const int root = own (rootKey, -1), key = own (keynum, -1), fixed = own (velocity, -1); z.root = root >= 0 && root <= 127 ? root : h.root; z.perKey = (float) juce::jlimit (0, 1200, val (scale, 100)); z.cents = (float) (val (coarse, 0) * 100 + val (fine, 0) + h.cents);
@@ -127,14 +144,14 @@ struct Sf2
                     if (m.amount == 0 || ! ZoneMod::known (m.from) || (m.scale != 0 && ! ZoneMod::known (m.scale))) continue; const int to = m.to == attenuation ? ZoneMod::loudness : m.to == filter || m.to == sweep ? ZoneMod::brightness : m.to == attack ? ZoneMod::attack : m.to == decay ? ZoneMod::decay : m.to == release ? ZoneMod::release : -1; if (to < 0) continue;
                     z.mods.push_back ({ to, m.from, m.scale, (float) m.amount * (m.to == sweep ? 1 - 0.0005f * (float) juce::jlimit (0, 1000, val (sweepSustain, 0)) : 1.0f) });
                 }
-                z.group = z.offBy = std::max (0, own (exclusive, 0)); const int len = z.sample->length(), mode = own (modes, 0) & 3; const bool packed = (h.type & 0x10) != 0; const int64 from = packed ? 0 : h.start;
+                z.group = z.offBy = std::max (0, own (exclusive, 0)); const int len = z.sample->frames(), mode = own (modes, 0) & 3; const bool packed = (h.type & 0x10) != 0; const int64 from = packed ? 0 : h.start;
                 auto far = [&] (int near, int more) { return (int64) own (near, 0) + (int64) own (more, 0) * 32768; }; z.start = (int) juce::jlimit<int64> (0, len - 2, far (startAt, startFar)); z.end = (int) juce::jlimit<int64> (z.start + 1, len, len + far (endAt, endFar));
                 const auto ls = juce::jlimit<int64> (0, len, h.loopStart - from + far (loopStartAt, loopStartFar)), le = juce::jlimit<int64> (0, z.end, h.loopEnd - from + far (loopEndAt, loopEndFar)); if ((mode == 1 || mode == 3) && le - ls > 1) { z.loop = loopForward; z.loopStart = (int) ls; z.loopEnd = (int) le; z.untilRelease = mode == 3; }
                 zones->push_back (z);
             });
         });
-        if (zones->empty()) { out.wrong = lost > 0 ? (frames > kMostFrames / 2 ? "This preset is too big: it needs more than 1.6 GB" : "Its samples cannot be read") : "This preset is empty"; return out; }
-        padLoops (*zones); int used = 0; for (auto& [i, s] : have) used += s != nullptr; out.about.preset = text (phdr, (size_t) which * 38); out.about.says = String (used) + (used == 1 ? " sample, " : " samples, ") + megabytes (frames); if (lost > 0) out.about.says << ". " << lost << " could not be read"; out.zones = zones; return out;
+        if (zones->empty()) { out.wrong = lost > 0 ? "Its samples cannot be read" : "This preset is empty"; return out; } out.wrong = store.read (*zones); if (out.wrong.isNotEmpty()) return out;
+        padLoops (*zones); int used = 0; for (auto& [i, s] : have) used += s != nullptr; out.about.preset = text (phdr, (size_t) which * 38); out.about.says = store.says (used); if (lost > 0) out.about.says << ". " << lost << " could not be read"; out.zones = zones; return out;
     }
 };
 
@@ -216,10 +233,10 @@ struct Sfz
         if (switches.size() < 2) return { { -1, -1, root.getFileNameWithoutExtension() } };
         std::vector<FontPreset> v; for (auto& [k, label] : switches) v.push_back ({ -1, k, label.isNotEmpty() ? label : "Switched with " + noteName (k).removeCharacters ("-") }); std::stable_partition (v.begin(), v.end(), [&] (auto& x) { return x.program == firstSwitch; }); return v;
     }
-    struct Heard { SamplePtr sample; int loopStart = 0, loopEnd = 0, root = -1; };
-    static Heard hear (const File& f)
+    struct Heard { SamplePtr sample; int channels = 1, loopStart = 0, loopEnd = 0, root = -1; };
+    static Heard hear (const File& f, Samples& store)
     {
-        Heard h; h.sample = loadAudioFile (f); if (! h.sample) return h; juce::AudioFormatManager fm; fm.registerBasicFormats(); if (std::unique_ptr<juce::AudioFormatReader> r { fm.createReaderFor (f) })
+        Heard h; if (auto s = Stream::of (f)) { h.channels = s->channels; h.sample = store.add (std::move (s)); } else { h.sample = loadAudioFile (f); if (! h.sample) return h; h.channels = h.sample->audio.getNumChannels(); store.inMemory += (int64) h.sample->length() * h.channels; } juce::AudioFormatManager fm; fm.registerBasicFormats(); if (std::unique_ptr<juce::AudioFormatReader> r { fm.createReaderFor (f) })
         {
             const auto& m = r->metadataValues; if (m.getValue ("NumSampleLoops", "0").getIntValue() > 0) { h.loopStart = m.getValue ("Loop0Start", "0").getIntValue(); h.loopEnd = m.getValue ("Loop0End", "0").getIntValue() + 1; } if (m.containsKey ("MidiUnityNote")) h.root = m.getValue ("MidiUnityNote", "60").getIntValue();
         }
@@ -228,7 +245,7 @@ struct Sfz
     Loaded load (int program)
     {
         Loaded out; const auto ways = list(); if (ways.size() > 1 && program < 0) program = ways.front().program; if (ways.size() == 1 && switches.size() == 1) program = switches.begin()->first; for (auto& w : ways) if (w.program == program || ways.size() == 1) out.about.preset = w.name;
-        auto zones = std::make_shared<std::vector<Zone>>(); std::map<String, Heard> have; int64 frames = 0; int lost = 0, letGo = 0; String firstLost; bool full = false;
+        auto zones = std::make_shared<std::vector<Zone>>(); std::map<String, Heard> have; Samples store; int lost = 0, letGo = 0; String firstLost;
         for (auto& r : regions)
         {
             Zone z; String sample; float volume = 0, extra = 0, amplitude = 100, pan = 0, tune = 0, semis = 0, hz = 0; int mode = -1, ls = -1, le = -1, end = 0; bool skip = false, low = true, ownRoot = true; int sw = -1; z.release = 0.001f; std::map<int, std::pair<float, float>> asks;
@@ -248,14 +265,14 @@ struct Sfz
             }
             for (auto& [cc, range] : asks) { const auto c = controls.find (cc); const float now = c == controls.end() ? 0.0f : c->second; skip |= now < range.first || now > range.second; } // as the controls stand when it is opened
             if (skip || sample.isEmpty() || sample[0] == '*' || z.hi < z.lo || z.hi < 0 || z.lo > 127 || z.hiVel < z.loVel || z.hiRand <= z.loRand || z.turn < 0 || z.turn >= z.turns || (sw >= 0 && sw != program)) continue;
-            const auto path = (r.folder + sample).replaceCharacter ('\\', '/'); auto& h = have[path]; if (! h.sample && ! h.loopStart) { if (full) continue; h = hear (root.getParentDirectory().getChildFile (path)); if (! h.sample) { h.loopStart = -1; if (++lost == 1) firstLost = path; } else if ((frames += (int64) h.sample->length() * h.sample->audio.getNumChannels()) > kMostFrames) full = true; }
-            if (! h.sample) continue; z.sample = h.sample; const int len = h.sample->length(); if (ownRoot && h.root >= 0) z.root = juce::jlimit (0, 127, h.root); z.start = std::min (z.start, len - 2); z.end = juce::jlimit (z.start + 1, len, end > 0 ? end + 1 : len);
+            const auto path = (r.folder + sample).replaceCharacter ('\\', '/'); auto& h = have[path]; if (! h.sample && ! h.loopStart) { h = hear (root.getParentDirectory().getChildFile (path), store); if (! h.sample) { h.loopStart = -1; if (++lost == 1) firstLost = path; } }
+            if (! h.sample) continue; z.sample = h.sample; const int len = h.sample->frames(); if (ownRoot && h.root >= 0) z.root = juce::jlimit (0, 127, h.root); z.start = std::min (z.start, len - 2); z.end = juce::jlimit (z.start + 1, len, end > 0 ? end + 1 : len);
             if (mode < 0) mode = h.loopEnd > h.loopStart ? 2 : 0; z.oneShot = mode == 1; if (mode >= 2) { z.loopStart = juce::jlimit (0, z.end, ls >= 0 ? ls : h.loopEnd > 0 ? h.loopStart : 0); z.loopEnd = juce::jlimit (0, z.end, le > 0 ? le : h.loopEnd > 0 ? h.loopEnd : z.end); if (z.loopEnd - z.loopStart > 1) { z.loop = loopForward; z.untilRelease = mode == 3; } }
             z.cents = tune + semis * 100; for (float* t : { &z.delay, &z.attack, &z.hold, &z.decay, &z.release }) *t = std::isfinite (*t) ? juce::jlimit (0.0f, 100.0f, *t) : 0.0f; z.decay *= 1.28f; z.release *= 1.28f; // SFZ players count to about 78 dB
-            if (hz > 0 && low) z.cut = cutOf (hz); place (z, decibels (volume + extra) * juce::jlimit (0.0f, 100.0f, amplitude / 100), pan / 100, h.sample->audio.getNumChannels() > 1); zones->push_back (z);
+            if (hz > 0 && low) z.cut = cutOf (hz); place (z, decibels (volume + extra) * juce::jlimit (0.0f, 100.0f, amplitude / 100), pan / 100, h.channels > 1); zones->push_back (z);
         }
-        if (full) { out.wrong = "It is too big: its samples need more than 1.6 GB of memory"; return out; } if (zones->empty()) { out.wrong = lost > 0 ? "Its samples are not there. The first one is " + firstLost : "It has no sounds that a key can play"; return out; }
-        padLoops (*zones); int used = 0; for (auto& [p, h] : have) used += h.sample != nullptr; out.about.says = String (used) + (used == 1 ? " sample, " : " samples, ") + megabytes (frames); if (lost > 0) out.about.says << ". " << lost << " not found, first " << firstLost; if (letGo > 0) out.about.says << ". Sounds for letting go of a key are left out"; out.zones = zones; return out;
+        if (zones->empty()) { out.wrong = lost > 0 ? "Its samples are not there. The first one is " + firstLost : "It has no sounds that a key can play"; return out; } out.wrong = store.read (*zones); if (out.wrong.isNotEmpty()) return out;
+        padLoops (*zones); int used = 0; for (auto& [p, h] : have) used += h.sample != nullptr; out.about.says = store.says (used); if (lost > 0) out.about.says << ". " << lost << " not found, first " << firstLost; if (letGo > 0) out.about.says << ". Sounds for letting go of a key are left out"; out.zones = zones; return out;
     }
 };
 
@@ -263,11 +280,16 @@ bool isSfz (const File& f) { return f.hasFileExtension ("sfz"); }
 // The same preset in two slots, or in the copies that Undo keeps, is in memory once.
 struct Kept { std::weak_ptr<const std::vector<Zone>> zones; FontRef about; };
 std::mutex keptLock; std::map<String, Kept> kept;
+Loaded fromDisk (const File& f) // one sound, for the sampler
+{
+    Loaded l; const auto s = Stream::of (f); const auto h = s ? s->head (65536) : nullptr; if (! h) { l.wrong = "Only WAV, AIFF, FLAC and OGG files can be played from disk"; return l; } Zone z; z.sample = h; l.zones = std::make_shared<const std::vector<Zone>> (1, z); const int sec = (int) (s->frames / s->rate);
+    l.about.says = String (sec / 60) + ":" + String (sec % 60).paddedLeft ('0', 2) + (s->channels > 1 ? ", stereo" : ", mono"); return l;
+}
 Loaded loadZones (const File& f, int bank, int program)
 {
     if (! f.existsAsFile()) { Loaded l; l.wrong = "The file is not there"; return l; }
     const auto key = f.getFullPathName() + "|" + String (bank) + "|" + String (program) + "|" + String (f.getLastModificationTime().toMilliseconds()); { const std::lock_guard l (keptLock); std::erase_if (kept, [] (auto& x) { return x.second.zones.expired(); }); if (const auto it = kept.find (key); it != kept.end()) if (auto z = it->second.zones.lock()) return { z, it->second.about, {} }; }
-    Loaded l; try { if (isSfz (f)) { Sfz s (f); if (s.wrong.isEmpty()) l = s.load (program); else l.wrong = s.wrong; } else { Sf2 s (f); if (s.wrong.isEmpty()) l = s.load (bank, program); else l.wrong = s.wrong; } } catch (const std::bad_alloc&) { l = {}; l.wrong = "There is not enough memory for it"; }
+    Loaded l; try { if (bank == FontRef::kOnDisk) l = fromDisk (f); else if (isSfz (f)) { Sfz s (f); if (s.wrong.isEmpty()) l = s.load (program); else l.wrong = s.wrong; } else { Sf2 s (f); if (s.wrong.isEmpty()) l = s.load (bank, program); else l.wrong = s.wrong; } } catch (const std::bad_alloc&) { l = {}; l.wrong = "There is not enough memory for it"; }
     l.about.file = f.getFullPathName(); l.about.bank = bank; l.about.program = program; if (l.zones) { const std::lock_guard g (keptLock); kept[key] = { l.zones, l.about }; } return l;
 }
 void put (Instrument& i, Loaded l) { i.zones = l.zones ? l.zones : std::make_shared<const std::vector<Zone>>(); i.font = std::make_shared<const FontRef> (std::move (l.about)); }
@@ -285,6 +307,19 @@ void restoreFont (Instrument& i, FontRef r)
 {
     Loaded l; if (File::isAbsolutePath (r.file)) l = loadZones (File (r.file), r.bank, r.program); else l.wrong = "The file is not there";
     if (! l.zones) { r.missing = true; r.says = l.wrong; l.about = r; } put (i, std::move (l));
+}
+bool toDisk (Instrument& i, const File& given, String& wrong)
+{
+    auto f = given; if (i.sample) // the file it came from, if the sample is still the same; or else a new one
+    {
+        const auto& a = i.sample->audio; f = File::isAbsolutePath (i.sample->file) ? File (i.sample->file) : File(); bool same = f.existsAsFile() && Stream::of (f) != nullptr; if (same) { const auto was = loadAudioFile (f); same = was && was->rate == i.sample->rate && was->length() == a.getNumSamples() && was->audio.getNumChannels() == a.getNumChannels(); for (int c = 0; same && c < a.getNumChannels(); ++c) same = std::memcmp (a.getReadPointer (c), was->audio.getReadPointer (c), (size_t) a.getNumSamples() * sizeof (float)) == 0; }
+        if (! same) { const auto dir = File::getSpecialLocation (File::userDocumentsDirectory).getChildFile ("Twinlane").getChildFile ("Samples"); dir.createDirectory(); f = dir.getNonexistentChildFile (File::createLegalFileName (i.name.isEmpty() ? "Sample" : i.name).substring (0, 80), ".wav"); if (! writeWav (f, a, i.sample->rate, 32)) { wrong = "The sample could not be written to " + f.getFullPathName(); return false; } }
+    }
+    auto l = loadZones (f, FontRef::kOnDisk, -1); wrong = l.wrong; if (! l.zones) return false; l.about.preset = i.name; i.sample = nullptr; put (i, std::move (l)); return true;
+}
+bool toMemory (Instrument& i, String& wrong)
+{
+    if (! i.font || ! i.font->onDisk()) return false; const auto s = loadAudioFile (File (i.font->file)); if (! s) { wrong = "It is too long, or its file is gone"; return false; } i.sample = s; i.zones = nullptr; i.font = nullptr; return true;
 }
 juce::StringArray missingFonts (const Song& s) { juce::StringArray a; for (auto& i : s.instruments) if (i && i->font && i->font->missing) a.addIfNotAlreadyThere (i->font->file); return a; }
 int mendFonts (Song& s, const File& folder, const String& from, const File& to)

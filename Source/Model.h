@@ -66,6 +66,7 @@ inline juce::String paramText (int p, float v)
     }
 }
 
+struct Stream; // see Stream.h
 struct SampleData
 {
     juce::AudioBuffer<float> audio;
@@ -73,7 +74,9 @@ struct SampleData
     juce::String name;
     std::vector<std::pair<float, float>> peaks; // min/max per 64 frames, for drawing
 
-    int length() const { return audio.getNumSamples(); }
+    std::shared_ptr<const Stream> stream; int whole = 0; juce::String file; // stream: only the beginning is in memory, of `whole` frames. file: where it was loaded from, if it is unchanged
+
+    int length() const { return audio.getNumSamples(); } int frames() const { return whole > 0 ? whole : length(); }
     void buildPeaks()
     {
         const int n = length(), ch = audio.getNumChannels();
@@ -327,7 +330,7 @@ struct Zone
     int group = 0, offBy = 0; bool offSlowly = false; std::vector<ZoneMod> mods; // a note of a group cuts what sounds and has that number as offBy
 };
 // Where the zones of a SoundFont or SFZ instrument come from. A song keeps this, never the samples.
-struct FontRef { juce::String file, preset; int bank = -1, program = -1; juce::String says; bool missing = false; }; // says: what was loaded, or what is wrong. missing: it could not be loaded
+struct FontRef { juce::String file, preset; int bank = -1, program = -1; juce::String says; bool missing = false; bool onDisk() const { return bank == kOnDisk; } static constexpr int kOnDisk = -2; }; // on disk: a sampler instrument whose sound file is read while it plays // says: what was loaded, or what is wrong. missing: it could not be loaded
 
 // The drum rack: 64 pads in four banks, laid out for an MPD226.
 constexpr int kPads = 64;

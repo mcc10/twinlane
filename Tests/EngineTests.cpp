@@ -1341,7 +1341,7 @@ int main (int argc, char** argv)
         for (int k = 0; k < p->knobCount(); ++k) std::cout << p->knob (k).id << " = " << p->knob (k).value (p->knobValue (k)) << "\n"; juce::AudioBuffer<float> b; const auto h = hear (*p, 4, 48000, juce::String (argv[3]).getIntValue(), &b); std::cout << "peak " << h.peak << " rms " << h.rms << "\n"; juce::File o (argv[4]); o.deleteFile(); juce::WavAudioFormat w; if (auto s = o.createOutputStream()) if (auto* wr = w.createWriterFor (s.release(), 48000, 2, 16, {}, 0)) { wr->writeFromAudioSampleBuffer (b, 0, b.getNumSamples()); delete wr; } return 0;
     }
     if (argc > 2 && juce::String (argv[1]) == "--font") return hearFont (argc, argv);
-    if (argc > 1 && juce::String (argv[1]) == "--fonts") { testFonts(); std::cout << (failures ? "FAILURES" : "All passed") << "\n"; return failures; }
+    if (argc > 1 && juce::String (argv[1]) == "--fonts") { testFonts(); testStreams(); std::cout << (failures ? "FAILURES" : "All passed") << "\n"; return failures; }
     if (argc > 1 && juce::String (argv[1]) == "--tracks") { juce::ScopedJuceInitialiser_GUI gui; testTracks (true); std::cout << (failures ? "FAILURES" : "All passed") << "\n"; return failures; }
     if (argc > 1 && juce::String (argv[1]) == "--plugins") { testPlugins(); return failures; }
     if (argc > 3 && juce::String (argv[1]) == "--probe") return probe (argv[2], argv[3]);
@@ -1899,7 +1899,7 @@ int main (int argc, char** argv)
         Clip n = a; n.startLine = 2; n.length = 2000; pt.overlay (n);
         CHECK (pt.clips.size() == 3 && pt.clips[0].length == 2000 && pt.clips[1].startLine == 4.0 && pt.clips[1].offset == 4000 && pt.clips[1].length == 4000);
     }
-    testFonts();
+    testFonts(); testStreams();
     testPatches (false);
     std::cout << (failures ? "FAILURES: " : "All passed") << (failures ? juce::String (failures) : juce::String()) << "\n";
     return failures;
