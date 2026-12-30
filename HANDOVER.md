@@ -25,6 +25,12 @@ Written 29 December 2026, after version 505. Twinlane is Matt's **Digital Artist
 7. **Leftovers:** WarpBuf, GVerb and PitchTrack for ChucK; channel knobs as shared events; chords from the guitar and rough notes while playing; pictures and movement of video or webcam making sound; Twinlane's picture live to other programs. "Follow this channel" in the video view needs his yes.
 8. **Measure guitar to MIDI** when he sends a WAV with what he played. The live tracking got 12 of 12 made-up plucks, at most 27 ms late. Real guitar and Mercy Suite are not measured. Do not promise a number before that.
 
+## The order now (30 December; this goes over any order named further down)
+
+**507:** 1 lighter drawing. 2 stop all sound. 3 send tracks beside the master. 4 delete automation. 5 the phone's microphone into a slot or pad. 6 clips: MIDI recording, MIDI learn, one Clips view. 7 pitches in Pattern text. 8 standard notation: moving, deleting and undo first, then adding notes and lengths. He wants 7 and 8 in 507 "if you can": if usage runs short, push what is finished and move the rest to 508. Commit after each.
+
+**508:** the video synth in the open eye, then the Pure Data and Csound extensions. After that the older list above (demo, 128 channels, leftovers).
+
 **For 507, asked for on 29 December:** record the phone's microphone straight into an instrument slot or a drum pad. The phone's sound already reaches the video editor (`Video/Source/Phones.cpp`, `SoundTap`, `Link::ears`); the recorder is `RecorderView.cpp` and `Engine::CaptureSource`, which knows the input, the output and code.
 That comes first in 507. Second: **recording a MIDI clip straight from a keyboard** (notes played while a clip plays go into the clip, round after round; see `Processor::recordNote` and `Engine::gather`, which now write to the grid). Third: **writing in standard notation**, described below. All three before any language extensions (his order, 29 December). After them: the Pure Data libraries (ELSE's core and cyclone, 2.7 MB of code in each program on Linux, about 3 MB more to download, 6 to 7 MB with help patches; leave out ELSE's sfz~, sfont~, plaits~, circuit~ and what needs ffmpeg; Zexy was not measured), and the Csound opcodes of github.com/csound-plugins (else, klib, poly, beosc, mverb, chua), compiled in like the others and each checked on Csound 7.
 
