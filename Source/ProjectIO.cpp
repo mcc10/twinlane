@@ -68,7 +68,7 @@ void saveSong (const Song& s, juce::OutputStream& out)
         for (auto& x : l.to) v.appendChild (ValueTree ("To").setProperty ("t", x.track, nullptr).setProperty ("p", x.key, nullptr).setProperty ("a", x.from, nullptr).setProperty ("b", x.to, nullptr).setProperty ("on", x.on, nullptr), nullptr); root.appendChild (v, nullptr);
     }
     for (auto& k : s.launches) root.appendChild (ValueTree ("LAUNCH").setProperty ("key", k.key, nullptr).setProperty ("does", k.does, nullptr).setProperty ("t", k.channel, nullptr).setProperty ("row", k.row, nullptr), nullptr);
-    for (auto& m : s.ccMap) root.appendChild (ValueTree ("CC").setProperty ("cc", m.cc, nullptr).setProperty ("t", m.track, nullptr).setProperty ("p", m.param, nullptr), nullptr);
+    for (auto& m : s.ccMap) root.appendChild (ValueTree ("CC").setProperty ("cc", m.cc, nullptr).setProperty ("t", m.track, nullptr).setProperty ("p", m.param, nullptr).setProperty ("kind", m.kind, nullptr).setProperty ("ch", m.channel, nullptr).setProperty ("turned", m.turned, nullptr).setProperty ("pickup", m.pickup, nullptr).setProperty ("speed", m.speed, nullptr), nullptr);
 
     ValueTree samples ("SAMPLES");
     std::map<const SampleData*, int> ids;
@@ -301,7 +301,7 @@ std::shared_ptr<Song> loadSong (juce::InputStream& in)
             for (auto x : v) l.to.push_back ({ juce::jlimit (0, kTracks - 1, (int) x["t"]), (int) x["p"], juce::jlimit (0.0f, 1.0f, (float) x["a"]), juce::jlimit (0.0f, 1.0f, (float) x["b"]), (bool) x.getProperty ("on", true) }); s->lfos.push_back (std::move (l));
         }
         else if (v.hasType ("LAUNCH")) { const LaunchKey k { juce::jlimit (0, 17 * 256, (int) v["key"]), juce::jlimit (0, LaunchKey::kDoes - 1, (int) v["does"]), juce::jlimit (0, (int) kMaster, (int) v["t"]), juce::jlimit (0, kCodeRows - 1, (int) v["row"]) }; if (s->launches.size() < 256) s->launches.push_back (k); }
-        else if (v.hasType ("CC")) s->ccMap.push_back ({ v["cc"], juce::jlimit (-1, kTracks - 1, (int) v["t"]), (int) v["p"] });
+        else if (v.hasType ("CC")) { CcMap m { juce::jlimit (0, 128, (int) v["cc"]), juce::jlimit (-1, kTracks - 1, (int) v["t"]), (int) v["p"] }; m.kind = juce::jlimit (0, CcMap::kCcKinds - 1, (int) v["kind"]); m.channel = juce::jlimit (0, 16, (int) v["ch"]); m.turned = v["turned"]; m.pickup = v["pickup"]; m.speed = juce::jlimit (0.05f, 20.0f, (float) v.getProperty ("speed", 1.0f)); s->ccMap.push_back (m); }
         else if (v.hasType ("INST"))
         {
             if (! v.hasProperty ("name")) { s->instruments.push_back (nullptr); continue; }

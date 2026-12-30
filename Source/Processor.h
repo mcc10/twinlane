@@ -124,6 +124,7 @@ public:
     std::shared_ptr<int> living = std::make_shared<int> (0); // gone once the program closes, for calls that come later
     int lfoSel = 0, linkLfo = -1;                // the LFO shown, and the one waiting for a control to move
     int newLfo (const juce::String& shape = {}); void addLfoTarget (int lfo, int track, int key); juce::String whereIs (int track, int key) const; // whereIs: the name of the lane or chain a control is on
+    void hearController (const tl::CcEvent&), learnTick(), clearMappings(); tl::CcEvent ccHeard { -1, 0 }; juce::uint32 ccHeardAt = 0, learnedAt = 0; std::vector<tl::CcEvent> learned; std::pair<int, int> learnTo; float learnWas = 0; struct CcState { float place = 0, set = -1, last = -1; int high = -1; bool caught = false; juce::uint32 at = 0; }; std::map<std::array<int, 4>, CcState> ccState;
     int learnTrack = -2, learnParam = 0;         // waiting for a MIDI controller
 
     tl::Engine engine;

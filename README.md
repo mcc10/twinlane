@@ -104,6 +104,14 @@ The same stacks hold clips of notes and of sound. **+ Block > MIDI clip** or **A
 - Recording while the song plays begins on the next beat and ends on a whole number of beats.
 - **Play notes into a clip:** open a clip of notes and press **Record**. Twinlane starts it, and what you play on your keys or pads goes in, round after round, on top of what is there. Press again to stop. One undo takes the whole take back. How long the clip is stays as **Steps** says, and the grid's quantise setting counts here too.
 - **Start clips from your controller:** right-click a clip, a channel's **Stop** or a **Scene**, choose **MIDI learn**, and hit a pad, key or button. Its name then stands there. A pad that is learned no longer plays an instrument. The same menu forgets it. It is saved with the song, and the MIDI channel counts, so both decks of a controller can have their own.
+
+### Knobs, faders and jog wheels
+Right-click any slider, fader or knob and choose **MIDI learn**, then move something on your controller for a second. Turn a wheel both ways. Twinlane works out what it is: a knob or fader, a wheel without an end (three kinds are in use), a fine fader of 14 bits, or a pitch strip. It works with any controller that sends MIDI. DJ decks do too, unless they only talk to their own program.
+
+- With **Rec** on and the song playing, what you turn is recorded as automation: a jog wheel on the cutoff of an acid bass, for example.
+- The MIDI channel counts, so the two decks of a controller can each have their own.
+- **How the controller is read**, in the same menu, is for when the guess was wrong. It also has **Turn it round**, slow and fast for wheels, and **Pick up** for knobs: nothing moves until the knob reaches the setting.
+- **Windows > MIDI mappings** lists everything that is learned, also clips, scenes and Stop all. Move something and its line lights up. The cross removes one. **Clear all mappings...** stands apart and asks first, and Undo brings them back.
 - In the grid, a right-click on a twinlane clip has **Make a clip in the Clips view**.
 
 - **Out**, at the top of each strip, chooses the track its clips play through: they get that track's effect blocks, effects and volume, and keep their own strip's clock. It can be changed while they play.
@@ -457,7 +465,7 @@ A new project starts with every controller on the one you click, and a new drum 
 Open the **Effects** tab. Sound runs from top to bottom.
 
 - **Add effect** puts one at the end. Move it with the arrows on its title, or drag the title. Click the dot to switch it off, the x to remove it. Right-click the title to duplicate it or move it to another chain.
-- Every setting automates and takes MIDI learn: Alt+click it.
+- Every setting automates and takes MIDI learn: right-click it.
 - **Master** holds the effects on everything.
 - Crush lowers the bits and the sample rate, shown in Hz. Its menu has the common rates.
 - Drive, Crush, Cab, Filter, EQ, EQ 10, Compressor, Chop, Chorus, Phaser, Delay, Reverb. Delay, Chop and the Filter's LFO are timed in lines of the track's own clock.
@@ -883,7 +891,7 @@ It is exactly as long as the pattern. Echoes and notes that run over the end are
   - **in+notes**: the same, and the notes of the guitar in it are written in the grid. See below.
 - Each loop is a new audio take, and Undo steps back through takes.
 - A pad that is sent to another track is recorded as audio on that track.
-- Moving any setting while it records writes automation. Alt+click it for its lane, MIDI learn, or to clear it.
+- Moving any setting while it records writes automation. Right-click it for its lane, MIDI learn, or to delete it.
 
 **hear in** lets you hear the input. It is off by default to avoid feedback.
 

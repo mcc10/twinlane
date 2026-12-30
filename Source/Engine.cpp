@@ -472,10 +472,10 @@ void Engine::process (juce::AudioBuffer<float>& out, const juce::AudioBuffer<flo
     }
 
     for (int k = 0; k <= numPlayers; ++k) for (const auto m : k == 0 || players[(size_t) k - 1].midi == nullptr ? midi : *players[(size_t) k - 1].midi)
-        if (m.getMessage().isController())
+        if (m.getMessage().isPitchWheel()) { const auto s = ccFifo.write (1); if (s.blockSize1 > 0) ccBuf[(size_t) s.startIndex1] = { 128, m.getMessage().getPitchWheelValue(), m.getMessage().getChannel() }; } else if (m.getMessage().isController())
         {
             const auto s = ccFifo.write (1);
-            if (s.blockSize1 > 0) ccBuf[(size_t) s.startIndex1] = { m.getMessage().getControllerNumber(), m.getMessage().getControllerValue() };
+            if (s.blockSize1 > 0) ccBuf[(size_t) s.startIndex1] = { m.getMessage().getControllerNumber(), m.getMessage().getControllerValue(), m.getMessage().getChannel() };
             if (code) Signals::all().fire (own.cc[(size_t) (m.getMessage().getControllerNumber() & 127)], 0, (codePos == 0 ? CodeSource::kBlock : codePos) + std::max (0, m.samplePosition), m.getMessage().getControllerValue() / 127.0f, nullptr);
         }
 

@@ -744,23 +744,7 @@ void Processor::timerCallback()
     if (! engine.recording) chordKeys.clear();
     CcEvent c;
     const auto ms = juce::Time::getMillisecondCounter();
-    while (engine.popCc (c))
-    {
-        if (learnTrack != -2)
-        {
-            const CcMap m { c.cc, learnTrack, learnParam }; learnTrack = -2;
-            edit ([&] (Song& s) { std::erase_if (s.ccMap, [&] (auto& x) { return x.cc == m.cc || (x.track == m.track && x.param == m.param); }); s.ccMap.push_back (m); });
-        }
-        for (auto& m : model.ccMap)
-            if (m.cc == c.cc)
-            {
-                const int t = m.track < 0 ? ui.track : m.track;
-                if (! keyInfo (t, m.param).exists) continue;
-                touch (t, m.param, true);
-                touches[{ t, m.param }].ccUntil = ms + 400; // a controller has no "let go", so time out
-                setParam (t, m.param, (float) c.value / 127.0f);
-            }
-    }
+    while (engine.popCc (c)) hearController (c); learnTick();
     for (auto& [who, h] : touches)
             if (const auto [t, p] = who; h.down && h.ccUntil != 0 && ms > h.ccUntil) { h.ccUntil = 0; touch (t, p, false); }
     writeAutomation();

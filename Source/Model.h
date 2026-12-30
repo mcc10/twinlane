@@ -589,7 +589,11 @@ inline int movePadNotes (std::vector<PatternPtr>& patterns, std::array<Track, kT
 
 // A pad, key or button of a controller that starts a clip, stops a channel or starts a scene. key: MIDI channel * 256 + 128 for a note + its number. channel, row: of the clip; for a scene, row alone
 struct LaunchKey { enum { clip, stop, scene, kDoes }; int key = 0, does = clip, channel = 0, row = 0; bool same (const LaunchKey& o) const { return does == o.does && row == o.row && channel == o.channel; } juce::String name() const { return key & 128 ? juce::MidiMessage::getMidiNoteName (key & 127, true, true, 4) : "CC " + juce::String (key & 127); } };
-struct CcMap { int cc, track, param; }; // track -1 = whichever track is selected
+struct CcMap
+{
+    enum { absolute, around64, twos, sign, fine, bend, kCcKinds }; int cc, track, param, kind = absolute, channel = 0; /* 0: any */ bool turned = false, pickup = false; float speed = 1; bool hears (const CcMap& o) const { return cc == o.cc && (channel == 0 || o.channel == 0 || channel == o.channel); } // see Controllers.h
+    juce::String name() const { return (cc == 128 ? juce::String ("Pitch wheel") : "CC " + juce::String (cc)) + (channel > 0 ? ", channel " + juce::String (channel) : juce::String()); }
+}; // track -1 = whichever track is selected
 
 // One controller may show up as several MIDI ports: an MPD226 is "MPD226", "MIDIIN2 (MPD226)" and so on, or "MPD226 Port A". This is the box itself.
 inline juce::String deviceName (const juce::String& port)

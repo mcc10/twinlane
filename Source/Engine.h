@@ -1,4 +1,5 @@
 #pragma once
+#include "Controllers.h"
 #include "Synth.h"
 #include "Looper.h"
 #include "NoteFx.h"
@@ -24,7 +25,6 @@ struct Take
 };
 
 struct NoteEvent { int track, pattern, line, delay, note, vel; bool on, stepInput; int inst = -1; enum Kind { byHand, made, ends, wipe, intoClip /* pattern is then the clip's row */ } kind = byHand; float len = 0; }; // made: by a pattern, len lines long, or 0 until its `ends` says so. wipe: a recording goes over this lane from the top
-struct CcEvent { int cc, value; };
 
 struct HostInfo { bool valid = false, playing = false; double bpm = 120, ppq = 0; };
 
