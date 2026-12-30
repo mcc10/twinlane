@@ -136,7 +136,7 @@ void CodeView::showBlock()
         if (! pane && pd) { pane = std::make_unique<PdPane> (*pd); addChildComponent (*pane); pane->onChange = [this] (const String& n) { auto files = patchFiles (patchText); files[0].text = n; patchText = bundle (files); pd->load (patchText, "block", {}, true); store(); if (p.song().codeOf (ch).runs (row)) p.launchCode (ch, row); }; } if (pane) pane->show (patchFiles (t)[0].text);
     }
     else if (shown != 4) box->loadContent (t);
-    for (auto* c : { (juce::Component*) &scBox, (juce::Component*) &csBox, (juce::Component*) &ckBox }) c->setVisible (c == box && shown < 3); stack->setVisible (shown == 4); for (auto* c : { (juce::Component*) &examples, (juce::Component*) &insts, (juce::Component*) &saveB }) c->setVisible (shown != 4); run.setButtonText (shown == 4 ? "Start" : "Run  (Ctrl+Enter)"); log.setVisible (shown != 4); if (pane) pane->setVisible (shown == 3); if (was != shown) resized(); resized();
+    for (auto* c : { (juce::Component*) &scBox, (juce::Component*) &csBox, (juce::Component*) &ckBox }) c->setVisible (c == box && shown < 3); stack->setVisible (shown == 4); for (auto* c : { (juce::Component*) &examples, (juce::Component*) &insts, (juce::Component*) &saveB, (juce::Component*) &loadB, (juce::Component*) &sampleB, (juce::Component*) &sampleHow }) c->setVisible (shown != 4); run.setButtonText (shown == 4 ? "Start" : "Run  (Ctrl+Enter)"); log.setVisible (shown != 4); if (pane) pane->setVisible (shown == 3); if (was != shown) resized(); resized();
 }
 void CodeView::open (int c, int r)
 {

@@ -91,6 +91,19 @@ Press **Code**, or **code** on any track. Each track is a stack of blocks that y
 - Drag a block to move it, in its own stack or to another channel. Hold Ctrl to copy it. Right-click for more. The x on the chosen block deletes it, and Undo brings it back.
 - An instrument keeps its number wherever it stands. That number starts it from the grid's code column.
 
+### MIDI and audio clips
+
+The same stacks hold clips of notes and of sound. **+ Block > MIDI clip** or **Audio clip** adds one. They start, stop, drag, copy and rename like code clips, a scene starts them too, and a number in the grid's code column starts one from its step. They need no SuperCollider.
+
+- **A MIDI clip** is a piano roll of its own that plays the channel's instruments. **Steps** is its length, 1 to 512, and it goes round by itself: 7 steps against a pattern of 16 is fine. **From the grid** takes the notes of the pattern you see, with their commands. **To the grid** writes them back, once or over the whole pattern.
+- **An audio clip** is a sound on the channel. Drop a file on it, **Load** one, press **Record** to record the input, or take one from the twinlane. It follows the tempo the way that channel's twinlane does. **Fit** stretches it to fill the clip; **Level** and **Pitch** are its own.
+- **Loops / Plays once**: round and round until something else starts, or one time.
+- **Start** begins on the bar chosen beside it. While the song stands still, a clip starts at once.
+- One clip plays per channel, whether code, notes or sound. **While a MIDI clip plays, the notes in that channel's grid rest**; they come back when it stops. The twinlane plays on beside both.
+- Clips are saved with the song, and those that play with it are heard in exported sound files. A MIDI file or sheet music has only what is in the grid, so press **To the grid** first.
+- Recording while the song plays begins on the next beat and ends on a whole number of beats.
+- In the grid, a right-click on a twinlane clip has **Make a clip in the Code page**.
+
 - **Out**, at the top of each strip, chooses the track its clips play through: they get that track's effect blocks, effects and volume, and keep their own strip's clock. It can be changed while they play.
 - **Drag a clip** to another cell to move it, or onto another clip to swap them. Hold Ctrl to copy. Steps in the code lane that play it go along.
 - **A clip** ends in a pattern, `Pbind(...)`, or a sound, `{ SinOsc.ar(220, 0, 0.1) }`. One clip plays per track. It starts on the next bar of that track's own clock, so a track at 3:2 plays its code at 3:2.

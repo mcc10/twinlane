@@ -1,4 +1,4 @@
-﻿TWINLANE MANUAL, version 505
+﻿TWINLANE MANUAL, version 506
 
 
 -   Start here
@@ -25,6 +25,8 @@
     -   Modular synth
     -   Drum rack
     -   Piano
+    -   How long the song is
+    -   SoundFonts and SFZ
     -   Two controllers at once
     -   Sample editor
     -   Slices
@@ -508,9 +510,10 @@ Finding an instrument
 
 New and Replace on the Sound tab open one list of everything that can be an
 instrument: synths, the SuperCollider library and your own synths, Pure Data,
-Csound and ChucK instruments, VSTs, drum racks, the piano, those already in
-the song, and the sounds in the folder of your Files tab. Type part of a name,
-or a kind such as bass or VST; several words narrow it further.
+Csound and ChucK instruments, VSTs, drum racks, the piano, SoundFonts and SFZ
+files, those already in the song, and the sounds in the folder of your Files
+tab. Type part of a name, or a kind such as bass or VST; several words narrow
+it further.
 
 -   Click one to try it. It goes into the slot and plays a note, and the list
     stays open, so you can play it on your keyboard and click the next.
@@ -675,6 +678,87 @@ Piano
 
 Sound > New > Piano. A sampled Yamaha C5 grand for an MPK Mini or any other
 keyboard. It answers to how hard you play and to the sustain pedal.
+
+How long the song is
+
+At the bottom right, beside the CPU meter: how much of the song has played,
+and how long it is. Click it for the time that is left. Right-click it for the
+biggest unit to show, from minutes to years, and for milliseconds. A month
+there is a twelfth of a year of 365.25 days.
+
+SoundFonts and SFZ
+
+A SoundFont (.sf2 or .sf3) is one file with many instruments in it. An SFZ
+(.sfz) is a text file beside a folder of WAV, FLAC or OGG files, usually one
+instrument. Twinlane plays both. None come with it.
+
+-   To open one: Sound > New > SoundFont or SFZ file…, or drop the file on the
+    window or on a slot, or load it from the Files tab.
+-   A file with several presets shows them as a list, by bank and number.
+    Click one to hear it, Enter to keep it. Type to find one. Only the preset
+    you choose is loaded. Bank 128 is the drums.
+-   Another preset… under the name changes it later. Your notes, the channel
+    and the knobs stay.
+-   An SFZ that switches its way of playing with a key, such as long and short
+    notes, shows those as a list too. Each is an instrument of its own here,
+    and the switch keys do nothing.
+-   Gain and Fine act on everything. Attack and Release are added to what the
+    file says.
+-   The song keeps where the file is, not its sounds, so songs stay small. If
+    the file has moved, Twinlane says so when you open the song, and that
+    instrument is silent. Select it and click Find the file…. Others that lie
+    in the same folder are found with it. A file beside the song is found by
+    itself.
+-   Big instruments play from disk. Above 256 MB only the beginning of each
+    sample stays in memory and the rest is read while it plays, so a piano of
+    800 MB takes about 70. An export waits for the disk, so it never has gaps.
+    An SFZ that you open yourself loads in the background.
+
+Long samples: From disk
+
+From disk, under a sampler’s waveform, leaves the sound in its file and reads
+it while it plays. Use it for backing tracks, field recordings and anything
+long; it can be hours. The other knobs and buttons work as before: pitch,
+start and end, loop, ping-pong, reverse, one-shot and the envelope. Press it
+again to take the sound back into memory.
+
+-   It is for WAV, AIFF, FLAC and OGG files. A sound that you recorded or
+    changed in Twinlane is written to Documents/Twinlane/Samples first.
+-   The song keeps where the file is, so keep the file.
+-   Slices, the wave editor and LFOs on the start and end need the sound in
+    memory.
+-   A sound that is too long for memory goes on disk by itself.
+
+Add-ons: more sounds
+
+Windows > Add-ons: more sounds, or New > More instruments. Everything there is
+free and nothing is downloaded until you press Install.
+
+-   General MIDI set: 128 instruments and drum kits. 36 MB, or 208 MB
+    uncompressed.
+-   Orchestra (VSCO 2 Community Edition): 67 instruments. A download of 2.3 GB
+    that takes 0.9 GB on disk.
+-   Instruments of the world (VCSL): 156 instruments, from kalimba to gongs. A
+    download of 4 GB that takes 2.1 GB on disk.
+-   SuperCollider quarks: Bjorklund, miSCellaneous, ddwPatterns,
+    JITLibExtensions, Vowel and MathLib. They need no Git. Restart
+    SuperCollider in Twinlane afterwards.
+
+Installed sounds are in the list under New: click to hear one, Enter to keep
+it. They are unpacked while they download and kept as FLAC, which is the same
+sound in less room. The window can be closed meanwhile. If a download stops,
+press Continue: it downloads again from the start, but does not unpack twice.
+Another folder… puts them on another disk; choose it before you install.
+
+The add-on libraries of Pure Data (ELSE, cyclone, Zexy) are not there. They
+are made for the Pd program, and Twinlane has a Pd of its own inside.
+
+What is played: velocity layers, what the strength of a note and its key do to
+its loudness and brightness, stereo pairs, tuning, loops, volume, pan,
+envelopes, a fixed low-pass, taking turns (round robin), random choice, and
+groups that cut each other off, like open and closed hats. What is not:
+vibrato and filter movement that the file itself makes, its own effects, what
+wheels and pedals would do, and SFZ sounds for letting go of a key.
 
 Two controllers at once
 
@@ -892,10 +976,11 @@ best.
 
 Files
 
-Click a file to hear it, use the arrow keys to go through a folder, and
-double-click to load it into the selected instrument slot. Drag files onto a
-slot or a twinlane. Bookmark keeps a folder in Places. Browser playback skips
-the effects and is never recorded.
+Click a file to hear it (SoundFonts, SFZ and MIDI files only say what is in
+them), use the arrow keys to go through a folder, and double-click to load it
+into the selected instrument slot. Drag files onto a slot or a twinlane.
+Bookmark keeps a folder in Places. Browser playback skips the effects and is
+never recorded.
 
 The song’s name, or a scope. The button in the title bar changes what the top
 shows, one step with each click: Name is the song’s name with the logo, Scope
@@ -1880,16 +1965,51 @@ build yourself, and so is the master.
 
 -   + Block adds an instrument, which makes sound, or an effect, which changes
     the channel’s sound. A channel holds up to 12 instruments and 8 effects.
-
 -   One instrument plays at a time. Any number of effects can be on: the sound
     goes through them from the top down.
-
 -   Drag a block to move it, in its own stack or to another channel. Hold Ctrl
     to copy it. Right-click for more. The x on the chosen block deletes it,
     and Undo brings it back.
-
 -   An instrument keeps its number wherever it stands. That number starts it
     from the grid’s code column.
+
+MIDI and audio clips
+
+The same stacks hold clips of notes and of sound. + Block > MIDI clip or Audio
+clip adds one. They start, stop, drag, copy and rename like code clips, a
+scene starts them too, and a number in the grid’s code column starts one from
+its step. They need no SuperCollider.
+
+-   A MIDI clip is a piano roll of its own that plays the channel’s
+    instruments. Steps is its length, 1 to 512, and it goes round by itself: 7
+    steps against a pattern of 16 is fine. From the grid takes the notes of
+    the pattern you see, with their commands. To the grid writes them back,
+    once or over the whole pattern.
+
+-   An audio clip is a sound on the channel. Drop a file on it, Load one,
+    press Record to record the input, or take one from the twinlane. It
+    follows the tempo the way that channel’s twinlane does. Fit stretches it
+    to fill the clip; Level and Pitch are its own.
+
+-   Loops / Plays once: round and round until something else starts, or one
+    time.
+
+-   Start begins on the bar chosen beside it. While the song stands still, a
+    clip starts at once.
+
+-   One clip plays per channel, whether code, notes or sound. While a MIDI
+    clip plays, the notes in that channel’s grid rest; they come back when it
+    stops. The twinlane plays on beside both.
+
+-   Clips are saved with the song, and those that play with it are heard in
+    exported sound files. A MIDI file or sheet music has only what is in the
+    grid, so press To the grid first.
+
+-   Recording while the song plays begins on the next beat and ends on a whole
+    number of beats.
+
+-   In the grid, a right-click on a twinlane clip has Make a clip in the Code
+    page.
 
 -   Out, at the top of each strip, chooses the track its clips play through:
     they get that track’s effect blocks, effects and volume, and keep their

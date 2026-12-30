@@ -15,7 +15,7 @@ struct StackPane : juce::Component, private juce::Timer
         loadB.onClick = [this] { if (load) load (c, r); }; fit.setTooltip ("Makes the sound faster or slower, so that it fills the clip"); fit.onClick = [this] { p.editPart (c, r, [] (const StackClip& x) { auto n = std::make_shared<StackClip> (x); stack::fitSound (*n); return n; }); };
         gain.onChange = [this] (double v) { sound ([v] (Clip& k) { k.gain = (float) juce::Decibels::decibelsToGain (v); }); }; pitch.onChange = [this] (double v) { sound ([v] (Clip& k) { k.pitch = (float) v; }); }; gain.setTooltip ("How loud, in dB"); pitch.setTooltip ("Semitones up or down. The speed stays the same"); startTimerHz (30);
     }
-    void show (int channel, int row) { c = channel; r = row; resized(); tick(); }
+    void show (int channel, int row) { c = channel; r = row; roll->sendLookAndFeelChange(); resized(); tick(); }
     std::function<void (int, int)> load;
 private:
     const StackClip* clip() const { return c >= 0 && c < kTracks && p.song().has (c) ? p.song().tracks[(size_t) c].code.part (r) : nullptr; }
