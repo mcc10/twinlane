@@ -363,6 +363,14 @@ static juce::StringArray configList (const String& yaml, const String& key)
     for (auto& l : juce::StringArray::fromLines (yaml)) { const auto t = l.trim(); if (t.startsWith (key + ":")) in = true; else if (in && t.startsWith ("- ")) out.add (t.substring (2).trim().unquoted()); else if (t.isNotEmpty()) in = false; }
     return out;
 }
+File quarkFolder() { return userFolder().getChildFile ("downloaded-quarks"); }
+void useQuark (const File& folder, bool on) // switches it on in the user's settings, as Quarks.install does
+{
+    auto text = userConfig().loadFileAsString(); auto in = configList (text, "includePaths"); const auto path = folder.getFullPathName(); if (in.contains (path) == on) return; if (on) in.add (path); else in.removeString (path);
+    juce::StringArray rest; bool skip = false; for (auto& l : juce::StringArray::fromLines (text)) { const auto t = l.trim(); if (t.startsWith ("includePaths:")) { skip = true; continue; } if (skip && (t.startsWith ("- ") || t == "[]" || t.isEmpty())) continue; skip = false; rest.add (l); }
+    String y = in.isEmpty() ? "includePaths:\n    []\n" : "includePaths:\n"; for (auto& l : in) y << "    - '" << l.replace ("'", "''") << "'\n"; if (rest.joinIntoString ("").trim().isEmpty()) rest = { "excludePaths:", "    []", "postInlineWarnings: false", "" };
+    userConfig().getParentDirectory().createDirectory(); userConfig().replaceWithText (y + rest.joinIntoString ("\n"), false, false, "\n");
+}
 // Unpacks what this SuperCollider does not have yet. A class that is defined twice stops the language from starting,
 // so a file is left out when the user's own extensions, quarks or class library already hold one of its classes.
 static File unpackPlugins (const File& exe)

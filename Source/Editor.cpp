@@ -6,6 +6,7 @@
 #include "SampleEdit.h"
 #include "Kits.h"
 #include "Font.h"
+#include "AddOns.h"
 using namespace tl; using juce::String; using juce::Colour; using juce::PopupMenu; using juce::Rectangle;
 
 void ask (const String& title, const String& message, const String& initial, std::function<void (String)> done)
@@ -1110,7 +1111,7 @@ void SamplerView::newMenu (bool replace)
     f->soundsFrom (juce::File (settings().getValue ("browserFolder")), [this, slot, replace] (juce::File x) { if (isFont (x.getFullPathName())) { juce::MessageManager::callAsync ([me = juce::Component::SafePointer<SamplerView> (this), x, slot] { juce::MessageManager::callAsync ([me, x, slot] { if (me) me->openFont (x, slot); }); }); return; } /* after this list has closed */ if (auto s = loadAudioFile (x)) { if (replace) p.replaceInstrument (slot, makeInstrument (s)); else loadInto (slot, s); } else tell ("Could not load", x.getFileName()); }); showFinder (std::move (f));
 }
 void SamplerView::showFinder (std::unique_ptr<InstFinder> f) { auto* q = f.get(); finder = std::move (f); addAndMakeVisible (*finder); resized(); q->begin(); }
-, the same list as New: click to hear one, Enter to keep it.
+// SoundFonts and SFZ files. With more than one preset, the same list as New: click to hear one, Enter to keep it.
 void SamplerView::openFont (const juce::File& f, int slot)
 {
     if (slot < 0) slot = p.emptySlot (p.ui.inst); if (slot < 0) return tell ("No empty slot", "Remove an instrument first."); String wrong; const auto all = fontPresets (f, wrong); if (all.empty()) return tell ("Could not load " + f.getFileName(), wrong + ".");
@@ -1120,15 +1121,15 @@ void SamplerView::openFont (const juce::File& f, int slot)
     auto view = std::make_unique<InstFinder> (*this, f.getFileNameWithoutExtension() + ", slot " + String (slot).paddedLeft ('0', 2), m, [this, m]() mutable { m.showMenuAsync (PopupMenu::Options().withTargetComponent (this)); }, [this] { finder.reset(); if (auto* e = findParentComponentOfClass<juce::AudioProcessorEditor>()) e->grabKeyboardFocus(); }, [this] { audition (inst() && inst()->font && inst()->font->bank == 128 ? 38 : 60); });
     view->remembers = false; view->hint = "Find a preset"; showFinder (std::move (view));
 }
-void SamplerView::placeFont (const juce::File& f, int bank, int program, int slot)
+void SamplerView::placeFont (const juce::File& f, int bank, int program, int slot, bool now, String called)
 {
     const auto& v = p.song().instruments; const bool was = slot < (int) v.size() && v[(size_t) slot];
-    auto done = [this, slot, was, f] (InstPtr i, const String& wrong)
+    auto done = [this, slot, was, f, called] (InstPtr i, const String& wrong)
     {
-        if (! i) return tell ("Could not load " + f.getFileName(), wrong + "."); const auto& now = p.song().instruments; const bool full = slot < (int) now.size() && now[(size_t) slot]; int to = slot; if (full && ! was) { to = p.emptySlot (-1); if (to < 0) return tell ("No empty slot", "Remove an instrument first."); } // something else came there meanwhile
-        if (full && was && now[(size_t) slot]->font) { p.editInstrument (slot, [&] (Instrument& x) { x.zones = i->zones; x.font = i->font; x.name = i->name; }); p.selectInstrument (slot); } else p.replaceInstrument (to, i); // another preset keeps the knobs and the channel
+        if (! i) return tell ("Could not load " + f.getFileName(), wrong + "."); if (called.isNotEmpty()) { auto n = std::make_shared<Instrument> (*i); n->name = called; i = n; } const auto& have = p.song().instruments; const bool full = slot < (int) have.size() && have[(size_t) slot]; int to = slot; if (full && ! was) { to = p.emptySlot (-1); if (to < 0) return tell ("No empty slot", "Remove an instrument first."); } // something else came there meanwhile
+        if (full && was && have[(size_t) slot]->font) { p.editInstrument (slot, [&] (Instrument& x) { x.zones = i->zones; x.font = i->font; x.name = i->name; }); p.selectInstrument (slot); } else p.replaceInstrument (to, i); // another preset keeps the knobs and the channel
     };
-    if (! f.hasFileExtension ("sfz")) { juce::MouseCursor::showWaitCursor(); String wrong; const auto i = loadFont (f, bank, program, wrong); juce::MouseCursor::hideWaitCursor(); return done (i, wrong); }
+    if (now || ! f.hasFileExtension ("sfz")) { juce::MouseCursor::showWaitCursor(); String wrong; const auto i = loadFont (f, bank, program, wrong); juce::MouseCursor::hideWaitCursor(); return done (i, wrong); }
     p.earSays = "Loading " + f.getFileName() + "..."; p.earSaid = juce::Time::getMillisecondCounter(); p.sendChangeMessage(); // an SFZ may have hundreds of files
     juce::Thread::launch ([f, bank, program, done, me = juce::Component::SafePointer<SamplerView> (this)] { String wrong; const auto i = loadFont (f, bank, program, wrong); juce::MessageManager::callAsync ([i, wrong, done, me, f] { if (! me) return; done (i, wrong); if (i) { me->p.earSays = f.getFileName() + " is loaded: " + i->font->says; me->p.earSaid = juce::Time::getMillisecondCounter(); me->p.sendChangeMessage(); } }); });
 }
@@ -1164,7 +1165,14 @@ PopupMenu SamplerView::everyInstrument (int slot, bool replace)
     for (auto& l : patchLanguages()) m.addSubMenu (l.name + " instrument" + (l.key == "sc" ? ", as code" : ""), patchMenu (l, true, [this, slot] (juce::PluginDescription d) { p.addPlugin (d, slot); }));
     if (p.plugins.vst) m.addSubMenu ("VST instrument", p.plugins.menu (true, [this, slot] (juce::PluginDescription d) { p.addPlugin (d, slot); }));
     m.addSubMenu ("SuperCollider synth library", LibraryView::menu (p, [place] (int k) { place (makeLibrary (k)); }));
-    m.addSubMenu ("Modular synth", synth.presetList (slot)); m.addItem ("Drum rack with the starter kit", [drums] { drums (true); }); m.addItem ("Drum rack, empty", [drums] { drums (false); }); m.addItem ("Piano", [place] { place (makePiano()); }); m.addItem ("SoundFont or SFZ file...", [this, slot] { fontFile (slot); }); return m;
+    m.addSubMenu ("Modular synth", synth.presetList (slot)); m.addItem ("Drum rack with the starter kit", [drums] { drums (true); }); m.addItem ("Drum rack, empty", [drums] { drums (false); }); m.addItem ("Piano", [place] { place (makePiano()); }); m.addItem ("SoundFont or SFZ file...", [this, slot] { fontFile (slot); });
+    for (auto& a : AddOns::all()) if (a.kind != AddOn::quark && AddOns::has (a))
+    {
+        const auto sounds = AddOns::soundsOf (a); if (a.kind == AddOn::font) { for (auto& s : sounds) m.addItem (s.name + "...", [this, f = s.file, slot] { juce::MessageManager::callAsync ([me = juce::Component::SafePointer<SamplerView> (this), f, slot] { juce::MessageManager::callAsync ([me, f, slot] { if (me) me->openFont (f, slot); }); }); }); continue; }
+        PopupMenu all; String group; PopupMenu part; auto close = [&] { if (part.getNumItems() > 0) all.addSubMenu (group, part); part.clear(); };
+        for (auto& s : sounds) { if (s.group != group) { close(); group = s.group; } part.addItem (s.name, [this, f = s.file, called = s.name, slot] { String wrong; const auto ways = fontPresets (f, wrong); if (ways.empty()) return tell ("Could not load " + f.getFileName(), wrong + "."); placeFont (f, ways[0].bank, ways[0].program, slot, true, called); }); } close(); m.addSubMenu (a.name, all);
+    }
+    m.addItem ("More instruments, free to download...", [this] { openWindow (p, addOnWindow); }); return m;
 }
 void SamplerView::loadBeside (SamplePtr s, bool replace)
 {
@@ -1723,7 +1731,7 @@ void Editor::mouseDown (const juce::MouseEvent& e)
 }
 void Editor::windowMenu()
 {
-    PopupMenu m; const auto& n = windowNames(); for (int i = 0; i < n.size(); ++i) { if (i == patternWindow || i == looperWindow || i == rollWindow) continue; if (i == updateWindow) m.addItem (n[looperWindow], true, windowIsOpen (p, looperWindow), [this] { openWindow (p, looperWindow); }); if (i == 4 || i == 6 || i == updateWindow) m.addSeparator(); m.addItem (n[i], true, windowIsOpen (p, i), [this, i] { openWindow (p, i); }); if (i == 4) m.addItem (n[rollWindow], true, windowIsOpen (p, rollWindow), [this] { openWindow (p, rollWindow); }); if (i == 4) m.addItem (n[patternWindow], true, windowIsOpen (p, patternWindow), [this] { openWindow (p, patternWindow); }); }
+    PopupMenu m; const auto& n = windowNames(); for (int i = 0; i < n.size(); ++i) { if (i == patternWindow || i == looperWindow || i == rollWindow || i == addOnWindow) continue; if (i == updateWindow) m.addItem (n[addOnWindow], true, windowIsOpen (p, addOnWindow), [this] { openWindow (p, addOnWindow); }); if (i == updateWindow) m.addItem (n[looperWindow], true, windowIsOpen (p, looperWindow), [this] { openWindow (p, looperWindow); }); if (i == 4 || i == 6 || i == updateWindow) m.addSeparator(); m.addItem (n[i], true, windowIsOpen (p, i), [this, i] { openWindow (p, i); }); if (i == 4) m.addItem (n[rollWindow], true, windowIsOpen (p, rollWindow), [this] { openWindow (p, rollWindow); }); if (i == 4) m.addItem (n[patternWindow], true, windowIsOpen (p, patternWindow), [this] { openWindow (p, patternWindow); }); }
     { PopupMenu b; const bool on = p.bridge != nullptr; b.addItem ("Let Blender connect", true, on, [this] { p.letBlender (p.bridge == nullptr); if (p.bridge && ! p.bridge->listening()) tell ("Blender cannot connect", "Another Twinlane on this computer already waits for Blender. Switch it off there first."); });
       if (on) b.addItem (! p.bridge->listening() ? "Another Twinlane has the connection" : p.bridge->friends() > 0 ? "Blender is connected" : "Waiting: press Connect in Blender", false, false, nullptr); b.addSeparator();
       b.addItem ("Save the add-on for Blender...", [this] { chooser = std::make_unique<juce::FileChooser> ("Save the add-on for Blender", juce::File::getSpecialLocation (juce::File::userDocumentsDirectory).getChildFile ("twinlane_blender.py"), "*.py"); chooser->launchAsync (juce::FileBrowserComponent::saveMode | juce::FileBrowserComponent::canSelectFiles | juce::FileBrowserComponent::warnAboutOverwriting, [this] (const juce::FileChooser& c) { if (const auto f = c.getResult(); f != juce::File()) { if (Bridge::saveAddOn (f)) tell ("The add-on is saved", "In Blender: Edit > Preferences > Add-ons, the arrow at the top right, Install from Disk, and choose " + f.getFileName() + ". Then press N in the 3D view and open the Twinlane tab."); else tell ("Could not save it", f.getFullPathName()); } }); });

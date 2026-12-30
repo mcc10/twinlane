@@ -12,7 +12,7 @@ for line in (root / "README.md").read_text("utf8").split("\n"):
     elif name: sections[name].append(line)
 parts = [
     ("The grid and the song", ["The window", "Step settings", "Keys", "Tracks and groups", "Track controls", "Lane clocks", "Note columns", "Audio past the end of a pattern", "Pattern text", "First minute", "Games"]),
-    ("Sounds", ["Finding an instrument", "Changing an instrument", "Modular synth", "Drum rack", "Piano", "SoundFonts and SFZ", "Two controllers at once", "Sample editor", "Slices", "Sample commands", "Piano roll", "Recording code as a sample", "Recording a sample", "Audio files", "Files", "Synth library", "VST plug-ins"]),
+    ("Sounds", ["Finding an instrument", "Changing an instrument", "Modular synth", "Drum rack", "Piano", "How long the song is", "SoundFonts and SFZ", "Two controllers at once", "Sample editor", "Slices", "Sample commands", "Piano roll", "Recording code as a sample", "Recording a sample", "Audio files", "Files", "Synth library", "VST plug-ins"]),
     ("Audio and recording", ["Recording", "The twinlane's time", "Editing audio in the twinlane", "Rendering a pattern", "Patchbay: a guitar synth with cables"]),
     ("Effects and mixing", ["Effects", "Note effects", "Arp and repeat", "Looper", "Limiter and Maximizer", "Side-chain", "Tune and Stereo", "LFO", "LFOs that switch, and move each other", "Mixer"]),
     ("Writing with help", ["Generate notes", "MIDI files", "Sheet music"]),

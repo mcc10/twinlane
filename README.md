@@ -328,6 +328,10 @@ Drag an instrument by its name onto a pad, or a pad onto the instrument list. It
 
 **Sound > New > Piano.** A sampled Yamaha C5 grand for an MPK Mini or any other keyboard. It answers to how hard you play and to the sustain pedal.
 
+## How long the song is
+
+At the bottom right, beside the CPU meter: how much of the song has played, and how long it is. Click it for the time that is left. Right-click it for the biggest unit to show, from minutes to years, and for milliseconds. A month there is a twelfth of a year of 365.25 days.
+
 ## SoundFonts and SFZ
 
 A SoundFont (`.sf2` or `.sf3`) is one file with many instruments in it. An SFZ (`.sfz`) is a text file beside a folder of WAV, FLAC or OGG files, usually one instrument. Twinlane plays both. None come with it.
@@ -338,7 +342,27 @@ A SoundFont (`.sf2` or `.sf3`) is one file with many instruments in it. An SFZ (
 - **An SFZ that switches its way of playing with a key**, such as long and short notes, shows those as a list too. Each is an instrument of its own here, and the switch keys do nothing.
 - **Gain** and **Fine** act on everything. **Attack** and **Release** are added to what the file says.
 - **The song keeps where the file is, not its sounds**, so songs stay small. If the file has moved, Twinlane says so when you open the song, and that instrument is silent. Select it and click **Find the file...**. Others that lie in the same folder are found with it. A file beside the song is found by itself.
-- A file may use up to 1.6 GB of memory. An SFZ with many samples loads in the background.
+- **Big instruments play from disk.** Above 256 MB only the beginning of each sample stays in memory and the rest is read while it plays, so a piano of 800 MB takes about 70. An export waits for the disk, so it never has gaps. An SFZ that you open yourself loads in the background.
+
+### Long samples: From disk
+**From disk**, under a sampler's waveform, leaves the sound in its file and reads it while it plays. Use it for backing tracks, field recordings and anything long; it can be hours. The other knobs and buttons work as before: pitch, start and end, loop, ping-pong, reverse, one-shot and the envelope. Press it again to take the sound back into memory.
+
+- It is for WAV, AIFF, FLAC and OGG files. A sound that you recorded or changed in Twinlane is written to `Documents/Twinlane/Samples` first.
+- The song keeps where the file is, so keep the file.
+- Slices, the wave editor and LFOs on the start and end need the sound in memory.
+- A sound that is too long for memory goes on disk by itself.
+
+### Add-ons: more sounds
+**Windows > Add-ons: more sounds**, or **New > More instruments**. Everything there is free and nothing is downloaded until you press **Install**.
+
+- **General MIDI set**: 128 instruments and drum kits. 36 MB, or 208 MB uncompressed.
+- **Orchestra** (VSCO 2 Community Edition): 67 instruments. A download of 2.3 GB that takes 0.9 GB on disk.
+- **Instruments of the world** (VCSL): 156 instruments, from kalimba to gongs. A download of 4 GB that takes 2.1 GB on disk.
+- **SuperCollider quarks**: Bjorklund, miSCellaneous, ddwPatterns, JITLibExtensions, Vowel and MathLib. They need no Git. Restart SuperCollider in Twinlane afterwards.
+
+Installed sounds are in the list under **New**: click to hear one, Enter to keep it. They are unpacked while they download and kept as FLAC, which is the same sound in less room. The window can be closed meanwhile. If a download stops, press **Continue**: it downloads again from the start, but does not unpack twice. **Another folder...** puts them on another disk; choose it before you install.
+
+The add-on libraries of Pure Data (ELSE, cyclone, Zexy) are not there. They are made for the Pd program, and Twinlane has a Pd of its own inside.
 
 What is played: velocity layers, what the strength of a note and its key do to its loudness and brightness, stereo pairs, tuning, loops, volume, pan, envelopes, a fixed low-pass, taking turns (round robin), random choice, and groups that cut each other off, like open and closed hats. What is not: vibrato and filter movement that the file itself makes, its own effects, what wheels and pedals would do, and SFZ sounds for letting go of a key.
 
@@ -1114,7 +1138,7 @@ The Twinlane program can use VST3 plug-ins from other makers, and the older VST2
 
 ## Code
 
-`Model.h` song data, `Guitar` the notes of a recorded guitar, `Engine` audio thread, `Effects` lane effects, `Synth` the modular synth, `SynthText` its text form, `Kits` the piano and starter drums, `Font` SoundFonts and SFZ files, `ProjectIO` files and export, `Processor` plugin and recording, `Code` the link to SuperCollider and `SuperCollider/` its built-in engine and start-up script, `Editor`, `SynthView`, `Rack`, `Pads`, `Browser`, `CodeView` and `Scopes` interface, `Tests` timing tests (`-DTWINLANE_TESTS=ON`; `--code` plays real SuperCollider code).
+`Model.h` song data, `Guitar` the notes of a recorded guitar, `Engine` audio thread, `Effects` lane effects, `Synth` the modular synth, `SynthText` its text form, `Kits` the piano and starter drums, `Font` SoundFonts and SFZ files, `Stream` samples from disk, `AddOns` the downloads, `SongClock` the time of the song, `ProjectIO` files and export, `Processor` plugin and recording, `Code` the link to SuperCollider and `SuperCollider/` its built-in engine and start-up script, `Editor`, `SynthView`, `Rack`, `Pads`, `Browser`, `CodeView` and `Scopes` interface, `Tests` timing tests (`-DTWINLANE_TESTS=ON`; `--code` plays real SuperCollider code).
 
 JUCE is AGPLv3 or commercial, and SuperCollider's engine is GPLv3 or later. If you give the built program to anyone else, it has to come with its source under those terms. libsndfile, also built in, is LGPL.
 

@@ -234,9 +234,9 @@ struct Sfz
         std::vector<FontPreset> v; for (auto& [k, label] : switches) v.push_back ({ -1, k, label.isNotEmpty() ? label : "Switched with " + noteName (k).removeCharacters ("-") }); std::stable_partition (v.begin(), v.end(), [&] (auto& x) { return x.program == firstSwitch; }); return v;
     }
     struct Heard { SamplePtr sample; int channels = 1, loopStart = 0, loopEnd = 0, root = -1; };
-    static Heard hear (const File& f, Samples& store)
+    static Heard hear (const File& named, Samples& store)
     {
-        Heard h; if (auto s = Stream::of (f)) { h.channels = s->channels; h.sample = store.add (std::move (s)); } else { h.sample = loadAudioFile (f); if (! h.sample) return h; h.channels = h.sample->audio.getNumChannels(); store.inMemory += (int64) h.sample->length() * h.channels; } juce::AudioFormatManager fm; fm.registerBasicFormats(); if (std::unique_ptr<juce::AudioFormatReader> r { fm.createReaderFor (f) })
+        auto f = named; if (! f.existsAsFile() && f.withFileExtension ("flac").existsAsFile()) f = f.withFileExtension ("flac"); /* the add-ons keep their samples smaller */ Heard h; if (auto s = Stream::of (f)) { h.channels = s->channels; h.sample = store.add (std::move (s)); } else { h.sample = loadAudioFile (f); if (! h.sample) return h; h.channels = h.sample->audio.getNumChannels(); store.inMemory += (int64) h.sample->length() * h.channels; } juce::AudioFormatManager fm; fm.registerBasicFormats(); if (std::unique_ptr<juce::AudioFormatReader> r { fm.createReaderFor (f) })
         {
             const auto& m = r->metadataValues; if (m.getValue ("NumSampleLoops", "0").getIntValue() > 0) { h.loopStart = m.getValue ("Loop0Start", "0").getIntValue(); h.loopEnd = m.getValue ("Loop0End", "0").getIntValue() + 1; } if (m.containsKey ("MidiUnityNote")) h.root = m.getValue ("MidiUnityNote", "60").getIntValue();
         }

@@ -23,7 +23,7 @@ juce::String SongClock::now() const
     const auto& s = p.song(); const double per = tl::samplesPerLine (s, 1), all = tl::songLines (s) * per, at = juce::jlimit (0.0, all, p.engine.songLine.load() * per); int u = unit; if (u == tl::clockAuto) { u = all >= 3600 ? tl::clockHours : tl::clockMinutes; for (auto [least, big] : { std::pair (86400.0, tl::clockDays), std::pair (604800.0, tl::clockWeeks), std::pair (2629800.0, tl::clockMonths), std::pair (31557600.0, tl::clockYears) }) if (all >= least) u = big; } // both in the same units
     return (left ? "-" : "") + tl::clockText (left ? all - at : at, u, ms) + "  /  " + tl::clockText (all, u, ms);
 }
-int SongClock::wide() const { return juce::jlimit (90, 420, juce::roundToInt (juce::GlyphArrangement::getStringWidth (sans (12), (left ? String() : String ("-")) + text)) + 16); }
+int SongClock::wide() const { return juce::jlimit (90, 420, juce::roundToInt (juce::GlyphArrangement::getStringWidth (sans (12), (left ? juce::String() : juce::String ("-")) + text)) + 16); }
 void SongClock::timerCallback()
 {
     if (! isShowing()) return; const auto t = now(); if (t == text) return; text = t; if (const int w = wide(); std::abs (w - was) > 6) { was = w; if (onWidth) onWidth(); } repaint();

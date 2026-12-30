@@ -115,8 +115,10 @@ static void testStreams()
         auto x = i; auto d = std::make_shared<SampleData> (*loadAudioFile (f)); d->audio.applyGain (0.5f); x.sample = d; x.name = "test sound for Twinlane"; auto y = x; CHECK (toDisk (y, {}, wrong) && y.font->file != f.getFullPathName() && File (y.font->file).existsAsFile()); auto s = base (nullptr); s->instruments = { std::make_shared<Instrument> (y) }; juce::MemoryOutputStream o; saveSong (*s, o); CHECK (o.getDataSize() < 20000); juce::MemoryInputStream in (o.getData(), o.getDataSize(), false); const auto t = loadSong (in); CHECK (t && t->instruments[0]->font && t->instruments[0]->font->onDisk() && t->instruments[0]->zones->size() == 1);
         CHECK (toMemory (y, wrong) && y.sample && y.sample->length() == n && ! y.font && y.sample->audio.getSample (0, 99999) == d->audio.getSample (0, 99999)); if (t && t->instruments[0]->font) File (t->instruments[0]->font->file).deleteFile();
     }
-    { // live, at the speed of a sound card: thirty notes at once and no gap
-        auto y = i; y.sample = loadAudioFile (f); toDisk (y, {}, wrong); auto s = base (nullptr); s->instruments = { std::make_shared<Instrument> (y) }; Rig r; r.e.prepare (sr, 256); r.e.setSong (s); for (int k = 45; k < 75; ++k) r.midi.addEvent (on (k), 0); const auto t0 = juce::Time::getMillisecondCounterHiRes(); for (int k = 0; k < 750; ++k) { r.run (256, 256); const double ahead = (k + 1) * 256 / 48.0 - (juce::Time::getMillisecondCounterHiRes() - t0); if (ahead > 1) juce::Thread::sleep ((int) ahead); }
+    const auto packed = dir.getChildFile ("long.flac"); { juce::FlacAudioFormat x; std::unique_ptr<juce::AudioFormatWriter> w (x.createWriterFor (packed.createOutputStream().release(), 44100, 2, 24, {}, 5)); w->writeFromAudioSampleBuffer (b, 0, n); }
+    for (auto& file : { f, packed }) // live, at the speed of a sound card: thirty notes at once and no gap
+    {
+        auto y = i; y.sample = loadAudioFile (file); toDisk (y, {}, wrong); auto s = base (nullptr); s->instruments = { std::make_shared<Instrument> (y) }; Rig r; r.e.prepare (sr, 256); r.e.setSong (s); for (int k = 45; k < 75; ++k) r.midi.addEvent (on (k), 0); const auto t0 = juce::Time::getMillisecondCounterHiRes(); for (int k = 0; k < 750; ++k) { r.run (256, 256); const double ahead = (k + 1) * 256 / 48.0 - (juce::Time::getMillisecondCounterHiRes() - t0); if (ahead > 1) juce::Thread::sleep ((int) ahead); }
         const int gaps = r.e.gapsFromDisk(); std::cout << "        " << gaps << " gaps live\n"; CHECK (gaps == 0); int quiet = 0, most = 0; for (int k = 1000; k < 190000; ++k) { quiet = std::abs (r.out.getSample (0, k)) < 1.0e-6f ? quiet + 1 : 0; most = std::max (most, quiet); } CHECK (most < 20);
     }
     { auto y = i; y.sample = loadAudioFile (f); toDisk (y, {}, wrong); f.deleteFile(); const auto p = play (y, 60, 127, 240128, 200192); CHECK (p.getMagnitude (0, 0, 40000) > 0.1f && p.getMagnitude (0, 100000, 100000) == 0.0f); } // the file goes while it is in use: it ends, and nothing hangs
@@ -132,4 +134,21 @@ static int hearFont (int argc, char** argv)
     const auto t0 = juce::Time::getMillisecondCounterHiRes(); auto i = loadFont (f, juce::String (argv[3]).getIntValue(), juce::String (argv[4]).getIntValue(), wrong); if (! i) { std::cout << wrong << "\n"; return 1; } std::cout << i->name << ": " << i->font->says << ", " << i->zones->size() << " zones, " << (int) (juce::Time::getMillisecondCounterHiRes() - t0) << " ms\n";
     auto s = base (nullptr); auto x = std::make_shared<Instrument> (*i); x->gain = 1; s->instruments = { x }; Rig r; r.e.offline = true; r.e.prepare (48000, 256); r.e.setSong (s); const int note = juce::String (argv[5]).getIntValue(); r.midi.addEvent (juce::MidiMessage::noteOn (1, note, (juce::uint8) juce::String (argv[6]).getIntValue()), 0); r.run (96000, 256); r.midi.addEvent (juce::MidiMessage::noteOff (1, note), 0); r.run (48000, 256);
     juce::AudioBuffer<float> b (2, 144000); for (int c = 0; c < 2; ++c) b.copyFrom (c, 0, r.out, c, 0, 144000); return writeWav (juce::File (argv[7]), b, 48000, 24) ? 0 : 1;
+}
+// --allfonts folder: loads every instrument in it and plays a few of its keys.
+static int sweepFonts (const juce::File& dir)
+{
+    int all = 0, bad = 0, silent = 0; double slowest = 0; juce::int64 most = 0; auto files = dir.findChildFiles (juce::File::findFiles, true, kFonts); files.sort();
+    for (auto& f : files)
+    {
+        juce::String wrong; const auto ways = fontPresets (f, wrong); if (ways.empty()) { std::cout << "BAD  " << f.getFileName() << ": " << wrong << "\n"; ++bad; continue; }
+        for (auto& w : ways)
+        {
+            ++all; const auto t0 = juce::Time::getMillisecondCounterHiRes(); const auto i = loadFont (f, w.bank, w.program, wrong); const double ms = juce::Time::getMillisecondCounterHiRes() - t0; if (! i) { std::cout << "BAD  " << f.getFileName() << " / " << w.name << ": " << wrong << "\n"; ++bad; continue; }
+            slowest = std::max (slowest, ms); juce::int64 mem = 0; std::map<const SampleData*, bool> seen; for (auto& z : *i->zones) if (! std::exchange (seen[z.sample.get()], true)) mem += (juce::int64) z.sample->length() * z.sample->audio.getNumChannels() * 4; most = std::max (most, mem);
+            auto s = base (nullptr); s->instruments = { i }; int mute = 0, tried = 0; float peak = 0; for (size_t k = 0; k < i->zones->size(); k += std::max<size_t> (1, i->zones->size() / 4)) { const auto& z = (*i->zones)[k]; Rig r; r.e.offline = true; r.e.prepare (48000, 256); r.e.setSong (s); r.midi.addEvent (juce::MidiMessage::noteOn (1, juce::jlimit (0, 127, (std::max (0, z.lo) + z.hi) / 2), (juce::uint8) juce::jlimit (1, 127, (z.loVel + z.hiVel) / 2)), 0); r.run (72192, 256); const float m = r.out.getMagnitude (0, 0, 72000); peak = std::max (peak, m); mute += m < 1.0e-4f; ++tried; }
+            silent += mute > 0; std::cout << (mute ? "MUTE " : "     ") << f.getFileNameWithoutExtension() << (ways.size() > 1 ? " / " + w.name : juce::String()) << ": " << i->font->says << ", " << (int) ms << " ms, peak " << juce::String (peak, 2) << (mute ? ", " + juce::String (mute) + " of " + juce::String (tried) + " keys silent" : juce::String()) << "\n";
+        }
+    }
+    std::cout << all << " instruments, " << bad << " bad, " << silent << " with silent keys. Slowest " << (int) slowest << " ms, most memory " << most / 1048576 << " MB\n"; return bad;
 }
