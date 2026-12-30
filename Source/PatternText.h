@@ -20,5 +20,7 @@ juce::String patternText (const Song&, int pattern, int onlyTrack = -1);
 // Puts the channels whose text is not the same as in 'before' into the pattern. A channel with a mistake in it is left alone. True: something was changed.
 bool writePatternText (Song&, int pattern, const juce::String& text, const juce::String& before, int selectedInst, juce::uint32 dice, std::vector<TextError>&);
 juce::StringArray drumWords (const Song&, int track, int selectedInst);   // the names that a drum channel knows
+// Moves every note of a channel in this pattern: by semitones, or by steps of a scale. What is not in the scale keeps its distance from the step below it. False: a note would leave the range, and nothing was moved
+bool movePitches (Song&, int pattern, int track, int steps, int root = 0, int scale = -1); const juce::StringArray& textScales(); // scale -1: semitones
 int noteNamed (const juce::String&);                                      // C4, F#2, Eb3; -1 when it is none
 }

@@ -1020,6 +1020,8 @@ notes  Cm7 - - - - - - -  Fm9 - - - - - - -
 - **[4 Bass]** begins a channel. The number counts.
 - **Drums:** the name of a pad, or of a drum when a drum plug-in such as DrumGizmo plays the channel, then its steps. `x` is a hit, `X` loud, `o` soft, `1` to `9` set how loud, `.` is nothing. A pitch works the same way: `C3 x..x`.
 - **Notes:** one word for each step. `C4`, `F#2`, `Eb3@80` with a velocity, `C4+E4+G4` together, or a chord by name: `Cm7`, `F4maj7`, `Gsus4`, `Adom7`. `-` holds the note, `.` is a rest.
+- **Pitches counted from one:** `from C3  0 . +3 . +7 . -2 .` starts at C3 and says how many semitones above or below it each step is. `.` is a rest, and `-` alone holds the note. Name a scale and the numbers are steps of it: `from C3 minor  0 1 2 3` is C, D, Eb, F. `-2@80` and `0+3+7` work too.
+- **Octave -**, **Down**, **Up** and **Octave +** move every note of the channel that the cursor is in. **Steps** beside them says how far one step is: a semitone, or the next note of a scale that you choose.
 - Spaces and `|` are only there to read by. A line shorter than the pattern begins again until it is full.
 - **Rules** work out the steps: `every 4`, `euclid 5 16`, `random` (with a key for notes: `random C minor every 2`). After them `vel 60-100`, `chance 70`, `shift 2`, `octave 2-4` and `fill last`. **Roll again** gives another. They write ordinary notes: once you change those on the grid, or go to another pattern and back, the text shows the notes.
 - A mistake is underlined and explained at the bottom. That channel plays on as it was.

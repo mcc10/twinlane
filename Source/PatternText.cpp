@@ -25,6 +25,19 @@ static std::vector<int> chordNamed (const String& s)
 struct ScaleKind { const char* name; std::vector<int> steps; };
 static const std::vector<ScaleKind>& scales() { static const std::vector<ScaleKind> k { { "major", { 0, 2, 4, 5, 7, 9, 11 } }, { "minor", { 0, 2, 3, 5, 7, 8, 10 } }, { "harmonic", { 0, 2, 3, 5, 7, 8, 11 } }, { "dorian", { 0, 2, 3, 5, 7, 9, 10 } }, { "phrygian", { 0, 1, 3, 5, 7, 8, 10 } }, { "lydian", { 0, 2, 4, 6, 7, 9, 11 } }, { "mixolydian", { 0, 2, 4, 5, 7, 9, 10 } }, { "locrian", { 0, 1, 3, 5, 6, 8, 10 } }, { "pentatonic", { 0, 3, 5, 7, 10 } }, { "blues", { 0, 3, 5, 6, 7, 10 } }, { "chromatic", { 0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11 } } }; return k; }
 
+const StringArray& textScales() { static const StringArray n = [] { StringArray v; for (auto& k : scales()) if (k.steps.size() < 12) v.add (k.name); return v; }(); return n; }
+static int onScale (int n, const std::vector<int>& k) { const int z = (int) k.size(), oct = n >= 0 ? n / z : -((-n + z - 1) / z); return oct * 12 + k[(size_t) (n - oct * z)]; } // the nth step from the start, below it too
+bool movePitches (Song& s, int pattern, int track, int by, int root, int scale)
+{
+    auto q = std::make_shared<Pattern> (*s.patterns[(size_t) pattern]); const std::vector<int>* k = nullptr; if (scale >= 0 && scale < textScales().size()) for (auto& x : scales()) if (textScales()[scale] == x.name) k = &x.steps; bool any = false;
+    for (auto& c : q->tracks[(size_t) track].cells) if (c.note >= 0)
+    {
+        int n = c.note + by; if (k != nullptr) { const int from = c.note - root + 120, oct = from / 12, in = from % 12; int step = 0; while (step + 1 < (int) k->size() && (*k)[(size_t) step + 1] <= in) ++step; n = root - 120 + onScale (oct * (int) k->size() + step + by, *k) + in - (*k)[(size_t) step]; }
+        if (n < 0 || n > 127) return false; any |= n != c.note; c.note = n;
+    }
+    if (any) s.patterns[(size_t) pattern] = q; return true;
+}
+
 // ---- what a channel plays
 static int usedOn (const Song& s, int t) { std::map<int, int> n; for (auto& q : s.patterns) for (auto& c : q->tracks[(size_t) t].cells) if (c.note >= 0 && c.inst >= 0 && c.inst < (int) s.instruments.size() && s.instruments[(size_t) c.inst]) ++n[c.inst]; int best = -1, most = 0; for (auto& [i, k] : n) if (k > most) { most = k; best = i; } return best; }
 static const Instrument* at (const Song& s, int i) { return i >= 0 && i < (int) s.instruments.size() ? s.instruments[(size_t) i].get() : nullptr; }
@@ -113,6 +126,21 @@ static String readRule (Row& r, const StringArray& w, int lines, int lpb, juce::
     }
     return {};
 }
+// from C3  0 . +3 - -2@80 0+3+7: pitches counted from one, in semitones or, with a scale behind it, in steps of that scale. It becomes a line of notes.
+static String readFrom (Row& r, const StringArray& w)
+{
+    const int start = w.size() > 1 ? noteNamed (w[1]) : -1; if (start < 0) return "from needs a pitch to count from, as in from C3  0 . +3 . +7 . -2 ."; int i = 2; const std::vector<int>* k = nullptr; bool named = false; if (i < w.size() && juce::CharacterFunctions::isLetter (w[i][0])) { for (auto& x : scales()) if (w[i].equalsIgnoreCase (x.name)) { named = true; if (x.steps.size() < 12) k = &x.steps; } if (! named) return w[i].quoted() + " is not a scale. The scales are " + textScales().joinIntoString (", "); ++i; }
+    for (; i < w.size(); ++i)
+    {
+        const auto x = w[i]; if (x == "|") continue; if (x == "." || x == "-") { r.steps.add (x); continue; } StringArray notes; auto c = x.getCharPointer(); while (! c.isEmpty())
+        {
+            const int sign = *c == '-' ? -1 : 1; if (*c == '-' || *c == '+') ++c; String n, v; while (juce::CharacterFunctions::isDigit (*c) && n.length() < 4) { n << String::charToString (*c); ++c; } if (*c == '@') { ++c; while (juce::CharacterFunctions::isDigit (*c) && v.length() < 4) { v << String::charToString (*c); ++c; } if (v.isEmpty() || v.getIntValue() > 127) return x.quoted() + ": after @ comes a velocity from 1 to 127"; }
+            if (n.isEmpty() || (! c.isEmpty() && *c != '+' && *c != '-')) return x.quoted() + " is not a step here. Say how far from the start: 0, +3, -2, 0+3+7, with . for a rest and - to hold"; const int d = sign * n.getIntValue(), to = start + (k != nullptr ? onScale (d, *k) : d); if (to < 0 || to > 127) return x.quoted() + " is out of range"; notes.add (pitchText (to) + (v.isEmpty() ? String() : "@" + v));
+        }
+        r.steps.add (notes.joinIntoString ("+"));
+    }
+    if (r.steps.isEmpty()) r.steps.add ("."); return {};
+}
 static bool isRule (const String& w) { for (auto* k : { "every", "euclid", "random" }) if (w.equalsIgnoreCase (k)) return true; return false; }
 static std::vector<int> notesIn (const String& token, std::vector<int>& vols) // C4+E4@80, Cm7@90
 {
@@ -138,9 +166,9 @@ bool writePatternText (Song& s, int pattern, const String& text, const String& b
         bool same = false; for (auto& q : was) if (q.track == p.track) { auto a = p.lines, b = q.lines; a.removeEmptyStrings(); b.removeEmptyStrings(); same = a == b; }
         for (int k = 0; k < p.lines.size(); ++k)
         {
-            const auto l = p.lines[k]; if (l.isEmpty()) continue; Row r; r.word = l.initialSectionNotContaining (" \t:"); const auto rest = l.substring (r.word.length()).trimCharactersAtStart (" \t:").trim(); const auto w = words (rest); if (r.word.equalsIgnoreCase ("notes") || r.word.equalsIgnoreCase ("chords")) r.hits = false; else { r.hits = true; r.note = noteFor (ins, r.word); if (r.note < 0) { wrong (k, drums (ins) ? "No drum is called " + r.word.quoted() + " here" : r.word.quoted() + " is not a note. Use notes, or a pitch such as C3"); continue; } for (auto& o : rows) if (o.hits && o.note == r.note) { wrong (k, r.word.quoted() + " has a line already"); break; } }
+            const auto l = p.lines[k]; if (l.isEmpty()) continue; Row r; r.word = l.initialSectionNotContaining (" \t:"); const auto rest = l.substring (r.word.length()).trimCharactersAtStart (" \t:").trim(); const auto w = words (rest); const bool from = r.word.equalsIgnoreCase ("from") || (! w.isEmpty() && w[0].equalsIgnoreCase ("from")); if (from || r.word.equalsIgnoreCase ("notes") || r.word.equalsIgnoreCase ("chords")) r.hits = false; else { r.hits = true; r.note = noteFor (ins, r.word); if (r.note < 0) { wrong (k, drums (ins) ? "No drum is called " + r.word.quoted() + " here" : r.word.quoted() + " is not a note. Use notes, or a pitch such as C3"); continue; } for (auto& o : rows) if (o.hits && o.note == r.note) { wrong (k, r.word.quoted() + " has a line already"); break; } }
             if (w.isEmpty()) { r.steps.add ("."); rows.push_back (std::move (r)); continue; }
-            if (isRule (w[0])) { juce::Random d ((juce::int64) dice * 7919 + (r.word + rest).hashCode64()); if (const auto e = readRule (r, w, L, s.lpb, d); e.isNotEmpty()) { wrong (k, e); continue; } }
+            if (from) { auto all = w; if (r.word.equalsIgnoreCase ("from")) all.insert (0, "from"); if (const auto e = readFrom (r, all); e.isNotEmpty()) { wrong (k, e); continue; } } else if (isRule (w[0])) { juce::Random d ((juce::int64) dice * 7919 + (r.word + rest).hashCode64()); if (const auto e = readRule (r, w, L, s.lpb, d); e.isNotEmpty()) { wrong (k, e); continue; } }
             else if (r.hits) { for (auto c = rest.getCharPointer(); ! c.isEmpty(); ++c) { const auto x = *c; if (x == ' ' || x == '\t' || x == '|') continue; if (x == '.' || x == '-' || x == '_') r.steps.add ("."); else if (hitVol (x) > 0) r.steps.add (String::charToString (x)); else { wrong (k, String::charToString (x).quoted() + " is not a step. Use x, X (loud), o (soft), 1 to 9, and . for nothing"); break; } } }
             else for (auto& x : w) { if (x == "|") continue; if (x == "." || x == "-") { r.steps.add (x); continue; } std::vector<int> vs; if (notesIn (x, vs).empty()) { wrong (k, x.quoted() + " is not a note or a chord. Try C4, Eb3@80, C4+E4+G4 or Cm7"); break; } r.steps.add (x); }
             if (r.steps.isEmpty()) r.steps.add ("."); if (r.steps.size() > L) { wrong (k, "This line has " + String (r.steps.size()) + " steps, and the pattern " + String (L)); continue; } rows.push_back (std::move (r));
