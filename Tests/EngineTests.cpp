@@ -1343,6 +1343,11 @@ int main (int argc, char** argv)
     }
     if (argc > 2 && juce::String (argv[1]) == "--allfonts") return sweepFonts (juce::File (argv[2]));
     if (argc > 2 && juce::String (argv[1]) == "--font") return hearFont (argc, argv);
+    if (argc > 1 && juce::String (argv[1]) == "--speed") // how much of one processor core each demo takes, in blocks as a sound card asks for them
+    {
+        for (int i = 0; i < demoNames().size(); ++i) { auto g = demoSong (i); if (! g) continue; int code = g->master.code.running(); for (int t : g->layout) code += g->tracks[(size_t) t].code.any(); std::cout << demoNames()[i].paddedRight (' ', 26) << g->layout.size() << " ch, code on " << code; for (int block : { 128, 480 }) { auto e = std::make_unique<Engine>(); e->prepare (48000, block); e->setSong (g); e->songMode = true; e->play (0); juce::AudioBuffer<float> in (2, block), o (2, block); in.clear(); juce::MidiBuffer m; double all = 0, worst = 0; const int n = 48000 * 40 / block; for (int k2 = 0; k2 < n; ++k2) { const double a = juce::Time::getMillisecondCounterHiRes(); e->process (o, in, m, {}); const double d = juce::Time::getMillisecondCounterHiRes() - a; all += d; if (k2 > 20) worst = std::max (worst, d); } std::cout << "  | " << block << ": " << juce::String (all / 400, 1) << " %, worst block " << juce::String (100 * worst / (block / 48.0), 0) << " %"; } std::cout << "\n"; }
+        return 0;
+    }
     if (argc > 1 && juce::String (argv[1]) == "--stacks") { testStacks(); std::cout << (failures ? "FAILURES" : "All passed") << "\n"; return failures; }
     if (argc > 1 && juce::String (argv[1]) == "--fonts") { testFonts(); testStreams(); std::cout << (failures ? "FAILURES" : "All passed") << "\n"; return failures; }
     if (argc > 1 && juce::String (argv[1]) == "--tracks") { juce::ScopedJuceInitialiser_GUI gui; testTracks (true); std::cout << (failures ? "FAILURES" : "All passed") << "\n"; return failures; }
