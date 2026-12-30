@@ -18,6 +18,7 @@
 #include "glyph.h"
 #include "object.h"
 #include "resources.h"
+#include "staff.h"
 #include "toolkit.h"
 #include "vrv.h"
 #if defined(__GNUC__)
@@ -52,13 +53,13 @@ struct Fonts
 struct Painter : vrv::DeviceContext
 {
     Painter (EngravedPage& p, const vrv::Resources& r) : DeviceContext (vrv::DEVICE_CONTEXT), page (p) { SetResources (&r); }
-    EngravedPage& page; vrv::Point origin { 0, 0 }; float k = 1; struct Group { AffineTransform turn; String id; bool staff = false, bar = false; }; std::vector<Group> groups;
-    struct Mark { String id; float x; }; std::vector<Mark> notes; struct Bar { String id; juce::Rectangle<float> area; }; std::vector<Bar> bars; int inBar = -1;
+    EngravedPage& page; vrv::Point origin { 0, 0 }; float k = 1; struct Group { AffineTransform turn; String id; bool staff = false, bar = false, note = false; int number = 0; }; std::vector<Group> groups;
+    std::vector<Engraved::Head> heads; std::vector<Engraved::Lines> lines; struct Mark { String id; float x; }; std::vector<Mark> notes; struct Bar { String id; juce::Rectangle<float> area; }; std::vector<Bar> bars; int inBar = -1;
     struct Bit { String text; float width, size, dy; bool bold, italic; std::vector<std::pair<const vrv::Glyph*, float>> signs; }; std::vector<Bit> run; float tx = 0, ty = 0, dy = 0; vrv::data_HORIZONTALALIGNMENT align = vrv::HORIZONTALALIGNMENT_left;
 
     AffineTransform turn() const { return groups.empty() ? AffineTransform() : groups.back().turn; }
     AffineTransform place() const { return turn().translated ((float) origin.x, (float) origin.y).scaled (k); }
-    void add (Path p) { p.applyTransform (place()); const auto b = p.getBounds(); if (p.isEmpty() || ! std::isfinite (b.getX() + b.getWidth())) return; for (auto& g : groups) if (g.staff && inBar >= 0) { auto& a = bars[(size_t) inBar].area; a = a.isEmpty() ? b : a.getUnion (b); break; } page.shapes.push_back ({ std::move (p), b.expanded (1) }); }
+    void add (Path p) { p.applyTransform (place()); const auto b = p.getBounds(); if (p.isEmpty() || ! std::isfinite (b.getX() + b.getWidth())) return; for (auto& g : groups) if (g.staff && inBar >= 0) { auto& a = bars[(size_t) inBar].area; a = a.isEmpty() ? b : a.getUnion (b); break; } if (! groups.empty() && groups.back().note) { if (heads.empty() || heads.back().id != groups.back().id) heads.push_back ({ 0, b, groups.back().id }); else heads.back().area = heads.back().area.getUnion (b); } if (! groups.empty() && groups.back().staff && b.getHeight() < 12 && b.getWidth() > 60) { if (groups.back().number < 0) lines.back().area = lines.back().area.getUnion (b); else { lines.push_back ({ 0, groups.back().number, b }); groups.back().number = -1; } } page.shapes.push_back ({ std::move (p), b.expanded (1) }); }
     void line (const Path& p, bool roundEnds = false, bool filled = false) // drawn with the pen
     {
         const auto& pen = m_penStack.top(); const float w = (float) std::max (1, pen.GetWidth()); if (pen.GetOpacity() == 0) { if (filled) add (p); return; } juce::PathStrokeType s (w, roundEnds || pen.GetLineJoin() == vrv::LINEJOIN_ROUND ? juce::PathStrokeType::curved : juce::PathStrokeType::mitered, roundEnds || pen.GetLineCap() == vrv::LINECAP_ROUND ? juce::PathStrokeType::rounded : pen.GetLineCap() == vrv::LINECAP_SQUARE ? juce::PathStrokeType::square : juce::PathStrokeType::butt); Path o;
@@ -105,7 +106,7 @@ struct Painter : vrv::DeviceContext
     }
     void StartGraphic (vrv::Object* o, const std::string&, const std::string& id, vrv::GraphicID, bool) override
     {
-        Group g { turn(), String (id), o != nullptr && o->Is (vrv::STAFF), o != nullptr && o->Is (vrv::MEASURE) }; if (g.bar) { inBar = -1; for (size_t i = 0; i < bars.size(); ++i) if (bars[i].id == g.id) inBar = (int) i; if (inBar < 0) { inBar = (int) bars.size(); bars.push_back ({ g.id, {} }); } } if (o != nullptr && (o->Is (vrv::NOTE) || o->Is (vrv::REST))) notes.push_back ({ g.id, ((float) o->GetDrawingX() + (float) origin.x) * k }); groups.push_back (std::move (g));
+        Group g { turn(), String (id), o != nullptr && o->Is (vrv::STAFF), o != nullptr && o->Is (vrv::MEASURE) }; g.note = o != nullptr && o->Is (vrv::NOTE); if (g.staff) if (auto* f = dynamic_cast<vrv::Staff*> (o)) g.number = std::max (0, f->GetN() - 1); if (g.bar) { inBar = -1; for (size_t i = 0; i < bars.size(); ++i) if (bars[i].id == g.id) inBar = (int) i; if (inBar < 0) { inBar = (int) bars.size(); bars.push_back ({ g.id, {} }); } } if (o != nullptr && (o->Is (vrv::NOTE) || o->Is (vrv::REST))) notes.push_back ({ g.id, ((float) o->GetDrawingX() + (float) origin.x) * k }); groups.push_back (std::move (g));
     }
     void EndGraphic (vrv::Object*, vrv::View*) override { if (! groups.empty()) { if (groups.back().bar) inBar = -1; groups.pop_back(); } }
     void ResumeGraphic (vrv::Object* o, std::string id) override { StartGraphic (o, {}, id, vrv::PRIMARY, false); if (! notes.empty() && notes.back().id == String (id)) notes.pop_back(); } void EndResumedGraphic (vrv::Object* o, vrv::View* v) override { EndGraphic (o, v); }
@@ -125,7 +126,7 @@ std::shared_ptr<const Engraved> engrave (const String& xml, const EngraveStyle& 
     for (int i = 0; i < n; ++i)
     {
         struct Setup : Painter { using Painter::Painter; float want = 0; bool first = true; void StartPage() override { ready (want); } }; o->pages.emplace_back(); Setup p (o->pages.back(), kit->fonts()); p.want = o->w; if (! kit->RenderToDeviceContext (i + 1, &p)) { o->problem = "A page could not be drawn"; return o; }
-        std::vector<juce::Rectangle<float>> tall; for (auto& b : p.bars) { bars[b.id] = { 0, i, b.area.getX(), b.area.getY(), b.area.getBottom(), true }; tall.push_back (b.area); } for (auto& m : p.notes) notes[m.id] = { 0, i, m.x, 0, 0, false };
+        for (auto& h : p.heads) { h.page = i; o->heads.push_back (h); } for (auto& h : p.lines) { h.page = i; o->lines.push_back (h); } std::vector<juce::Rectangle<float>> tall; for (auto& b : p.bars) { bars[b.id] = { 0, i, b.area.getX(), b.area.getY(), b.area.getBottom(), true }; tall.push_back (b.area); } for (auto& m : p.notes) notes[m.id] = { 0, i, m.x, 0, 0, false };
     }
     const auto map = juce::JSON::parse (String (kit->RenderToTimemap ("{\"includeMeasures\":true,\"includeRests\":true}"))); Engraved::Moment bar; if (auto* a = map.getArray()) for (auto& e : *a)
     {
@@ -142,6 +143,11 @@ Engraved::Place Engraved::placeOf (double q) const
 double Engraved::timeAt (int page, float x, float y) const
 {
     double best = -1; float d = 1.0e9f; for (auto& m : moments) if (m.page == page) { const float v = y < m.top ? m.top - y : y > m.bottom ? y - m.bottom : 0, e = v * 4 + std::abs (m.x - x); if (e < d) { d = e; best = m.at; } } return best;
+}
+double Engraved::timeBetween (int page, float x, float y) const
+{
+    const double near = timeAt (page, x, y); if (near < 0) return near; const Moment *a = nullptr, *b = nullptr; for (auto& m : moments) if (m.page == page && std::abs (m.at - near) < 1e-9) { a = &m; } if (a == nullptr) return near;
+    for (auto& m : moments) if (m.page == page && std::abs (m.top - a->top) < 1 && (x >= a->x ? m.x > a->x + 1 && (b == nullptr || m.x < b->x) : m.x < a->x - 1 && (b == nullptr || m.x > b->x))) b = &m; if (b == nullptr) return near; return a->at + (double) (x - a->x) / (b->x - a->x) * (b->at - a->at);
 }
 static juce::Font serif (float size, bool bold, bool italic) { return juce::Font (juce::FontOptions (juce::Font::getDefaultSerifFontName(), size, (bold ? juce::Font::bold : 0) | (italic ? juce::Font::italic : 0))); }
 void drawPage (juce::Graphics& g, const Engraved& e, int page, float s)

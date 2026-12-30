@@ -1,4 +1,4 @@
-﻿TWINLANE MANUAL, version 507
+﻿TWINLANE MANUAL, version 508
 
 
 -   Start here
@@ -250,7 +250,7 @@ Keys
 
   Tab + P                 Patterns: code that plays the instruments
 
-  Tab + 6, 7, 8, 9, 0     Code clips, terminal, sample editor, sheet music,
+  Tab + 6, 7, 8, 9, 0     Clips, terminal, sample editor, sheet music,
                           SuperCollider help
 
   Tab + M                 Mixer, and back to the grid
@@ -447,6 +447,13 @@ text. It shows every channel, or with Only this channel the one you are on.
 -   Notes: one word for each step. C4, F#2, Eb3@80 with a velocity, C4+E4+G4
     together, or a chord by name: Cm7, F4maj7, Gsus4, Adom7. - holds the note,
     . is a rest.
+-   Pitches counted from one: from C3  0 . +3 . +7 . -2 . starts at C3 and
+    says how many semitones above or below it each step is. . is a rest, and -
+    alone holds the note. Name a scale and the numbers are steps of it:
+    from C3 minor  0 1 2 3 is C, D, Eb, F. -2@80 and 0+3+7 work too.
+-   Octave -, Down, Up and Octave + move every note of the channel that the
+    cursor is in. Steps beside them says how far one step is: a semitone, or
+    the next note of a scale that you choose.
 -   Spaces and | are only there to read by. A line shorter than the pattern
     begins again until it is full.
 -   Rules work out the steps: every 4, euclid 5 16, random (with a key for
@@ -465,7 +472,7 @@ Pick one under File > Load a demo, then press Space:
 
 -   Four Minds. ChucK picks the chords and the tune, Pure Data walks under it,
     Csound answers every note, and SuperCollider hangs the sky. They only know
-    what they tell each other: open Code to read how.
+    what they tell each other: open Clips to read how.
 -   Glass Teeth, breakcore. The grid cuts up the break, and each language gets
     a bar of its own. The kick in the grid also fires a kick in Pure Data.
 -   Thirteen Stairs, a prog band in 7/8, 5/4, 13/8 and 6/4, with two guitars,
@@ -1087,8 +1094,8 @@ Rec / edit (Esc or /) turns on editing and recording. Then, while playing:
         the grid. See below.
 -   Each loop is a new audio take, and Undo steps back through takes.
 -   A pad that is sent to another track is recorded as audio on that track.
--   Moving any setting while it records writes automation. Alt+click it for
-    its lane, MIDI learn, or to clear it.
+-   Moving any setting while it records writes automation. Right-click it for
+    its lane, MIDI learn, or to delete it.
 
 hear in lets you hear the input. It is off by default to avoid feedback.
 
@@ -1360,7 +1367,7 @@ Open the Effects tab. Sound runs from top to bottom.
 -   Add effect puts one at the end. Move it with the arrows on its title, or
     drag the title. Click the dot to switch it off, the x to remove it.
     Right-click the title to duplicate it or move it to another chain.
--   Every setting automates and takes MIDI learn: Alt+click it.
+-   Every setting automates and takes MIDI learn: right-click it.
 -   Master holds the effects on everything.
 -   Crush lowers the bits and the sample rate, shown in Hz. Its menu has the
     common rates.
@@ -1764,6 +1771,29 @@ Sheet music
 File > Sheet music shows what your note lanes play as sheet music, and makes
 files of it for other musicians.
 
+Write on the page. Press Write above the sheet music. What you write goes into
+the grid, and the grid stays the only place where the notes are kept.
+
+-   Click an empty spot on a staff for a new note. The blue head shows where
+    it will go and what it is. The buttons 1/1 to 1/32 and Dotted set its
+    length, or the keys 1 to 6 and the full stop.
+
+-   Drag a note up or down by lines and spaces, with the sharps and flats of
+    the key, or sideways to another time. The up and down arrows move the
+    chosen one by a semitone, with Ctrl by an octave. Left and right move it
+    earlier or later.
+
+-   A length button changes the chosen note. Delete takes it out. Ctrl+Z
+    undoes.
+
+-   A pattern that plays more than once changes everywhere. A new note uses
+    the instrument of the note nearest to it.
+
+-   It works on every staff with five lines. In drums you can choose, move in
+    time and delete, but not add. Tab only shows. A channel with a tempo of
+    its own, and notes made by repeats or effects, can only be changed in the
+    grid.
+
 -   The pages are on the right and change as you change the song. While it
     plays, a blue line goes along and Follow turns the pages. Click a note to
     go to its step in the grid.
@@ -1814,13 +1844,13 @@ Code
 
 Blocks in four languages
 
-In the Code view, + Block adds an instrument or an effect in SuperCollider,
+In the Clips view, + Block adds an instrument or an effect in SuperCollider,
 Pure Data, Csound or ChucK. A badge shows which: SC, Pd, Cs, Ck. One channel
 can hold all four. Each list starts with Blank, then examples.
 
 -   They work like SuperCollider’s blocks: a click starts one on the next bar,
     one instrument at a time plays in a channel, effects switch on and off,
-    steps in the code lane start and stop them, Rec records them, and Play
+    steps in the clip lane start and stop them, Rec records them, and Play
     brings back the ones that were on. They land on the beat to the sample.
 -   They need nothing installed, only SuperCollider’s do.
 -   Pure Data blocks are the patch itself, drawn in the editor. What you
@@ -1899,8 +1929,9 @@ Code lane
 (The lane shows by itself on tracks that have clips. To see it on others, or
 on every track, use the track’s … menu > Code column.)
 
-A track with code clips has a third lane, to the right of its twinlane, that
-starts and stops them as the song plays.
+A track with clips has a third lane, to the right of its twinlane, that starts
+and stops them as the song plays: code, notes and sound alike, each step in
+the colour of its kind.
 
 -   Click an empty step to put a clip there. Click it again for the channel’s
     next clip: 1, 2, 3 and round again. So one channel can start a different
@@ -1951,10 +1982,10 @@ silences what you ran there and leaves the clips alone. It keeps running
 unheard and comes back in its place. To end it for good use Stop all in the
 terminal.
 
-After Stop, in the code clips area, decides about the clips that were on when
-the song stopped: come back starts the same ones again with Play, reset
-switches them all off. Clips started by steps in the code lane are not
-affected; the steps start them again.
+After Stop, in the Clips view, decides about the clips that were on when the
+song stopped: come back starts the same ones again with Play, reset switches
+them all off. Clips started by steps in the code lane are not affected; the
+steps start them again.
 
 Run in the terminal runs the selection, the ( block ) or the whole statement
 at the cursor. On a comment or an empty line it runs the next code below. What
@@ -1984,7 +2015,7 @@ sound engine. Nothing has to be installed, and no second audio device opens.
     as Workstation or anything with Window and Slider, needs the full
     SuperCollider (free, supercollider.github.io).
 
-Press Code, or code on any track. Each track is a stack of blocks that you
+Press Clips, or clips on any track. Each track is a stack of blocks that you
 build yourself, and so is the master.
 
 -   + Block adds an instrument, which makes sound, or an effect, which changes
@@ -2009,38 +2040,66 @@ its step. They need no SuperCollider.
     steps against a pattern of 16 is fine. From the grid takes the notes of
     the pattern you see, with their commands. To the grid writes them back,
     once or over the whole pattern.
-
 -   An audio clip is a sound on the channel. Drop a file on it, Load one,
     press Record to record the input, or take one from the twinlane. It
     follows the tempo the way that channel’s twinlane does. Fit stretches it
     to fill the clip; Level and Pitch are its own.
-
 -   Loops / Plays once: round and round until something else starts, or one
     time.
-
 -   Start begins on the bar chosen beside it. While the song stands still, a
     clip starts at once.
-
 -   One clip plays per channel, whether code, notes or sound. While a MIDI
     clip plays, the notes in that channel’s grid rest; they come back when it
     stops. The twinlane plays on beside both.
-
 -   Clips are saved with the song, and those that play with it are heard in
     exported sound files. A MIDI file or sheet music has only what is in the
     grid, so press To the grid first.
-
 -   Recording while the song plays begins on the next beat and ends on a whole
     number of beats.
+-   Play notes into a clip: open a clip of notes and press Record. Twinlane
+    starts it, and what you play on your keys or pads goes in, round after
+    round, on top of what is there. Press again to stop. One undo takes the
+    whole take back. How long the clip is stays as Steps says, and the grid’s
+    quantise setting counts here too.
+-   Start clips from your controller: right-click a clip, a channel’s Stop or
+    a Scene, choose MIDI learn, and hit a pad, key or button. Its name then
+    stands there. A pad that is learned no longer plays an instrument. The
+    same menu forgets it. It is saved with the song, and the MIDI channel
+    counts, so both decks of a controller can have their own.
 
--   In the grid, a right-click on a twinlane clip has Make a clip in the Code
-    page.
+Knobs, faders and jog wheels
+
+Right-click any slider, fader or knob and choose MIDI learn, then move
+something on your controller for a second. Turn a wheel both ways. Twinlane
+works out what it is: a knob or fader, a wheel without an end (three kinds are
+in use), a fine fader of 14 bits, or a pitch strip. It works with any
+controller that sends MIDI. DJ decks do too, unless they only talk to their
+own program.
+
+-   With Rec on and the song playing, what you turn is recorded as automation:
+    a jog wheel on the cutoff of an acid bass, for example.
+
+-   The MIDI channel counts, so the two decks of a controller can each have
+    their own.
+
+-   How the controller is read, in the same menu, is for when the guess was
+    wrong. It also has Turn it round, slow and fast for wheels, and Pick up
+    for knobs: nothing moves until the knob reaches the setting.
+
+-   Windows > MIDI mappings lists everything that is learned, also clips,
+    scenes and Stop all. Move something and its line lights up. The cross
+    removes one. Clear all mappings… stands apart and asks first, and Undo
+    brings them back.
+
+-   In the grid, a right-click on a twinlane clip has Make a clip in the Clips
+    view.
 
 -   Out, at the top of each strip, chooses the track its clips play through:
     they get that track’s effect blocks, effects and volume, and keep their
     own strip’s clock. It can be changed while they play.
 
 -   Drag a clip to another cell to move it, or onto another clip to swap them.
-    Hold Ctrl to copy. Steps in the code lane that play it go along.
+    Hold Ctrl to copy. Steps in the clip lane that play it go along.
 
 -   A clip ends in a pattern, Pbind(...), or a sound,
     { SinOsc.ar(220, 0, 0.1) }. One clip plays per track. It starts on the
@@ -2117,12 +2176,12 @@ never been run on this computer, Twinlane asks you once. Until you press
 Allow, or Run on a cell, the code waits.
 
 Code plays live, so MIDI and WAV export leave it out. To keep it, record it in
-the Code view:
+the Clips view:
 
 -   Rec under a channel records that channel’s code alone into its twinlane,
     from before the effects, so you can still change those. Press it again to
     finish; the clip stops and the recording takes over.
--   Rec all code does the same for every channel with a clip playing.
+-   Rec all clips does the same for every channel with a clip playing.
 -   The two thin meters under a channel’s name show what it plays: green for
     the grid (its notes and audio), red for its code. A code effect counts as
     code. Clips played through another channel show there.

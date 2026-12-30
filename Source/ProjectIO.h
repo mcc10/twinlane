@@ -10,7 +10,7 @@ SamplePtr loadAudioFile (const juce::File&, double maxSeconds = 0);
 juce::String audioWildcard();
 extern const char* const kPictures; bool isPicture (const juce::File&); SamplePtr soundFromPicture (const juce::Image&, const juce::String& name); // a sound that shows the picture in a spectrogram (PictureSound.cpp)
 bool writeWav (const juce::File&, const juce::AudioBuffer<float>&, double rate, int bits = 24);
-struct Played { double at, end; int note, vel, inst; };             // in beats from the start of the song
+struct Played { double at, end; int note, vel, inst; int track = -1, was = -1; };             // in beats from the start of the song
 std::vector<Played> playedNotes (const Song&, int track);          // what the song plays on a track, block after block
 enum MidiFiles { midiPerTrack, midiTogether }; int exportMidi (const Song&, const juce::File& folder, int how = midiPerTrack, std::vector<int> only = {}); // returns files written
 int exportStems (const Song&, const juce::File& folder, double rate); // mix + one .wav per track

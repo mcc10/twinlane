@@ -1066,6 +1066,14 @@ The channel goes onto the song's own clock, so that it stays with the rest. One 
 ## Sheet music
 **File > Sheet music** shows what your note lanes play as sheet music, and makes files of it for other musicians.
 
+**Write on the page.** Press **Write** above the sheet music. What you write goes into the grid, and the grid stays the only place where the notes are kept.
+
+- **Click an empty spot** on a staff for a new note. The blue head shows where it will go and what it is. The buttons **1/1** to **1/32** and **Dotted** set its length, or the keys 1 to 6 and the full stop.
+- **Drag a note** up or down by lines and spaces, with the sharps and flats of the key, or sideways to another time. The up and down arrows move the chosen one by a semitone, with Ctrl by an octave. Left and right move it earlier or later.
+- A length button changes the chosen note. **Delete** takes it out. Ctrl+Z undoes.
+- A pattern that plays more than once changes everywhere. A new note uses the instrument of the note nearest to it.
+- It works on every staff with five lines. In drums you can choose, move in time and delete, but not add. Tab only shows. A channel with a tempo of its own, and notes made by repeats or effects, can only be changed in the grid.
+
 - **The pages** are on the right and change as you change the song. While it plays, a blue line goes along and **Follow** turns the pages. Click a note to go to its step in the grid.
 - At the top left of the pages, choose the whole score or one part. **-**, **+** and **Fit** zoom, and so does Ctrl with the mouse wheel. **Size and paper** has the size of the notes, Letter or A4, and sideways. **Handwritten** looks like a jazz book.
 - **Make a PDF** makes it as you see it. It needs no other program. With the whole score on view and **And separate parts** on, each part gets a PDF too. They go in Documents, under Twinlane, Sheet music. If you have LilyPond, it can engrave them instead.

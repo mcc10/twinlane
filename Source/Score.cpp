@@ -155,7 +155,7 @@ Score makeScore (const Song& given)
         for (int q = 0; q < len;) { Score::Bar r; r.at = at + q; r.len = std::min (one, len - q); r.num = s.sheet.beats; r.den = s.sheet.unit; if (r.len != full) { int den = 32, num = (int) std::lround ((double) r.len * 8 / Q); while (den > 4 && num % 2 == 0) { den /= 2; num /= 2; } r.num = std::max (1, num); r.den = den; } if (q == 0) r.mark = m; for (int c = 0; c < r.len; c += Q) cells.push_back ({ r.at + c, std::min (Q, r.len - c), 1 }); o.bars.push_back (r); q += r.len; } at += len;
     }
     if (cells.empty()) return o; std::map<int, std::vector<Played>> by; std::vector<Played> tonal; std::vector<std::pair<int, int>> order; std::vector<int> drumTracks;
-    for (int t : s.layout) { const int k = partFor (s, t); if (k == partOut) continue; auto ns = playedNotes (s, t); if (ns.empty()) continue; if (k == partDrums) drumTracks.push_back (t); else { tonal.insert (tonal.end(), ns.begin(), ns.end()); order.push_back ({ t, k }); } by[t] = std::move (ns); }
+    for (int t : s.layout) { const int k = partFor (s, t); if (k == partOut) continue; auto ns = playedNotes (s, t); if (ns.empty()) continue; if (k == partDrums) drumTracks.push_back (t); else { tonal.insert (tonal.end(), ns.begin(), ns.end()); order.push_back ({ t, k }); } for (auto& n : ns) { n.track = t; n.was = n.note; } by[t] = std::move (ns); }
     if (s.sheet.key == 99) findKey (tonal, o.key, o.minor); else { o.key = s.sheet.key; o.minor = s.sheet.minor; }
     auto time = [&] (double beats) { double f = beats - std::floor (beats); if (o.swing) f = f < 2.0 / 3 ? f * 0.75 : 0.5 + (f - 2.0 / 3) * 1.5; return (std::floor (beats) + f) * Q; };
     auto chords = [&] (const std::vector<Played>& ns, bool drums, const String& track, std::vector<Score::Bar::Cell>& mine)
@@ -165,13 +165,13 @@ Score makeScore (const Song& given)
         {
             const int a = snap (mine, time (n.at), false); if (a >= at) continue; const auto nx = starts.upper_bound (a); const int next = nx == starts.end() ? at : *nx; const double gap = next - a, len = time (n.end) - time (n.at); const auto& c = cellAt (mine, a); int e; const int unit = std::max (Q / 8, Q / (c.sub == 1 ? 2 : c.sub));
             if (drums) e = std::min (next, c.at + c.len); else if (len >= gap * 0.45 && len <= gap + Q * 0.12) e = next; else { e = snap (mine, time (n.end), true); if (e < a + unit) e = a + unit; if (e > next && len <= gap) e = next; } if (e <= a) e = std::min (next, a + unit); e = std::min (e, at);
-            Score::Note k; k.midi = n.note; int voice = 0; if (drums) { k.drum = drumFor (s, n, track); voice = drumKinds()[(size_t) k.drum].foot; } auto& h = made[{ a * 2 + voice, e }]; h.at = a; h.end = e; h.accent |= n.vel >= 118 && loud < 105; bool twice = false; for (auto& q : h.notes) twice |= drums ? q.drum == k.drum : q.midi == k.midi; if (! twice) h.notes.push_back (k);
+            Score::Note k; k.midi = n.note; k.from = { n.track, n.was, (int) std::llround (n.at * NoteRef::kTicks) }; int voice = 0; if (drums) { k.drum = drumFor (s, n, track); voice = drumKinds()[(size_t) k.drum].foot; } auto& h = made[{ a * 2 + voice, e }]; h.at = a; h.end = e; h.accent |= n.vel >= 118 && loud < 105; bool twice = false; for (auto& q : h.notes) twice |= drums ? q.drum == k.drum : q.midi == k.midi; if (! twice) h.notes.push_back (k);
         }
         std::vector<Chord> v; for (auto& m : made) v.push_back (m.second); return v;
     };
     for (auto [t, k] : order)
     {
-        const auto& tr = s.tracks[(size_t) t]; Score::Part p; p.name = tr.name; p.kind = k; p.up = k == partBb ? 2 : k == partTenor ? 14 : k == partAlto ? 9 : k == partHorn ? 7 : 0; const auto& ns = by[t]; { std::vector<int> ps; for (auto& n : ns) ps.push_back (n.note); std::sort (ps.begin(), ps.end()); p.low = k == partBass && ps[ps.size() / 2] < 40; }
+        const auto& tr = s.tracks[(size_t) t]; Score::Part p; p.name = tr.name; p.kind = k; p.track = t; p.up = k == partBb ? 2 : k == partTenor ? 14 : k == partAlto ? 9 : k == partHorn ? 7 : 0; const auto& ns = by[t]; { std::vector<int> ps; for (auto& n : ns) ps.push_back (n.note); std::sort (ps.begin(), ps.end()); p.low = k == partBass && ps[ps.size() / 2] < 40; }
         const int key = o.key + (p.up ? (p.up * 7 % 12 > 6 ? p.up * 7 % 12 - 12 : p.up * 7 % 12) : 0); auto finish = [&] (std::vector<Chord>& cs) { for (auto& c : cs) { std::sort (c.notes.begin(), c.notes.end(), [] (auto& a, auto& b) { return a.midi < b.midi; }); for (auto& n : c.notes) { n.midi += p.up; spell (n, key > 7 ? key - 12 : key < -7 ? key + 12 : key, o.minor); } } };
         if (k == partPiano) for (int h = 0; h < 2; ++h) { std::vector<Played> half; for (auto& n : ns) if ((n.note >= 60) == (h == 0)) half.push_back (n); std::vector<Score::Bar::Cell> mine; auto cs = chords (half, false, {}, mine); finish (cs); p.staves.push_back (layOut (o, mine, cs, false)); }
         else
@@ -185,10 +185,22 @@ Score makeScore (const Song& given)
     {
         Score::Part p; p.kind = partDrums; p.name = drumTracks.size() == 1 ? s.tracks[(size_t) drumTracks[0]].name : String ("Drums"); std::vector<Played> ns; for (int t : drumTracks) for (auto n : by[t]) { n.note = 1000 + drumFor (s, n, s.tracks[(size_t) t].name); ns.push_back (n); } // told apart here, because each track has names of its own
         std::array<std::vector<Score::Bar::Cell>, 2> grids { cells, cells }; for (int v = 0; v < 2; ++v) { std::vector<double> on; for (auto& n : ns) if (drumKinds()[(size_t) (n.note - 1000)].foot == (v == 1)) on.push_back (time (n.at)); std::sort (on.begin(), on.end()); chooseGrids (grids[(size_t) v], on); } std::map<std::pair<int, int>, Chord> made; std::array<std::set<int>, 2> starts; for (auto& n : ns) { const int v = drumKinds()[(size_t) (n.note - 1000)].foot; starts[(size_t) v].insert (snap (grids[(size_t) v], time (n.at), false)); } double loud = 0; for (auto& n : ns) loud += n.vel; loud /= (double) ns.size();
-        for (auto& n : ns) { const int d = n.note - 1000, v = drumKinds()[(size_t) d].foot; const auto& mine = grids[(size_t) v]; const int a = snap (mine, time (n.at), false); if (a >= at) continue; const auto nx = starts[(size_t) v].upper_bound (a); const auto& c = cellAt (mine, a); auto& h = made[{ a, v }]; h.at = a; h.end = std::min (nx == starts[(size_t) v].end() ? at : *nx, c.at + c.len); h.accent |= n.vel >= 118 && loud < 105; bool twice = false; for (auto& q : h.notes) twice |= q.drum == d; if (! twice) { Score::Note k; k.drum = d; k.midi = drumKinds()[(size_t) d].gm; k.step = drumKinds()[(size_t) d].step; k.octave = drumKinds()[(size_t) d].octave; h.notes.push_back (k); } }
+        for (auto& n : ns) { const int d = n.note - 1000, v = drumKinds()[(size_t) d].foot; const auto& mine = grids[(size_t) v]; const int a = snap (mine, time (n.at), false); if (a >= at) continue; const auto nx = starts[(size_t) v].upper_bound (a); const auto& c = cellAt (mine, a); auto& h = made[{ a, v }]; h.at = a; h.end = std::min (nx == starts[(size_t) v].end() ? at : *nx, c.at + c.len); h.accent |= n.vel >= 118 && loud < 105; bool twice = false; for (auto& q : h.notes) twice |= q.drum == d; if (! twice) { Score::Note k; k.drum = d; k.from = { n.track, n.was, (int) std::llround (n.at * NoteRef::kTicks) }; k.midi = drumKinds()[(size_t) d].gm; k.step = drumKinds()[(size_t) d].step; k.octave = drumKinds()[(size_t) d].octave; h.notes.push_back (k); } }
         std::vector<Chord> cs; for (auto& m : made) cs.push_back (m.second); p.staves.push_back (layOut (o, grids[0], cs, true, &grids[1])); o.parts.push_back (std::move (p));
     }
     std::map<String, int> seen; for (auto& p : o.parts) { if (p.name.isEmpty()) p.name = "Track"; if (const int n = ++seen[p.name]; n > 1) p.name << " " << n; p.brief = p.name.replace ("Guitar", "Gtr.", true).replace ("Lead", "Ld.", true).replace ("Rhythm", "Rh.", true); if (p.brief.length() > 9) p.brief = p.brief.substring (0, 5).trim() + "."; } return o;
+}
+
+// ---------------------------------------------------------------- lines and spaces
+static int keyOf (const Score& s, const Score::Part& p) { int k = s.key; if (p.up) { const int f = p.up * 7 % 12; k += f > 6 ? f - 12 : f; } return k > 7 ? k - 12 : k < -7 ? k + 12 : k; }
+int staffPlace (int sounding, const Score& s, const Score::Part& p) { Score::Note n; n.midi = sounding + p.up; spell (n, keyOf (s, p), s.minor); return n.octave * 7 + juce::String ("CDEFGAB").indexOfChar ((juce::juce_wchar) n.step); }
+int pitchAtPlace (int place, const Score& s, const Score::Part& p)
+{
+    static const int pcs[] = { 0, 2, 4, 5, 7, 9, 11 }, order[] = { 3, 0, 4, 1, 5, 2, 6 }; place = std::max (0, place); const int l = place % 7, k = keyOf (s, p); int n = 12 * (place / 7 + 1) + pcs[l]; for (int i = 0; i < std::abs (k); ++i) if (order[k > 0 ? i : 6 - i] == l) n += k > 0 ? 1 : -1; return juce::jlimit (0, 127, n - p.up);
+}
+int topPlace (const Score::Part& p, int staff)
+{
+    if (p.kind == partDrums || p.kind == partGuitarTab) return -1; if (p.kind == partPiano) return staff == 0 ? 38 : 26; if (staff > 0) return -1; if (p.kind == partBassGuitar || p.low) return 19; if (p.kind == partBass) return 26; if (p.kind == partViola) return 32; return hasStrings (p.kind) ? 31 : 38;
 }
 
 // ---------------------------------------------------------------- MusicXML
@@ -198,7 +210,7 @@ static const char* const typeNames[] = { "whole", "half", "quarter", "eighth", "
 String toMusicXml (const Score& s, int only)
 {
     juce::MemoryOutputStream o; o << "<?xml version=\"1.0\" encoding=\"UTF-8\" standalone=\"no\"?>\n<!DOCTYPE score-partwise PUBLIC \"-//Recordare//DTD MusicXML 4.0 Partwise//EN\" \"http://www.musicxml.org/dtds/partwise.dtd\">\n<score-partwise version=\"4.0\">\n  <work><work-title>" << esc (s.title) << "</work-title></work>\n  <identification>"; if (s.composer.isNotEmpty()) o << "<creator type=\"composer\">" << esc (s.composer) << "</creator>"; o << "<encoding><software>Twinlane</software></encoding></identification>\n  <part-list>\n";
-    std::vector<int> ps; for (int i = 0; i < (int) s.parts.size(); ++i) if (only < 0 || i == only) ps.push_back (i);
+    int ids = 0; std::vector<int> ps; for (int i = 0; i < (int) s.parts.size(); ++i) if (only < 0 || i == only) ps.push_back (i);
     for (int i : ps)
     {
         const auto& p = s.parts[(size_t) i]; o << "    <score-part id=\"P" << i + 1 << "\"><part-name>" << esc (p.name) << "</part-name><part-abbreviation>" << esc (p.brief) << "</part-abbreviation>";
@@ -241,7 +253,7 @@ String toMusicXml (const Score& s, int only)
                         const auto& e = es[ei]; const size_t count = std::max<size_t> (1, e.notes.size());
                         for (size_t k = 0; k < count; ++k)
                         {
-                            const auto* n = e.notes.empty() ? nullptr : &e.notes[k]; o << (e.hidden ? "      <note print-object=\"no\">" : "      <note>"); if (k > 0) o << "<chord/>"; if (n == nullptr) o << (e.whole ? "<rest measure=\"yes\"/>" : "<rest/>"); else if (drums) o << "<unpitched><display-step>" << String::charToString ((juce::juce_wchar) n->step) << "</display-step><display-octave>" << n->octave << "</display-octave></unpitched>"; else { o << "<pitch><step>" << String::charToString ((juce::juce_wchar) n->step) << "</step>"; if (n->alter) o << "<alter>" << n->alter << "</alter>"; o << "<octave>" << n->octave << "</octave></pitch>"; }
+                            const auto* n = e.notes.empty() ? nullptr : &e.notes[k]; o << (e.hidden ? "      <note print-object=\"no\">" : n && n->from.track >= 0 ? "      <note id=\"" + n->from.id() + "_" + String (++ids) + "\">" : String ("      <note>")); if (k > 0) o << "<chord/>"; if (n == nullptr) o << (e.whole ? "<rest measure=\"yes\"/>" : "<rest/>"); else if (drums) o << "<unpitched><display-step>" << String::charToString ((juce::juce_wchar) n->step) << "</display-step><display-octave>" << n->octave << "</display-octave></unpitched>"; else { o << "<pitch><step>" << String::charToString ((juce::juce_wchar) n->step) << "</step>"; if (n->alter) o << "<alter>" << n->alter << "</alter>"; o << "<octave>" << n->octave << "</octave></pitch>"; }
                             o << "<duration>" << e.len << "</duration>"; if (n && n->tieIn) o << "<tie type=\"stop\"/>"; if (n && n->tieOut) o << "<tie type=\"start\"/>"; if (n && drums) o << "<instrument id=\"P" << i + 1 << "-I" << n->drum + 1 << "\"/>"; o << "<voice>" << st * 4 + v + 1 << "</voice>"; if (! e.whole) { o << "<type>" << typeNames[e.type] << "</type>"; for (int d = 0; d < e.dots; ++d) o << "<dot/>"; }
                             if (e.tupN > 1) o << "<time-modification><actual-notes>" << e.tupN << "</actual-notes><normal-notes>" << e.tupM << "</normal-notes></time-modification>"; if (n && (two || drums)) o << "<stem>" << (v == 1 || (drums && drumKinds()[(size_t) n->drum].foot) ? "down" : "up") << "</stem>"; if (n && drums && String (drumKinds()[(size_t) n->drum].head) != "normal") o << "<notehead>" << drumKinds()[(size_t) n->drum].head << "</notehead>"; if (staves > 1) o << "<staff>" << st + 1 << "</staff>";
                             if (n && k == 0) for (int lv = 0; lv < 3; ++lv) if (const int m = beam[ei][(size_t) lv]) o << "<beam number=\"" << lv + 1 << "\">" << (m == 1 ? "begin" : m == 2 ? "continue" : m == 3 ? "end" : m == 4 ? "forward hook" : "backward hook") << "</beam>";
