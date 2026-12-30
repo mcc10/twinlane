@@ -113,7 +113,7 @@ void Knob::type()
 }
 void Knob::mouseDown (const juce::MouseEvent& e)
 {
-    if (e.mods.isPopupMenu()) return; if (e.mods.isAltDown()) { if (onMenu) onMenu(); return; } // Alt+click, so that a touchpad's right-click never does it by accident
+    if (e.mods.isPopupMenu() || e.mods.isAltDown()) { if (onMenu) onMenu(); return; } // it only opens the menu: nothing changes until something in it is chosen
     if (! dial && valueBox().contains (e.getPosition())) return;
     held = true; if (onTouch) onTouch (true); if (! dial && track().expanded (4, 6).contains (e.getPosition()) && ! e.mods.isShiftDown()) change ((float) (e.x - track().getX()) / (float) track().getWidth()); from = value;
 }
@@ -631,7 +631,7 @@ void PatternView::press (const Hit& h, bool right)
     if (h.action == aGroup) { group (true); return; }
     if (h.action == aLess || h.action == aMore) return columns (h.track, h.action == aMore ? 1 : -1, right);
     if (h.action == aAdd) { p.addTrack ((int) p.song().layout.size()); showCursor(); return; }
-    if (h.action == mLevel && right) return; if (h.action == mLevel && juce::ModifierKeys::currentModifiers.isAltDown()) { automationMenu (p.ui.track, kMasterVolKey); return; }
+    if (h.action == mLevel && right) { automationMenu (p.ui.track, kMasterVolKey); return; } if (h.action == mLevel && juce::ModifierKeys::currentModifiers.isAltDown()) { automationMenu (p.ui.track, kMasterVolKey); return; }
     if (h.action == mLevel) { if (p.linkLfo >= 0) { p.touch (p.ui.track, kMasterVolKey, true); p.touch (p.ui.track, kMasterVolKey, false); return; } faderDrag = true; groupFrom = p.song().master.level; p.touch (dragOn = p.ui.track, kMasterVolKey, true); repaint(); return; }
     if (h.action == mMixer) { if (onMixer) onMixer(); return; }
     if (h.action >= sName && h.action <= sAdd)
@@ -654,7 +654,7 @@ void PatternView::press (const Hit& h, bool right)
         if (h.action >= gSlot) { slotDrag = h.action - gSlot; dragGroup = h.track; slotTo = -1; slotMoved = false; return; } // opens when let go, unless it is dragged
         if (h.action == gFx) return open(); if (h.action == gAdd) { open(); if (onGroupAdd) onGroupAdd(); return; }
         if (h.action >= gDot) { const auto k = (size_t) (h.action - gDot); p.edit ([&] (Song& s) { auto& c = s.groups[g].fx; if (k < c.size()) c[k].on = ! c[k].on; }); repaint(); return; }
-        if (h.action == gLevel && right) return; if (h.action == gLevel) { groupDrag = h.track; groupFrom = p.song().groups[g].level; p.touch (dragOn = p.ui.track, kGroupVolKey + groupDrag, true); if (juce::ModifierKeys::currentModifiers.isAltDown()) { p.touch (dragOn, kGroupVolKey + groupDrag, false); automationMenu (p.ui.track, kGroupVolKey + std::exchange (groupDrag, -1)); } return; }
+        if (h.action == gLevel && right) { automationMenu (p.ui.track, kGroupVolKey + h.track); return; } if (h.action == gLevel) { groupDrag = h.track; groupFrom = p.song().groups[g].level; p.touch (dragOn = p.ui.track, kGroupVolKey + groupDrag, true); if (juce::ModifierKeys::currentModifiers.isAltDown()) { p.touch (dragOn, kGroupVolKey + groupDrag, false); automationMenu (p.ui.track, kGroupVolKey + std::exchange (groupDrag, -1)); } return; }
         p.edit ([&] (Song& s) { auto& x = s.groups[g]; if (h.action == gFold) x.folded = ! x.folded; else if (h.action == gMute) x.mute = ! x.mute; else x.solo = ! x.solo; });
         if (h.action == gFold) resized(); repaint(); return;
     }
