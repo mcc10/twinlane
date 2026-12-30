@@ -1249,11 +1249,12 @@ void Engine::keepLoops (Song& s) // what is in the loops goes into the song that
 }
 void Engine::pedals (juce::MidiBuffer& midi)
 {
-    if (midi.isEmpty() || graph == nullptr || (graph->loopKeys.empty() && ! pedalLearn && silenceKey < 0)) return; pedalScratch.clear();
+    if (midi.isEmpty() || graph == nullptr || (graph->loopKeys.empty() && ! pedalLearn && silenceKey < 0 && graph->song->launches.empty())) return; pedalScratch.clear();
     for (const auto m : midi)
     {
         const auto msg = m.getMessage(); const int kind = msg.isController() ? 0 : msg.isNoteOnOrOff() ? 1 : -1; if (kind < 0) { pedalScratch.addEvent (msg, m.samplePosition); continue; } const int number = kind ? msg.getNoteNumber() : msg.getControllerNumber(); const bool down = kind ? msg.isNoteOn() : msg.getControllerValue() >= 64;
-        if (pedalLearn && down) { pedalHeard = kind * 128 + number; pedalLearn = false; continue; } if (kind * 128 + number == silenceKey) { if (down) { panicFlag = true; silenceAsked = true; } continue; } bool mine = false;
+        if (pedalLearn && down) { pedalChannel = msg.getChannel(); pedalHeard = kind * 128 + number; pedalLearn = false; continue; } if (kind * 128 + number == silenceKey) { if (down) { panicFlag = true; silenceAsked = true; } continue; } bool mine = false;
+        for (size_t i = 0; i < graph->song->launches.size() && i < 256; ++i) if (const int key = msg.getChannel() * 256 + kind * 128 + number; graph->song->launches[i].key == key) { mine = true; if (down && (kind || ! launchDown[i])) { const auto s = launchFifo.write (1); if (s.blockSize1 > 0) launchBuf[(size_t) s.startIndex1] = key; } launchDown[i] = down; } if (mine) continue;
         for (size_t i = 0; i < graph->loopKeys.size(); ++i)
         {
             const auto& k = graph->loopKeys[i]; if (k.kind != kind || k.number != number) continue; mine = true; auto& was = pedalDown[i % 64]; const bool press = (k.every && kind == 0) || (down && ! was), up = ! down && was; was = down; const auto at = clock + m.samplePosition;
@@ -1411,6 +1412,11 @@ void Engine::gather (int t, int n, double endsAt)
     {
         const auto& m = live_[(size_t) i]; const bool mine = m.track == t; if (m.on && ! mine) continue; // releases go to every track, in case another was selected while the key was down
         addEvent (t, { m.offset, m.on ? 0 : 1, -1, m.note, m.inst, m.velocity, 0, 0, false });
+        if (const int into = partRec; into >= 0 && ! m.made && mine && into / kClips == t)
+        {
+            const auto* c = partOf (t, into % kClips); const double at = ts.run - ts.part.start + linc * m.offset; if (! run || c == nullptr || c->sound || ts.part.row != into % kClips || at < 0 || (c->once && at >= c->lines)) continue; NoteEvent ne { t, into % kClips, 0, 0, m.note, m.velocity, m.on, false, m.inst }; ne.kind = NoteEvent::intoClip; const long now = (long) std::floor (at); long k = now;
+            if (quantise && m.on) k = (long) std::floor (at + 0.5); else ne.delay = (int) ((at - (double) now) * 256.0); if (k > now) { if (ts.partSkip != k) ts.partSkips.reset(); ts.partSkip = k; ts.partSkips[(size_t) m.note] = true; } ne.line = (int) (k % c->lines); say (ne); continue;
+        }
         if (m.made || ! recording || ! mine) continue;
         int to = t; if (const auto* r = m.inst >= 0 && m.inst < (int) song->instruments.size() && song->instruments[(size_t) m.inst] ? song->instruments[(size_t) m.inst]->rack.get() : nullptr) if (const int pad = r->padFor (m.note); pad >= 0 && song->has (r->pads[(size_t) pad].out)) to = r->pads[(size_t) pad].out; // a pad with a track of its own is written there
         if (armed[(size_t) to]) continue; auto& home = tracks[(size_t) to];

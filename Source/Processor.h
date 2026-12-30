@@ -11,6 +11,7 @@
 #include "SynthLibrary.h"
 #include "UserSynths.h"
 #include "VideoRoom.h"
+#include <optional>
 #include "PhoneMic.h"
 #include <set>
 
@@ -107,7 +108,7 @@ public:
     int addBlock (int channel, bool effect, int at = -1, const juce::String& text = {}, const juce::String& lang = {}, const juce::String& name = {}); void removeBlock (int channel, int row); int moveBlock (int channel, int row, int toChannel, int at, bool copy);
     void setBlockLanguage (int channel, int row, const juce::String& key), nameBlock (int channel, int row, const juce::String&), fillBlock (int channel, int row, const juce::String& text, const juce::String& key, const juce::String& name);
     void deleteAutomation (int track, int param, bool everyPattern); int addSendTrack(); void removeSendTrack (int), sendTrackMenu (int, std::function<void (int chain)> effects); void silence(), silenceTick(); bool silenceLearn = false, silenceDown = false;
-    int addPart (int channel, int at, tl::StackClipPtr, const juce::String& name, int into = -1); void editPart (int channel, int row, const std::function<tl::StackClipPtr (const tl::StackClip&)>&, bool undoable = true), partTick(), recordToClip (int channel, int row); std::array<bool, (size_t) (tl::kTracks * tl::kClips)> wasPart {}; // clips of notes and of sound (see Stack.h)
+    int addPart (int channel, int at, tl::StackClipPtr, const juce::String& name, int into = -1); void editPart (int channel, int row, const std::function<tl::StackClipPtr (const tl::StackClip&)>&, bool undoable = true), partTick(), recordToClip (int channel, int row), recordNotesTo (int channel, int row), recordPartNote (const tl::NoteEvent&), launchTick(), launchScene (int), stopChannel (int), learnLaunch (int does, int channel, int row), forgetLaunch (int does, int channel, int row); bool notesGoTo (int c, int r) const { return engine.partRec == c * tl::kClips + r; } std::optional<tl::LaunchKey> launchLearn; bool partRan = false, partMarked = false; std::array<bool, (size_t) (tl::kTracks * tl::kClips)> wasPart {}; // clips of notes and of sound (see Stack.h)
     void setCodeText (int channel, int row, const juce::String&);
     bool codeRecording (int channel) const { return channel == kMasterTake ? rec.state != recIdle && rec.mix : engine.armed[(size_t) channel] && model.tracks[(size_t) channel].recordCode; }
     static constexpr int kMasterTake = tl::kMaster;

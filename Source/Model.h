@@ -587,6 +587,8 @@ inline int movePadNotes (std::vector<PatternPtr>& patterns, std::array<Track, kT
     return moved;
 }
 
+// A pad, key or button of a controller that starts a clip, stops a channel or starts a scene. key: MIDI channel * 256 + 128 for a note + its number. channel, row: of the clip; for a scene, row alone
+struct LaunchKey { enum { clip, stop, scene, kDoes }; int key = 0, does = clip, channel = 0, row = 0; bool same (const LaunchKey& o) const { return does == o.does && row == o.row && channel == o.channel; } juce::String name() const { return key & 128 ? juce::MidiMessage::getMidiNoteName (key & 127, true, true, 4) : "CC " + juce::String (key & 127); } };
 struct CcMap { int cc, track, param; }; // track -1 = whichever track is selected
 
 // One controller may show up as several MIDI ports: an MPD226 is "MPD226", "MIDIIN2 (MPD226)" and so on, or "MPD226 Port A". This is the box itself.
@@ -608,7 +610,7 @@ struct Song
     std::array<Track, kTracks> tracks;
     std::vector<InstPtr> instruments;
     struct Move { int id = 0, was = 0, from = 0, to = 0; } moved; // the last time an instrument changed places, so that what sounds goes along
-    std::vector<CcMap> ccMap;
+    std::vector<CcMap> ccMap; std::vector<LaunchKey> launches; juce::String launchName (int does, int channel, int row) const { for (auto& k : launches) if (k.same ({ 0, does, channel, row })) return k.name(); return {}; }
     std::vector<Board> boards;    // MIDI controllers that stay on one instrument. One that is not here follows what is chosen
     const Board* boardOf (const juce::String& name) const { for (auto& b : boards) if (b.name == name) return &b; return nullptr; }
     std::vector<Lfo> lfos;        // up to kLfos
@@ -651,7 +653,7 @@ struct Song
         layout.erase (layout.begin() + posOf (t)); resetTrack (t);
         for (auto& i : instruments) if (i && i->rack) { bool used = false; for (auto& p : i->rack->pads) used |= p.out == t; if (used) { auto n = std::make_shared<Instrument> (*i); auto k = std::make_shared<Rack> (*i->rack); for (auto& p : k->pads) if (p.out == t) p.out = -1; n->rack = k; i = n; } }
         for (auto& i : instruments) if (i && i->out == t) { auto n = std::make_shared<Instrument> (*i); n->out = -1; i = n; }
-        std::erase_if (ccMap, [t] (auto& m) { return m.track == t; }); std::erase_if (boards, [t] (auto& b) { return b.track == t; }); for (auto& l : lfos) { std::erase_if (l.to, [t] (auto& x) { return x.track == t && x.key < kParams; }); if (l.clock == t) l.clock = -1; } tidyGroups();
+        std::erase_if (ccMap, [t] (auto& m) { return m.track == t; }); std::erase_if (launches, [t] (auto& k) { return k.does != LaunchKey::scene && k.channel == t; }); std::erase_if (boards, [t] (auto& b) { return b.track == t; }); for (auto& l : lfos) { std::erase_if (l.to, [t] (auto& x) { return x.track == t && x.key < kParams; }); if (l.clock == t) l.clock = -1; } tidyGroups();
     }
     // Blocks are places in the song, sorted. The copies go in after the last of them; returns where, or -1 if the song is full.
     // With `fresh` each pattern is copied once, so 1 1 2 becomes 3 3 4.

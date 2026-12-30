@@ -13,7 +13,7 @@ void Engine::changePart (int t, int row, double start)
     auto& ts = tracks[(size_t) t]; auto& now = ts.part; const auto* p = partOf (t, row); if (p == nullptr) row = -1; const auto* was = partOf (t, now.row); if (now.row < 0 && row < 0) return;
     const bool notes = was != nullptr && ! was->sound, notesNow = p != nullptr && ! p->sound; if (was != nullptr && was->sound) ts.partOld = now; if (notes || notesNow) ts.partTurn = true;
     if (notes && ! notesNow) ts.scan = std::min (ts.scan, std::max (0.0, ts.local + start - ts.run - 1.0e-6)); // the grid goes on from this step
-    now = {}; now.row = row; now.start = start; now.scan = 0; now.gain = song->plays (t, Song::code, currentPattern()) && ! partsHushed ? 1.0f : 0.0f; partRow[(size_t) t] = row; if (row < 0) partPos[(size_t) t] = 0;
+    ts.partSkip = -1; now = {}; now.row = row; now.start = start; now.scan = 0; now.gain = song->plays (t, Song::code, currentPattern()) && ! partsHushed ? 1.0f : 0.0f; partRow[(size_t) t] = row; if (row < 0) partPos[(size_t) t] = 0;
 }
 // Lets clips start and stop that are due now. Returns how many samples it is until the next one is.
 int Engine::cueParts (int t, bool turning)
@@ -60,7 +60,7 @@ void Engine::collectPart (int t, double linc, int n)
 {
     auto& ts = tracks[(size_t) t]; const auto& p = *partOf (t, ts.part.row); const bool on = song->plays (t, Song::code, currentPattern()) && ! partsHushed; if (! on && ts.partOn) for (int c = 0; c < kCols; ++c) addEvent (t, { 0, 1, c, 0, -1, 0, 0, 0, false }); ts.partOn = on;
     const double at = ts.run - ts.part.start; double end = std::min (at + linc * n, ts.partEnd - ts.part.start - 1.0e-9); if (p.once) end = std::min (end, (double) p.lines);
-    if (on && end > ts.part.scan) { const double local = std::exchange (ts.local, at), scan = std::exchange (ts.scan, ts.part.scan); const long skip = std::exchange (ts.skipLine, -1L); collect (t, p.body, p.lines, end, linc, n, kCols); ts.local = local; ts.scan = scan; ts.skipLine = skip; }
+    if (on && end > ts.part.scan) { const double local = std::exchange (ts.local, at), scan = std::exchange (ts.scan, ts.part.scan); const long skip = std::exchange (ts.skipLine, ts.partSkip); std::swap (ts.skipNotes, ts.partSkips); collect (t, p.body, p.lines, end, linc, n, kCols); std::swap (ts.skipNotes, ts.partSkips); ts.local = local; ts.scan = scan; ts.skipLine = skip; }
     ts.part.scan = std::max (ts.part.scan, end);
 }
 void Engine::playPart (int t, const StackClip& p, double q, double linc, float* l, float* r, int n, float& gain, float to)

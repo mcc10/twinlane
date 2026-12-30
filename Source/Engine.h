@@ -23,7 +23,7 @@ struct Take
     double lines = 0; bool moved = false;
 };
 
-struct NoteEvent { int track, pattern, line, delay, note, vel; bool on, stepInput; int inst = -1; enum Kind { byHand, made, ends, wipe } kind = byHand; float len = 0; }; // made: by a pattern, len lines long, or 0 until its `ends` says so. wipe: a recording goes over this lane from the top
+struct NoteEvent { int track, pattern, line, delay, note, vel; bool on, stepInput; int inst = -1; enum Kind { byHand, made, ends, wipe, intoClip /* pattern is then the clip's row */ } kind = byHand; float len = 0; }; // made: by a pattern, len lines long, or 0 until its `ends` says so. wipe: a recording goes over this lane from the top
 struct CcEvent { int cc, value; };
 
 struct HostInfo { bool valid = false, playing = false; double bpm = 120, ppq = 0; };
@@ -222,7 +222,7 @@ private:
         float gL = -1, gR = -1; // -1: jump straight to the first value, so an opening hit keeps its attack
         double speed = 1; long speedLine = -1; double codeLines = 0, codeShift = 0; float codeGain = -1, twinGain = 1; int twinAt = -1; bool gridOn = true;
         double run = 0, partScan = 0, partEnd = 1.0e18; /* run: the lane's lines on a clock that goes on where a pattern ends. partEnd: where on it the clip that plays gives way */ struct PartPlay { int row = -1; double start = 0, scan = 0; float gain = 1; } part, partOld; int partWant = kNoPart, partSoon = kNoPart; /* what comes at partEnd */ double partAt = 0; bool partTurn = false, partOn = true;
-        long skipLine = -1; std::bitset<128> skipNotes;
+        long skipLine = -1, partSkip = -1; std::bitset<128> skipNotes, partSkips;
         Take* take = nullptr;
         bool recActive = false;
         std::array<Tail, 12> tails; long lap = 0; int laps = 0; // laps: ends of the lane passed since play
@@ -278,7 +278,7 @@ private:
     juce::CriticalSection buildLock; std::map<int, std::shared_ptr<Device>> devices; std::map<int, std::shared_ptr<NoteStage>> noteStages;
 public:
     std::atomic<int> listenTo { 0 }; // the effect whose side-chain is heard
-    std::vector<LoopKey> loopKeys; /* message thread; an edit takes them over */ std::atomic<int> pedalHeard { -1 }; std::atomic<bool> pedalLearn { false }; // the last pedal or key while learning: kind * 128 + number
+    std::vector<LoopKey> loopKeys; /* message thread; an edit takes them over */ std::atomic<int> pedalHeard { -1 }; std::atomic<bool> pedalLearn { false }; std::atomic<int> pedalChannel { 1 }; juce::AbstractFifo launchFifo { 64 }; std::array<int, 64> launchBuf {}; std::bitset<256> launchDown; bool popLaunch (int& key) { const auto s = launchFifo.read (1); if (s.blockSize1 == 0) return false; key = launchBuf[(size_t) s.startIndex1]; return true; } /* a learned pad was hit: see LaunchKey */ std::atomic<int> partRec { -1 }; /* channel * kClips + row of the clip that what you play goes into */ // the last pedal or key while learning: kind * 128 + number
     void pedals (juce::MidiBuffer&); // audio thread, before process: takes out what belongs to a looper
     std::vector<Graph::Loop> loopers() { const juce::ScopedLock sl (buildLock); return loopList; } void forgetLoops(); void keepLoops (Song&); std::vector<Graph::Loop> loopList; struct Kept { int changes; SamplePtr sound; }; std::map<int, Kept> loopsKept;
     float turnedDown (int slot) { const juce::ScopedLock sl (buildLock); const auto it = devices.find (slot); return it != devices.end() && it->second ? it->second->cut.load() : 1.0f; } // 1 = not at all

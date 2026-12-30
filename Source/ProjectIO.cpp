@@ -67,6 +67,7 @@ void saveSong (const Song& s, juce::OutputStream& out)
             .setProperty ("clock", l.clock, nullptr).setProperty ("restart", l.restart, nullptr).setProperty ("once", l.once, nullptr).setProperty ("smooth", l.smooth, nullptr).setProperty ("phase", l.phase, nullptr);
         for (auto& x : l.to) v.appendChild (ValueTree ("To").setProperty ("t", x.track, nullptr).setProperty ("p", x.key, nullptr).setProperty ("a", x.from, nullptr).setProperty ("b", x.to, nullptr).setProperty ("on", x.on, nullptr), nullptr); root.appendChild (v, nullptr);
     }
+    for (auto& k : s.launches) root.appendChild (ValueTree ("LAUNCH").setProperty ("key", k.key, nullptr).setProperty ("does", k.does, nullptr).setProperty ("t", k.channel, nullptr).setProperty ("row", k.row, nullptr), nullptr);
     for (auto& m : s.ccMap) root.appendChild (ValueTree ("CC").setProperty ("cc", m.cc, nullptr).setProperty ("t", m.track, nullptr).setProperty ("p", m.param, nullptr), nullptr);
 
     ValueTree samples ("SAMPLES");
@@ -299,6 +300,7 @@ std::shared_ptr<Song> loadSong (juce::InputStream& in)
             l.clock = (int) num ("clock", -1, -1, kTracks - 1); l.restart = (int) num ("restart", lfoPattern, 0, 2); l.once = v["once"]; l.smooth = (float) num ("smooth", 0.1, 0, 1); l.phase = (float) num ("phase", 0, 0, 1);
             for (auto x : v) l.to.push_back ({ juce::jlimit (0, kTracks - 1, (int) x["t"]), (int) x["p"], juce::jlimit (0.0f, 1.0f, (float) x["a"]), juce::jlimit (0.0f, 1.0f, (float) x["b"]), (bool) x.getProperty ("on", true) }); s->lfos.push_back (std::move (l));
         }
+        else if (v.hasType ("LAUNCH")) { const LaunchKey k { juce::jlimit (0, 17 * 256, (int) v["key"]), juce::jlimit (0, LaunchKey::kDoes - 1, (int) v["does"]), juce::jlimit (0, (int) kMaster, (int) v["t"]), juce::jlimit (0, kCodeRows - 1, (int) v["row"]) }; if (s->launches.size() < 256) s->launches.push_back (k); }
         else if (v.hasType ("CC")) s->ccMap.push_back ({ v["cc"], juce::jlimit (-1, kTracks - 1, (int) v["t"]), (int) v["p"] });
         else if (v.hasType ("INST"))
         {

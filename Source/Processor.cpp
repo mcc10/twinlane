@@ -738,9 +738,9 @@ int Processor::loopToInstrument (int slot) { int number; const auto d = loopOf (
 
 void Processor::timerCallback()
 {
-    silenceTick(); tidyColumns(); engine.keysBase = 12 * ui.octave; for (auto& l : engine.loopers()) l.dev->tend();
+    silenceTick(); launchTick(); tidyColumns(); engine.keysBase = 12 * ui.octave; for (auto& l : engine.loopers()) l.dev->tend();
     NoteEvent n;
-    while (engine.popNote (n)) if (n.kind == NoteEvent::byHand) recordNote (n); else recordMade (n);
+    while (engine.popNote (n)) if (n.kind == NoteEvent::byHand) recordNote (n); else if (n.kind == NoteEvent::intoClip) recordPartNote (n); else recordMade (n);
     if (! engine.recording) chordKeys.clear();
     CcEvent c;
     const auto ms = juce::Time::getMillisecondCounter();
@@ -1018,7 +1018,7 @@ void Processor::removeBlock (int c, int r)
 {
     if (model.codeOf (c).runs (r)) stopCode (c, r); edit ([&] (Song& s)
     {
-        auto& x = s.codeOf (c); x.order = x.blocks(); std::erase (x.order, r); x.text[(size_t) r] = {}; x.lang[(size_t) r] = {}; x.names[(size_t) r] = {}; if (! isFxRow (r)) x.parts[(size_t) r] = nullptr; if (x.order.empty()) x.order.push_back (0); if (isFxRow (r) || c == kMaster) return;
+        auto& x = s.codeOf (c); x.order = x.blocks(); std::erase (x.order, r); x.text[(size_t) r] = {}; x.lang[(size_t) r] = {}; x.names[(size_t) r] = {}; std::erase_if (s.launches, [=] (auto& k) { return k.does == LaunchKey::clip && k.channel == c && k.row == r; }); if (! isFxRow (r)) x.parts[(size_t) r] = nullptr; if (x.order.empty()) x.order.push_back (0); if (isFxRow (r) || c == kMaster) return;
         for (auto& ref : s.patterns) { bool used = false; for (auto& q : ref->tracks[(size_t) c].code) used |= q.clip == r; if (! used) continue; auto p = std::make_shared<Pattern> (*ref); std::erase_if (p->tracks[(size_t) c].code, [r] (auto& q) { return q.clip == r; }); ref = p; }
     });
 }
@@ -1029,7 +1029,7 @@ int Processor::moveBlock (int c, int r, int c2, int at, bool copy) // at: before
     if (copy) { const auto& x = model.codeOf (c); return addBlock (c2, isFxRow (r), at, juce::String (x.text[(size_t) r]), juce::String (x.lang[(size_t) r]), juce::String (x.names[(size_t) r])); }
     if (c == c2) { edit ([&] (Song& s) { auto& x = s.codeOf (c); auto v = x.blocks(); const auto i = std::find (v.begin(), v.end(), r); if (i == v.end()) return; const int was = (int) (i - v.begin()); v.erase (i); v.insert (v.begin() + juce::jlimit (0, (int) v.size(), at > was ? at - 1 : at), r); x.order = v; }); return r; }
     const int to = model.codeOf (c2).freeRow (isFxRow (r)); if (to < 0) return -1; const bool on = model.codeOf (c).runs (r); if (on) stopCode (c, r);
-    edit ([&] (Song& s) { auto& a = s.codeOf (c); auto& b = s.codeOf (c2); a.order = a.blocks(); b.order = b.blocks(); std::erase (a.order, r); if (a.order.empty()) a.order.push_back (0); b.order.insert (b.order.begin() + juce::jlimit (0, (int) b.order.size(), at), to); a.take (r, b, to); if (! isFxRow (r)) moveClipSteps (s.patterns, c, r, c2, to); });
+    edit ([&] (Song& s) { auto& a = s.codeOf (c); auto& b = s.codeOf (c2); a.order = a.blocks(); b.order = b.blocks(); std::erase (a.order, r); if (a.order.empty()) a.order.push_back (0); b.order.insert (b.order.begin() + juce::jlimit (0, (int) b.order.size(), at), to); a.take (r, b, to); for (auto& k : s.launches) if (k.does == LaunchKey::clip && k.channel == c && k.row == r) { k.channel = c2; k.row = to; } if (! isFxRow (r)) moveClipSteps (s.patterns, c, r, c2, to); });
     if (on) launchCode (c2, to); return to;
 }
 int Processor::addSendTrack() { for (int c = 0; c < kReturns; ++c) if (! model.hasBack (c)) { edit ([c] (Song& s) { s.returns[(size_t) c].shown = true; }); return c; } return -1; }
@@ -1046,6 +1046,37 @@ void Processor::silenceTick() // 60 times a second, whatever the window is doing
     if (silenceLearn) { if (const int h = engine.pedalHeard.exchange (-1); h >= 0) { silenceLearn = false; engine.silenceKey = h; settings().setValue ("silenceKey", h); earSays = "That now stops all sound"; earSaid = juce::Time::getMillisecondCounter(); } }
     if (engine.silenceAsked.exchange (false)) silence();
     const bool down = ! inHost() && juce::KeyPress::isKeyCurrentlyDown (juce::KeyPress::F12Key) && juce::Process::isForegroundProcess(); if (down && ! silenceDown) silence(); silenceDown = down; // in every window of the program
+}
+// ---- pads that start clips, and notes that go into one
+void Processor::learnLaunch (int does, int c, int r) { launchLearn = LaunchKey { 0, does, c, r }; silenceLearn = false; engine.pedalHeard = -1; engine.pedalLearn = true; earSays = "Now hit a pad, key or button. Esc leaves it as it was"; earSaid = juce::Time::getMillisecondCounter(); sendChangeMessage(); }
+void Processor::forgetLaunch (int does, int c, int r) { edit ([=] (Song& s) { std::erase_if (s.launches, [=] (auto& k) { return k.same ({ 0, does, c, r }); }); }); }
+void Processor::launchTick()
+{
+    if (launchLearn) if (const int h = engine.pedalHeard.exchange (-1); h >= 0)
+    {
+        auto k = *launchLearn; launchLearn.reset(); k.key = engine.pedalChannel * 256 + h; if (h == engine.silenceKey) earSays = "That one stops all sound. Choose another"; else { edit ([&] (Song& s) { std::erase_if (s.launches, [&] (auto& x) { return x.key == k.key || x.same (k); }); s.launches.push_back (k); }); earSays = k.name() + " now " + (k.does == LaunchKey::clip ? "starts this clip" : k.does == LaunchKey::stop ? "stops this channel's clips" : "starts scene " + juce::String (k.row + 1)); } earSaid = juce::Time::getMillisecondCounter(); sendChangeMessage();
+    }
+    for (int key; engine.popLaunch (key);) for (const auto& k : std::vector<LaunchKey> (model.launches)) if (k.key == key) { if (k.does == LaunchKey::scene) launchScene (k.row); else if (k.channel == kMaster || model.has (k.channel)) { if (k.does == LaunchKey::stop) stopChannel (k.channel); else if (model.codeOf (k.channel).text[(size_t) k.row].containsNonWhitespaceChars()) launchCode (k.channel, k.row); } break; }
+    if (const int into = engine.partRec; into >= 0) { const int c = into / kClips; if (engine.playing) partRan = true; const auto* x = model.has (c) ? model.codeOf (c).part (into % kClips) : nullptr; if (x == nullptr || x->sound || (partRan && ! engine.playing)) { engine.partRec = -1; sendChangeMessage(); } }
+}
+void Processor::launchScene (int n) // the same place in every channel's clips. A channel that has nothing there stops
+{
+    std::vector<int> all (model.layout.begin(), model.layout.end()); all.push_back (kMaster); for (int c : all) { int r = -1, k = 0; for (int q : model.codeOf (c).blocks()) if (! isFxRow (q) && k++ == n) r = q; if (r >= 0 && model.codeOf (c).text[(size_t) r].containsNonWhitespaceChars()) launchCode (c, r); else if (c != kMaster && model.codeOf (c).playing >= 0) stopCode (c, model.codeOf (c).playing); }
+}
+void Processor::stopChannel (int c) { for (int r = 0; r < kClips; ++r) if (model.codeOf (c).runs (r) || code.cells[(size_t) c][(size_t) r] == CodeBridge::playing) stopCode (c, r); }
+void Processor::recordNotesTo (int c, int r)
+{
+    if (notesGoTo (c, r)) { engine.partRec = -1; sendChangeMessage(); return; } const auto* x = c == kMaster ? nullptr : model.codeOf (c).part (r); if (x == nullptr || x->sound) return; selectTrack (c); partRan = partMarked = false; engine.partRec = c * kClips + r; if (engine.partRow[(size_t) c] != r) launchCode (c, r); if (! engine.playing) togglePlay(); sendChangeMessage();
+}
+void Processor::recordPartNote (const NoteEvent& n)
+{
+    if (! model.has (n.track)) return; const auto* was = model.codeOf (n.track).part (n.pattern); if (was == nullptr || was->sound || n.line >= was->lines) return; const int inst = n.inst >= 0 ? n.inst : engine.currentInst.load(); const auto ip = inst < (int) model.instruments.size() ? model.instruments[(size_t) inst] : nullptr;
+    if (! n.on && (! ui.recordOffs || ! ip || ! ip->stopsOnRelease())) return; if (! n.on && ip->rack) if (const int k = ip->rack->padFor (n.note); k < 0 || ip->rack->pads[(size_t) k].mode != padGate) return;
+    auto p = std::make_shared<StackClip> (*was); auto& pt = p->body; int c = 0;
+    if (n.on) { c = pt.columnFor (n.line, n.note, n.delay, kCols); if (c >= kCols) return; }
+    else { bool found = false; for (int back = 0; back < p->lines && ! found; ++back) for (int i = 0; i < kCols && ! found; ++i) if (pt.cell ((n.line - back + p->lines) % p->lines, i).note == n.note) { c = i; found = true; } if (! found || pt.cell (n.line, c).note != kEmpty) return; }
+    if (! std::exchange (partMarked, true)) pushUndo(); // one undo takes back the whole take
+    pt.cell (n.line, c) = n.on ? Cell { n.note, inst, n.vel, n.delay } : Cell { kOff, -1, -1, n.delay }; model.codeOf (n.track).parts[(size_t) n.pattern] = p; publish();
 }
 // ---- clips of notes and of sound, in the same stacks
 int Processor::addPart (int c, int at, StackClipPtr p, const juce::String& name, int into) // into: an empty block that takes it

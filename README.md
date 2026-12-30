@@ -15,7 +15,7 @@ In the standalone, pick your interface under Options > Audio/MIDI Settings. For 
 
 A new project holds one modular synth: play it with the Z and Q rows of the keyboard. For something busier, pick one under File > Load a demo, then press Space:
 
-- **Four Minds.** ChucK picks the chords and the tune, Pure Data walks under it, Csound answers every note, and SuperCollider hangs the sky. They only know what they tell each other: open **Code** to read how.
+- **Four Minds.** ChucK picks the chords and the tune, Pure Data walks under it, Csound answers every note, and SuperCollider hangs the sky. They only know what they tell each other: open **Clips** to read how.
 - **Glass Teeth**, breakcore. The grid cuts up the break, and each language gets a bar of its own. The kick in the grid also fires a kick in Pure Data.
 - **Thirteen Stairs**, a prog band in 7/8, 5/4, 13/8 and 6/4, with two guitars, bass, piano and drums. See Windows > Sheet music for the score and the tab.
 - **Peace Love Music**, ambient, with pictures in the sound. To see them, go to Windows > **Eyes**, remove the layer that is there, add **+ Layer > Pictures in the sound**, and switch the open eye on.
@@ -84,7 +84,7 @@ SuperCollider is inside Twinlane: its language, its classes, its help and its so
 - **If you have SuperCollider installed**, Twinlane uses that one's language, because it can also open windows. **Alt+click** the button with SuperCollider's state on the code page to use the one inside Twinlane instead.
 - **The one inside has no windows of its own.** Code that opens a window, such as **Workstation** or anything with `Window` and `Slider`, needs the full SuperCollider (free, supercollider.github.io).
 
-Press **Code**, or **code** on any track. Each track is a stack of blocks that you build yourself, and so is the master.
+Press **Clips**, or **clips** on any track. Each track is a stack of blocks that you build yourself, and so is the master.
 
 - **+ Block** adds an **instrument**, which makes sound, or an **effect**, which changes the channel's sound. A channel holds up to 12 instruments and 8 effects.
 - One instrument plays at a time. Any number of effects can be on: the sound goes through them from the top down.
@@ -102,10 +102,12 @@ The same stacks hold clips of notes and of sound. **+ Block > MIDI clip** or **A
 - One clip plays per channel, whether code, notes or sound. **While a MIDI clip plays, the notes in that channel's grid rest**; they come back when it stops. The twinlane plays on beside both.
 - Clips are saved with the song, and those that play with it are heard in exported sound files. A MIDI file or sheet music has only what is in the grid, so press **To the grid** first.
 - Recording while the song plays begins on the next beat and ends on a whole number of beats.
-- In the grid, a right-click on a twinlane clip has **Make a clip in the Code page**.
+- **Play notes into a clip:** open a clip of notes and press **Record**. Twinlane starts it, and what you play on your keys or pads goes in, round after round, on top of what is there. Press again to stop. One undo takes the whole take back. How long the clip is stays as **Steps** says, and the grid's quantise setting counts here too.
+- **Start clips from your controller:** right-click a clip, a channel's **Stop** or a **Scene**, choose **MIDI learn**, and hit a pad, key or button. Its name then stands there. A pad that is learned no longer plays an instrument. The same menu forgets it. It is saved with the song, and the MIDI channel counts, so both decks of a controller can have their own.
+- In the grid, a right-click on a twinlane clip has **Make a clip in the Clips view**.
 
 - **Out**, at the top of each strip, chooses the track its clips play through: they get that track's effect blocks, effects and volume, and keep their own strip's clock. It can be changed while they play.
-- **Drag a clip** to another cell to move it, or onto another clip to swap them. Hold Ctrl to copy. Steps in the code lane that play it go along.
+- **Drag a clip** to another cell to move it, or onto another clip to swap them. Hold Ctrl to copy. Steps in the clip lane that play it go along.
 - **A clip** ends in a pattern, `Pbind(...)`, or a sound, `{ SinOsc.ar(220, 0, 0.1) }`. One clip plays per track. It starts on the next bar of that track's own clock, so a track at 3:2 plays its code at 3:2.
 - **An effect block** holds `{ |in| ... }` and changes the track's whole sound: notes, twinlane and clips together. On the master it changes everything.
 - **Load** opens a SuperCollider, Csound, ChucK or Pure Data file as a block, or one of your own patches. It goes into the selected block if that is empty, otherwise into a new one after it. **Save** writes the selected block to a file among your patches.
@@ -128,10 +130,10 @@ Its documents are tabs: + or Ctrl+N for a new one, Ctrl+O to open files, Ctrl+S 
 
 Code can do anything a program can. When you open a song with code that has never been run on this computer, Twinlane asks you once. Until you press **Allow**, or Run on a cell, the code waits.
 
-Code plays live, so MIDI and WAV export leave it out. To keep it, record it in the Code view:
+Code plays live, so MIDI and WAV export leave it out. To keep it, record it in the Clips view:
 
 - **Rec** under a channel records that channel's code alone into its twinlane, from before the effects, so you can still change those. Press it again to finish; the clip stops and the recording takes over.
-- **Rec all code** does the same for every channel with a clip playing.
+- **Rec all clips** does the same for every channel with a clip playing.
 - The two thin meters under a channel's name show what it plays: green for the grid (its notes and audio), red for its code. A code effect counts as code. Clips played through another channel show there.
 - **Solo** and **Mute** are at the foot of every channel. Solo leaves only the channels that have it on; Ctrl+click to hear one and no other, and right-click a channel's name for **No solo**. They are the same switches as in the grid and the mixer, so they take the track's notes and audio along. A channel played through another one (**Out**) is heard through it, together with whatever else that track plays. The master's own clips fall silent during a solo.
 - **Rec** under the master records the whole mix to a new, muted track.
@@ -601,9 +603,9 @@ Both are under + Add effect > Tone, level and pitch, and look 1.5 ms ahead, so n
 
 ## Blocks in four languages
 
-In the Code view, **+ Block** adds an instrument or an effect in **SuperCollider**, **Pure Data**, **Csound** or **ChucK**. A badge shows which: SC, Pd, Cs, Ck. One channel can hold all four. Each list starts with **Blank**, then examples.
+In the Clips view, **+ Block** adds an instrument or an effect in **SuperCollider**, **Pure Data**, **Csound** or **ChucK**. A badge shows which: SC, Pd, Cs, Ck. One channel can hold all four. Each list starts with **Blank**, then examples.
 
-- They work like SuperCollider's blocks: a click starts one on the next bar, one instrument at a time plays in a channel, effects switch on and off, steps in the code lane start and stop them, **Rec** records them, and Play brings back the ones that were on. They land on the beat to the sample.
+- They work like SuperCollider's blocks: a click starts one on the next bar, one instrument at a time plays in a channel, effects switch on and off, steps in the clip lane start and stop them, **Rec** records them, and Play brings back the ones that were on. They land on the beat to the sample.
 - **They need nothing installed**, only SuperCollider's do.
 - **Pure Data** blocks are the patch itself, drawn in the editor. What you change plays at once while the block is on.
 - Right-click a block to rename it, or to change its **Language**. The code stays as it is, so that is for a new block.
@@ -693,7 +695,7 @@ What a pattern looks like in each language:
 
 (The lane shows by itself on tracks that have clips. To see it on others, or on every track, use the track's **...** menu > **Code column**.)
 
-A track with code clips has a third lane, to the right of its twinlane, that starts and stops them as the song plays.
+A track with clips has a third lane, to the right of its twinlane, that starts and stops them as the song plays: code, notes and sound alike, each step in the colour of its kind.
 
 - Click an empty step to put a clip there. Click it again for the channel's next clip: 1, 2, 3 and round again. So one channel can start a different clip on every step.
 - Right-click a step for the list of clips by name, **Stop the clip**, and clearing it. Shift-click repeats the last choice.
@@ -715,7 +717,7 @@ A track with code clips has a third lane, to the right of its twinlane, that sta
 
 **Terminal on/off**, on the Master strip and in the terminal's own window, silences what you ran there and leaves the clips alone. It keeps running unheard and comes back in its place. To end it for good use **Stop all** in the terminal.
 
-**After Stop**, in the code clips area, decides about the clips that were on when the song stopped: **come back** starts the same ones again with Play, **reset** switches them all off. Clips started by steps in the code lane are not affected; the steps start them again.
+**After Stop**, in the Clips view, decides about the clips that were on when the song stopped: **come back** starts the same ones again with Play, **reset** switches them all off. Clips started by steps in the code lane are not affected; the steps start them again.
 
 **Run** in the terminal runs the selection, the ( block ) or the whole statement at the cursor. On a comment or an empty line it runs the next code below. What ran lights up for a moment.
 
@@ -955,7 +957,7 @@ Your guitar plays a synth, live. Select the track, open the **Channel** tab and 
 | --- | --- |
 | Tab + 1 to 5 | Channel, Sound, Effects, Files, LFO |
 | Tab + P | Patterns: code that plays the instruments |
-| Tab + 6, 7, 8, 9, 0 | Code clips, terminal, sample editor, sheet music, SuperCollider help |
+| Tab + 6, 7, 8, 9, 0 | Clips, terminal, sample editor, sheet music, SuperCollider help |
 | Tab + M | Mixer, and back to the grid |
 | Tab + V | Video, and back to the grid |
 | Alt + number | The same views, also while typing code |
