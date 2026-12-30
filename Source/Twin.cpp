@@ -6,6 +6,7 @@
 //   smooth     Signalsmith Stretch: the speed follows the line and the pitch stays.
 //   drums      cut at the hits. Every hit plays as it was recorded, and begins when the line says so.
 #include "Engine.h"
+#include "Stack.h"
 #include <set>
 #include "ClipEdit.h"
 #if defined (_MSC_VER)
@@ -176,5 +177,6 @@ void settleTwins (Song& s)
             ref = q;
         }
     }
+    stack::settle (s);
 }
 } // namespace tl

@@ -469,15 +469,25 @@ enum Overflow { ovStay, ovWrap, ovSend }; // cut it off; bring it round to the s
 // of them, from the top down. A block keeps its number wherever it stands; steps in the code lane start instruments by theirs.
 // The first line, if it is a // comment, is the block's name.
 constexpr int kClips = 12, kFxBlocks = 8, kFxRow = kClips, kCodeRows = kClips + kFxBlocks; inline bool isFxRow (int r) { return r >= kFxRow; }
+// A clip of notes or of sound that stands in the stack beside the code: so many steps long, round and round or once. It is a small lane of its own:
+// notes keep the commands and settings they have in the grid, and a sound is one clip as on a twinlane, from its first step.
+struct StackClip
+{
+    int lines = 16; bool once = false, sound = false; PatternTrack body; explicit StackClip (int n = 16, bool s = false) : sound (s) { resize (n); }
+    void resize (int n) { lines = juce::jlimit (1, 512, n); body.cells.resize ((size_t) (lines * kCols)); body.fx.resize ((size_t) lines); } const Clip* audio() const { return sound && ! body.clips.empty() && body.clips[0].sample ? &body.clips[0] : nullptr; }
+};
+using StackClipPtr = std::shared_ptr<const StackClip>;
+constexpr const char *kPartText = "clip", *kPartNotes = "midi", *kPartSound = "audio"; // what such a block has for its text and its language
 struct CodeCells
 {
     std::array<juce::String, kCodeRows> text; int playing = -1; std::array<bool, kFxBlocks> fx {}; int to = -1; /* the channel its instruments play through; -1 = its own */ // playing, fx: what runs whenever the song plays
-    std::array<juce::String, kCodeRows> lang, names; bool native (int row) const { return lang[(size_t) row].isNotEmpty(); } // lang: empty for SuperCollider, else a PatchLanguage's key. names: for those whose text has no place for one
-    void take (int row, CodeCells& from, int its) { std::swap (text[(size_t) row], from.text[(size_t) its]); std::swap (lang[(size_t) row], from.lang[(size_t) its]); std::swap (names[(size_t) row], from.names[(size_t) its]); }
+    std::array<juce::String, kCodeRows> lang, names; std::array<StackClipPtr, kClips> parts; const StackClip* part (int row) const { return row >= 0 && row < kClips ? parts[(size_t) row].get() : nullptr; } void setPart (int row, StackClipPtr p, const juce::String& name) { text[(size_t) row] = kPartText; lang[(size_t) row] = p->sound ? kPartSound : kPartNotes; names[(size_t) row] = name; parts[(size_t) row] = std::move (p); } bool native (int row) const { return lang[(size_t) row].isNotEmpty() && part (row) == nullptr; } // lang: empty for SuperCollider, else a PatchLanguage's key. names: for those whose text has no place for one
+    void take (int row, CodeCells& from, int its) { std::swap (text[(size_t) row], from.text[(size_t) its]); std::swap (lang[(size_t) row], from.lang[(size_t) its]); std::swap (names[(size_t) row], from.names[(size_t) its]); if (! isFxRow (row) && ! isFxRow (its)) std::swap (parts[(size_t) row], from.parts[(size_t) its]); }
     std::vector<int> order { 0, kFxRow };         // the blocks from top to bottom. Use blocks() to read it: that also has any that were only given text
     bool any() const { for (auto& t : text) if (t.containsNonWhitespaceChars()) return true; return false; }
     bool runs (int row) const { return isFxRow (row) ? fx[(size_t) (row - kFxRow)] : row == playing; } void setFx (int row, bool on) { fx[(size_t) (row - kFxRow)] = on; }
-    bool running() const { if (playing >= 0) return true; for (bool f : fx) if (f) return true; return false; }
+    bool running() const { if (playing >= 0 && part (playing) == nullptr) return true; for (bool f : fx) if (f) return true; return false; }
+    bool steps (const PatternTrack& t) const { for (auto& c : t.code) if (c.clip >= 0 && part (c.clip) == nullptr) return true; return false; } // whether steps start code, and not only notes and sounds
     std::vector<int> blocks() const { auto v = order; size_t at = 0; while (at < v.size() && ! isFxRow (v[at])) ++at; for (int r = 0; r < kCodeRows; ++r) if (text[(size_t) r].isNotEmpty() && std::find (v.begin(), v.end(), r) == v.end()) { if (isFxRow (r)) v.push_back (r); else v.insert (v.begin() + (long) at++, r); } return v; }
     int freeRow (bool effect) const { const auto v = blocks(); for (int r = effect ? kFxRow : 0; r < (effect ? kCodeRows : kClips); ++r) if (std::find (v.begin(), v.end(), r) == v.end()) return r; return -1; }
     juce::String name (int row) const { if (names[(size_t) row].isNotEmpty()) return names[(size_t) row]; const auto l = text[(size_t) row].trimStart().upToFirstOccurrenceOf ("\n", false, false).trim(); return l.startsWith ("//") ? l.substring (2).trim() : l.startsWithChar (';') ? l.substring (1).trim() : l.isEmpty() ? juce::String ("-") : l.substring (0, 18); }

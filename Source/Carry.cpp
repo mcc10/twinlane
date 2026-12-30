@@ -75,7 +75,7 @@ enum Goes { toInstrument, toRackPad, toChannel };
 static void render (Processor& p, int track, Goes goes, int rackSlot, int k)
 {
     static bool busy = false; if (busy) return say (p, "Still rendering the last one"); busy = true; const int pi = p.patternIndex(); const auto id = p.song().patterns[(size_t) pi]; auto s = std::make_shared<Song> (p.songToSave()); const double rate = p.rate(); const String name = (track >= 0 ? s->tracks[(size_t) track].name : String ("Everything")) + ", pattern " + String (pi + 1);
-    bool code = track < 0 && s->master.code.running(); for (int t : s->layout) if (track < 0 || t == track) code |= s->tracks[(size_t) t].code.running() || ! s->patterns[(size_t) pi]->tracks[(size_t) t].code.empty();
+    bool code = track < 0 && s->master.code.running(); for (int t : s->layout) if (track < 0 || t == track) code |= s->tracks[(size_t) t].code.running() || s->tracks[(size_t) t].code.steps (s->patterns[(size_t) pi]->tracks[(size_t) t]);
     say (p, "Rendering " + name + "..."); juce::WeakReference<Processor> me (&p);
     juce::Thread::launch ([=]
     {

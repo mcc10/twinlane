@@ -54,6 +54,7 @@ struct Rig
 };
 
 #include "Fonts.h"
+#include "Stacks.h"
 
 // The piano roll: what it does to one note leaves the others as they were heard. And sixteen notes at once.
 static void testRoll()
@@ -1342,6 +1343,7 @@ int main (int argc, char** argv)
     }
     if (argc > 2 && juce::String (argv[1]) == "--allfonts") return sweepFonts (juce::File (argv[2]));
     if (argc > 2 && juce::String (argv[1]) == "--font") return hearFont (argc, argv);
+    if (argc > 1 && juce::String (argv[1]) == "--stacks") { testStacks(); std::cout << (failures ? "FAILURES" : "All passed") << "\n"; return failures; }
     if (argc > 1 && juce::String (argv[1]) == "--fonts") { testFonts(); testStreams(); std::cout << (failures ? "FAILURES" : "All passed") << "\n"; return failures; }
     if (argc > 1 && juce::String (argv[1]) == "--tracks") { juce::ScopedJuceInitialiser_GUI gui; testTracks (true); std::cout << (failures ? "FAILURES" : "All passed") << "\n"; return failures; }
     if (argc > 1 && juce::String (argv[1]) == "--plugins") { testPlugins(); return failures; }
@@ -1900,7 +1902,7 @@ int main (int argc, char** argv)
         Clip n = a; n.startLine = 2; n.length = 2000; pt.overlay (n);
         CHECK (pt.clips.size() == 3 && pt.clips[0].length == 2000 && pt.clips[1].startLine == 4.0 && pt.clips[1].offset == 4000 && pt.clips[1].length == 4000);
     }
-    testFonts(); testStreams();
+    testFonts(); testStreams(); testStacks();
     testPatches (false);
     std::cout << (failures ? "FAILURES: " : "All passed") << (failures ? juce::String (failures) : juce::String()) << "\n";
     return failures;

@@ -16,8 +16,8 @@ const juce::Colour bg { 0xff17181a }, panel { 0xff222326 }, raised { 0xff383a3f 
                    play { 0xff4d8dff }, rec { 0xffff4b55 }, audio { 0xff35c46a }, curve { 0xff9fc4ff }, blue { 0xff4d8dff }, code { 0xff57e07f };
 }
 
-inline juce::Colour langColour (const juce::String& l) { return l == "pd" ? juce::Colour (0xff3f7fd0) : l == "cs" ? juce::Colour (0xffb5542c) : l == "ck" ? juce::Colour (0xff8a4fc0) : juce::Colour (0xff3a8f5a); }
-inline juce::String langName (const juce::String& l, bool brief = false) { return l == "pd" ? (brief ? "Pd" : "Pure Data") : l == "cs" ? "Csound" : l == "ck" ? "ChucK" : brief ? "SC" : "SuperCollider"; }
+inline juce::Colour langColour (const juce::String& l) { return l == "pd" ? juce::Colour (0xff3f7fd0) : l == "cs" ? juce::Colour (0xffb5542c) : l == "ck" ? juce::Colour (0xff8a4fc0) : l == "midi" ? juce::Colour (0xff2c62d6) : l == "audio" ? juce::Colour (0xff1f8a4c) : juce::Colour (0xff3a8f5a); }
+inline juce::String langName (const juce::String& l, bool brief = false) { return l == "pd" ? (brief ? "Pd" : "Pure Data") : l == "cs" ? "Csound" : l == "ck" ? "ChucK" : l == "midi" ? "MIDI" : l == "audio" ? "Audio" : brief ? "SC" : "SuperCollider"; }
 inline juce::Font sans (float h, bool bold = false) { return juce::Font (juce::FontOptions (h, bold ? juce::Font::bold : juce::Font::plain)); }
 inline int langWide (const juce::String& l, bool brief = false) { return juce::GlyphArrangement::getStringWidthInt (sans (11, true), langName (l, brief)) + 10; } // which language a terminal or a block is in, on a colour of its own
 inline void drawLang (juce::Graphics& g, const juce::String& l, juce::Rectangle<int> r, bool brief = false) { r = r.withSizeKeepingCentre (langWide (l, brief), 16); g.setColour (langColour (l)); g.fillRoundedRectangle (r.toFloat(), 3); g.setColour (juce::Colours::white); g.setFont (sans (11, true)); g.drawText (langName (l, brief), r, juce::Justification::centred); }
@@ -392,18 +392,19 @@ private:
 };
 
 // The clip launcher: every channel is a column of code clips with an FX cell, and the master has one too.
-struct PdPane;
-class CodeView : public juce::Component, private juce::ScrollBar::Listener
+struct PdPane; struct StackPane; juce::Component* makeClipRoll (Processor&, std::function<std::pair<int, int>()> which);
+class CodeView : public juce::Component, public juce::FileDragAndDropTarget, private juce::ScrollBar::Listener
 {
 public:
     explicit CodeView (Processor&); ~CodeView() override; void paint (juce::Graphics&) override; void resized() override; void refresh(); void open (int channel, int row = -1); void store(); void tick();
     void mouseDown (const juce::MouseEvent&) override; void mouseWheelMove (const juce::MouseEvent&, const juce::MouseWheelDetails&) override;
-    std::function<void()> onClose;
+    std::function<void()> onClose; bool isInterestedInFileDrag (const juce::StringArray&) override { return true; } void filesDropped (const juce::StringArray&, int, int) override; void addSound (int channel, int row, int at, const juce::File&), chooseSound (int channel, int row, int at);
 private:
+    std::unique_ptr<StackPane> stack;
     struct Hit { juce::Rectangle<int> r; int channel, row, action, at = -1; }; enum { pick, launch, halt, scene, muted, soloed, stopAll, tape, tapeAll, outTo, addTo, remove, addChannel, lessChannel, more }; void deleteChannel (int channel, bool ask); // at: its place in the stack
     void mouseDrag (const juce::MouseEvent&) override; void mouseUp (const juce::MouseEvent&) override; int dragCh = -1, dragRow = -1, overCh = -1, overAt = -1, scrollY = 0, rowsShown = 5; float wheel = 0; int tallest() const, rowsWanted() const; void addMenu (int channel, int at), blockMenu (int channel, int row, int at), channelMenu (int channel), soloChannel (int channel, bool alone); bool dragging = false; juce::Point<int> dragAt; void outMenu (int channel);
     int channelAt (int i) const; void help(); void samples();
-    CodeBox scBox, csBox { CodeBox::cs }, ckBox { CodeBox::ck }; CodeBox* box = &scBox; std::unique_ptr<tl::PatchPlug> pd; std::unique_ptr<PdPane> pane; juce::String patchText; int shown = 0; /* the language: SuperCollider, Csound, ChucK, Pure Data */ bool native() const; void showBlock(), focus();
+    CodeBox scBox, csBox { CodeBox::cs }, ckBox { CodeBox::ck }; CodeBox* box = &scBox; std::unique_ptr<tl::PatchPlug> pd; std::unique_ptr<PdPane> pane; juce::String patchText; int shown = 0; /* the language: SuperCollider, Csound, ChucK, Pure Data; 4: a clip of notes or of sound */ bool native() const; void showBlock(), focus();
     Processor& p; LogBox log; std::vector<Hit> hits; int ch = 0, row = 0, scrollX = 0, songWas = 0; juce::Rectangle<int> grid; bool loaded = false; juce::ScrollBar bar { false }; int widest() const; void scrollBarMoved (juce::ScrollBar*, double v) override { scrollX = juce::roundToInt (v); repaint(); }
     Btn run { "Run  (Ctrl+Enter)", col::code }, stop { "Stop" }, when { "" }, after { "" }, power { "" }, examples { "Examples" }, insts { "Guide" }, loadB { "Load" }, saveB { "Save" }, sampleB { "Record", col::rec }, sampleHow { "" }, close { "Back to the grid" }; std::unique_ptr<juce::FileChooser> chooser; void trackerMenu (juce::PopupMenu&); void loadMenu(), saveBlock(), loadFile (const juce::File&);
 };

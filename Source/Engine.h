@@ -206,7 +206,7 @@ private:
         bool on = false, live = true, pressed = false; int inst = -1, num = 0, down = 0, pos = 0, turn = 0, made = 0; double next = 0; KeyPlay was; std::array<Held, 16> held; std::array<int, 16> notes {}; std::array<double, 16> off; // off: until each of its columns is let go, or -1
     };
     static constexpr int kArps = 4, kArpCol = 100, kSentCol = 10000; /* a column of another track: this, that track times 1024, and the column */
-    Song::Move moveSeen; void followMove(); struct TrackState; void sendNotes (int t); ColMod* modAt (int t, int col); std::array<NoteMsg, 512> sendIn; int routeOf (int inst, int t) const; void moveMods (int t, const PatternTrack&, double line, double lines); bool canGlide (int t, int c, const Cell&) const; void letGoOf (TrackState&, const ColMod*);
+    Song::Move moveSeen; void followMove(); struct TrackState; void sendNotes (int t); ColMod* modAt (int t, int col); std::array<NoteMsg, 512> sendIn; int routeOf (int inst, int t) const; void moveMods (int t, const PatternTrack&, double line, double lines, int cols = 0); bool canGlide (int t, int c, const Cell&) const; void letGoOf (TrackState&, const ColMod*);
     struct TrackState
     {
         std::array<ColMod, kCols> mods; std::array<short, 760> sentTo = [] { std::array<short, 760> a; a.fill (-1); return a; }(); // sentTo: the track that the last note of a column went to, when its instrument plays elsewhere
@@ -221,6 +221,7 @@ private:
         double from = 0; float sendGain = 0; // position and fader at the start of this segment
         float gL = -1, gR = -1; // -1: jump straight to the first value, so an opening hit keeps its attack
         double speed = 1; long speedLine = -1; double codeLines = 0, codeShift = 0; float codeGain = -1, twinGain = 1; int twinAt = -1; bool gridOn = true;
+        double run = 0, partScan = 0, partEnd = 1.0e18; /* run: the lane's lines on a clock that goes on where a pattern ends. partEnd: where on it the clip that plays gives way */ struct PartPlay { int row = -1; double start = 0, scan = 0; float gain = 1; } part, partOld; int partWant = kNoPart, partSoon = kNoPart; /* what comes at partEnd */ double partAt = 0; bool partTurn = false, partOn = true;
         long skipLine = -1; std::bitset<128> skipNotes;
         Take* take = nullptr;
         bool recActive = false;
@@ -228,12 +229,20 @@ private:
         std::array<Split, 8> splits; int numSplits = 0;
     };
 
+    // ---- the clips of notes and sound in the stacks (see Stack.cpp)
+public:
+    static constexpr int kNoPart = -2; std::array<std::atomic<int>, kTracks> partAsk {}, partRow, partNext; std::array<std::atomic<double>, kTracks> partPos {}; std::atomic<bool> partsHushed { false }; // which one plays, which one waits, and where the one that plays is
+    void askPart (int t, int row, int bars) { partAsk[(size_t) t] = (row + 2) | (bars + 1) << 8; } // message thread. row -1: none. bars: on the next so many bars of its channel, 0 for the next step, -1 at once
+private:
+    int cueParts (int t, bool turning); void changePart (int t, int row, double start), chasePart (int t, double lines), collectPart (int t, double linc, int n), renderPart (int t, double linc, float* l, float* r, int n), playPart (int t, const StackClip&, double at, double linc, float* l, float* r, int n, float& gain, float to);
+    const StackClip* partOf (int t, int row) const { return song->tracks[(size_t) t].code.part (row); } bool notesFromPart (int t) const { const auto* p = partOf (t, tracks[(size_t) t].part.row); return p != nullptr && ! p->sound; }
+
     void locate (double absLines, int blockSize);
     double laneInc (int t) const;
     std::array<Event, 512> arpIn; void arpeggiate (int t, int n); void noteEffects (int t, int n); void clearArps (bool alsoLive); void stopNow(); void followSpeed (int t); void runCode(); void ownSignals(); struct Own { int taken = -1, beat = -1, bar = -1, play = -1, stop = -1, tempo = -1; std::array<int, kTracks> hit, note; std::array<int, 128> cc; bool on = false; juce::int64 last = -1; float bpm = 0; } own; void startCode (bool now); void applyShape (Shape&, const float* l, const float* r, float* toL, float* toR, int n) const; static void setShape (Shape&, const Step&);
     void segment (juce::AudioBuffer<float>& out, const juce::AudioBuffer<float>& in, const juce::MidiBuffer&, int pos, int n, double endsAt);
     void renderTrack (int t, juce::AudioBuffer<float>& out, const juce::AudioBuffer<float>& in, int pos, int n, double endsAt);
-    void collect (int t, const PatternTrack&, int len, double scanEnd, double linc, int n);
+    void collect (int t, const PatternTrack&, int len, double scanEnd, double linc, int n, int cols = 0);
     struct HeldNote { int id = 0, note = 0, lane = 0, track = 0, inst = -1; double left = -1, lines = 0; int pattern = 0, line = -1, delay = 0; }; std::array<HeldNote, 256> heldNotes; int numHeld = 0; std::array<long, kTracks> wiped {}; long takeTurn = 0; void playPatterns (int n, double endsAt), beginPatternTake(), endPatternTake(); bool ownTape (int t) const { return tapesPattern (t) || song->tracks[(size_t) t].recordOwnOutput || song->tracks[(size_t) t].recordCode; }
     void addEvent (int t, Event); void begin (Voice&, const InstPtr&, const SampleData&, const Event&, double startParam);
     void fire (TrackState&, const Event&, float startParam); void attach (Voice&); int gather (Voice&, juce::int64 from, int n, float* l, float* r); void fireFont (TrackState&, const Event&, int inst, const InstPtr&, float startParam); std::array<std::array<juce::uint16, 128>, kMaxInst> fontTurns {}; /* by instrument and key: whose turn it is */

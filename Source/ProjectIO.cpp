@@ -85,6 +85,34 @@ void saveSong (const Song& s, juce::OutputStream& out)
         return id;
     };
 
+    auto saveLane = [&] (ValueTree& tv, const PatternTrack& pt, int lines) // its notes, commands and sounds
+    {
+            for (int l = 0; l < lines; ++l)
+            {
+                for (int c = 0; c < kCols; ++c)
+                    if (auto& e = pt.cell (l, c); ! e.empty())
+                    {
+                        ValueTree n ("N"); n.setProperty ("l", l, nullptr).setProperty ("c", c, nullptr).setProperty ("n", e.note, nullptr)
+                                            .setProperty ("i", e.inst, nullptr).setProperty ("v", e.vol, nullptr).setProperty ("d", e.delay, nullptr);
+                        for (auto& [k, m, d] : stepFields) if (e.step.*m != d) n.setProperty (Identifier (k), e.step.*m, nullptr);
+                        tv.appendChild (n, nullptr);
+                    }
+                if (auto& f = pt.fx[(size_t) l]; f.any())
+                {
+                    ValueTree n ("F"); n.setProperty ("l", l, nullptr).setProperty ("c", (int) f.cmd, nullptr).setProperty ("v", f.val, nullptr); if (f.cmd2 != 0) n.setProperty ("c2", (int) f.cmd2, nullptr).setProperty ("v2", f.val2, nullptr); tv.appendChild (n, nullptr);
+                }
+            }
+            for (auto& c : pt.clips)
+            {
+                ValueTree cv ("C");
+                if (c.warp) cv.setProperty ("warp", juce::MemoryBlock (c.warp->data(), c.warp->size() * sizeof (Clip::Warp)), nullptr).setProperty ("org", c.origin, nullptr);
+                tv.appendChild (cv.setProperty ("l", c.startLine, nullptr).setProperty ("spl", c.samplesPerLine, nullptr).setProperty ("s", idOf (c.sample), nullptr)
+                                 .setProperty ("o", c.offset, nullptr).setProperty ("n", c.length, nullptr).setProperty ("g", c.gain, nullptr), nullptr);
+                if (c.fadeIn > 0) cv.setProperty ("fi", c.fadeIn, nullptr); if (c.fadeOut > 0) cv.setProperty ("fo", c.fadeOut, nullptr); if (c.pitch != 0) cv.setProperty ("p", c.pitch, nullptr); if (c.mute) cv.setProperty ("m", true, nullptr); if (c.speed > 0) cv.setProperty ("x", c.speed, nullptr);
+            }
+    };
+    auto saveParts = [&] (ValueTree& v, const CodeCells& c) { for (int r = 0; r < kClips; ++r) if (const auto* x = c.part (r)) { ValueTree q ("CLIP"); q.setProperty ("r", r, nullptr).setProperty ("lines", x->lines, nullptr); if (x->once) q.setProperty ("once", true, nullptr); if (x->sound) q.setProperty ("sound", true, nullptr); saveLane (q, x->body, x->lines); v.appendChild (q, nullptr); } };
+
     s.eachChain ([&] (int t, int c, const FxChain& chain)
     {
         for (auto& x : chain)
@@ -111,7 +139,7 @@ void saveSong (const Song& s, juce::OutputStream& out)
         if (t.part.as != 0 || t.part.tuning != 0 || t.part.strings.isNotEmpty()) v.setProperty ("partAs", t.part.as, nullptr).setProperty ("partTuning", t.part.tuning, nullptr).setProperty ("partStrings", t.part.strings, nullptr);
         if (t.synth.live || t.synth.plays >= 0) v.setProperty ("gsLive", t.synth.live, nullptr).setProperty ("gsPlays", t.synth.plays, nullptr); if (t.synth.on || t.synth.live || t.synth.inst >= 0) v.setProperty ("gs", t.synth.on, nullptr).setProperty ("gsBypass", t.synth.bypass, nullptr).setProperty ("gsNotes", t.synth.byNotes, nullptr).setProperty ("gsInst", t.synth.inst, nullptr).setProperty ("gsSense", t.synth.sense, nullptr);
         for (int p = 0; p < kParams; ++p) v.setProperty (Identifier ("p" + String (p)), t.params[(size_t) p], nullptr);
-        saveCode (v, t.code);
+        saveCode (v, t.code); saveParts (v, t.code);
         root.appendChild (v, nullptr);
     }
     for (auto& i : s.instruments)
@@ -162,30 +190,8 @@ void saveSong (const Song& s, juce::OutputStream& out)
         {
             const auto& pt = p->tracks[(size_t) t];
             ValueTree tv ("PT"); if (const int off = pt.noNotes + 2 * pt.noTwin + 4 * pt.noCode) tv.setProperty ("off", off, nullptr); if (pt.loops()) { juce::StringArray q; for (int n : pt.loop) q.add (String (n)); tv.setProperty ("loops", q.joinIntoString (" "), nullptr); }
-            for (int l = 0; l < p->lines; ++l)
-            {
-                for (int c = 0; c < kCols; ++c)
-                    if (auto& e = pt.cell (l, c); ! e.empty())
-                    {
-                        ValueTree n ("N"); n.setProperty ("l", l, nullptr).setProperty ("c", c, nullptr).setProperty ("n", e.note, nullptr)
-                                            .setProperty ("i", e.inst, nullptr).setProperty ("v", e.vol, nullptr).setProperty ("d", e.delay, nullptr);
-                        for (auto& [k, m, d] : stepFields) if (e.step.*m != d) n.setProperty (Identifier (k), e.step.*m, nullptr);
-                        tv.appendChild (n, nullptr);
-                    }
-                if (auto& f = pt.fx[(size_t) l]; f.any())
-                {
-                    ValueTree n ("F"); n.setProperty ("l", l, nullptr).setProperty ("c", (int) f.cmd, nullptr).setProperty ("v", f.val, nullptr); if (f.cmd2 != 0) n.setProperty ("c2", (int) f.cmd2, nullptr).setProperty ("v2", f.val2, nullptr); tv.appendChild (n, nullptr);
-                }
-            }
+            saveLane (tv, pt, p->lines);
             for (auto& c : pt.code) tv.appendChild (ValueTree ("S").setProperty ("l", c.line, nullptr).setProperty ("c", c.clip, nullptr), nullptr);
-            for (auto& c : pt.clips)
-            {
-                ValueTree cv ("C");
-                if (c.warp) cv.setProperty ("warp", juce::MemoryBlock (c.warp->data(), c.warp->size() * sizeof (Clip::Warp)), nullptr).setProperty ("org", c.origin, nullptr);
-                tv.appendChild (cv.setProperty ("l", c.startLine, nullptr).setProperty ("spl", c.samplesPerLine, nullptr).setProperty ("s", idOf (c.sample), nullptr)
-                                 .setProperty ("o", c.offset, nullptr).setProperty ("n", c.length, nullptr).setProperty ("g", c.gain, nullptr), nullptr);
-                if (c.fadeIn > 0) cv.setProperty ("fi", c.fadeIn, nullptr); if (c.fadeOut > 0) cv.setProperty ("fo", c.fadeOut, nullptr); if (c.pitch != 0) cv.setProperty ("p", c.pitch, nullptr); if (c.mute) cv.setProperty ("m", true, nullptr); if (c.speed > 0) cv.setProperty ("x", c.speed, nullptr);
-            }
             for (auto& [k, curve] : pt.curves)
                 for (auto& pnt : curve)
                     tv.appendChild (ValueTree ("A").setProperty ("p", k, nullptr).setProperty ("l", pnt.line, nullptr).setProperty ("v", pnt.v, nullptr), nullptr);
@@ -223,6 +229,35 @@ std::shared_ptr<Song> loadSong (juce::InputStream& in)
     auto sampleAt = [&] (int i) { return i >= 0 && i < (int) smp.size() ? smp[(size_t) i] : SamplePtr(); };
     auto ints = [] (const String& str) { std::vector<int> r; for (auto& x : juce::StringArray::fromTokens (str, ",", "")) if (x.isNotEmpty()) r.push_back (x.getIntValue()); return r; };
 
+    auto loadPiece = [&] (const ValueTree& e, PatternTrack& pt, int lines) // one note, command or sound of a lane
+    {
+                    const int l = juce::jlimit (0, lines - 1, (int) e["l"]);
+                    if (e.hasType ("N"))
+                    {
+                        auto& x = pt.cell (l, juce::jlimit (0, kCols - 1, (int) e["c"])); x = { juce::jlimit (-2, 127, (int) e["n"]), e["i"], e["v"], e["d"] };
+                        for (auto& [k, m, d] : stepFields) x.step.*m = e.getProperty (Identifier (k), d);
+                        x.step.speed = juce::jlimit (0.0f, 8.0f, x.step.speed); x.step.len = std::max (0.0f, x.step.len);
+                    }
+                    else if (e.hasType ("F")) 
+                    {
+                        auto letter = [] (int c) { return c > 0 && String (kFxLetters).containsChar ((juce::juce_wchar) c) ? (char) c : (char) 0; }; Fx f { letter (e["c"]), (int) e["v"] & 255, letter (e["c2"]), (int) e["v2"] & 255 };
+                        if ((int) root["version"] < 8 && f.cmd == 'R' && f.val > 15) f.val = 0x80; // the number was all hits then; 16 is the most now
+                        pt.fx[(size_t) l] = f;
+                    }
+                    else if (e.hasType ("C"))
+                    {
+                        Clip c; c.startLine = e["l"]; c.samplesPerLine = juce::jmax (1.0, (double) e["spl"]); c.sample = sampleAt (e["s"]); c.offset = e["o"]; c.length = e["n"]; c.gain = e["g"]; c.fadeIn = std::max (0, (int) e["fi"]); c.fadeOut = std::max (0, (int) e["fo"]); c.pitch = juce::jlimit (-24.0f, 24.0f, (float) e["p"]); c.mute = e["m"]; c.speed = juce::jlimit (0.0, 16.0, (double) e["x"]);
+                        if (auto* mb = e["warp"].getBinaryData(); mb != nullptr && mb->getSize() >= 2 * sizeof (Clip::Warp))
+                        {
+                            auto w = std::make_shared<std::vector<Clip::Warp>> (mb->getSize() / sizeof (Clip::Warp));
+                            std::memcpy (w->data(), mb->getData(), w->size() * sizeof (Clip::Warp));
+                            c.warp = w; c.origin = e["org"];
+                        }
+                        if (c.sample) pt.clips.push_back (c);
+                    }
+    };
+    auto loadParts = [&] (const ValueTree& v, CodeCells& c) { for (auto q : v) if (const int r = q["r"]; q.hasType ("CLIP") && r >= 0 && r < kClips) { auto x = std::make_shared<StackClip> (juce::jlimit (1, 512, (int) q["lines"]), (bool) q["sound"]); x->once = q["once"]; for (auto e : q) loadPiece (e, x->body, x->lines); c.setPart (r, x, juce::String (c.names[(size_t) r])); } };
+
     int ti = 0, ri = 0; std::array<std::array<float, 7>, kTracks> old {}; // effect knobs of a 0.2 project
     for (auto v : root)
     {
@@ -238,7 +273,7 @@ std::shared_ptr<Song> loadSong (juce::InputStream& in)
             for (int p = 0; p < kParams; ++p) t.params[(size_t) p] = juce::jlimit (0.0f, 1.0f, (float) v.getProperty (Identifier ("p" + String (p)), paramDefault (p)));
             t.synth = { (bool) v["gs"], (bool) v["gsBypass"], (bool) v["gsNotes"], juce::jlimit (-1, kMaxInst - 1, (int) v.getProperty ("gsInst", -1)), juce::jlimit (0.0f, 1.0f, (float) v.getProperty ("gsSense", 0.5f)), (bool) v["gsLive"], juce::jlimit (-1, kMaxInst - 1, (int) v.getProperty ("gsPlays", -1)) };
             if ((int) root["version"] < 3) for (int p = pWidth; p < kParams; ++p) t.params[(size_t) p] = paramDefault (p); // those numbers meant other knobs then
-            t.part = { juce::jlimit (0, 30, (int) v["partAs"]), juce::jlimit (0, 30, (int) v["partTuning"]), v["partStrings"].toString() }; loadCode (v, t.code); if (const auto n = deviceName (v["midiFrom"].toString()); n.isNotEmpty() && s->boardOf (n) == nullptr) s->boards.push_back ({ n, ti - 1, juce::jlimit (-1, kMaxInst - 1, (int) v.getProperty ("midiInst", -1)) }); // up to 0.12
+            t.part = { juce::jlimit (0, 30, (int) v["partAs"]), juce::jlimit (0, 30, (int) v["partTuning"]), v["partStrings"].toString() }; loadCode (v, t.code); loadParts (v, t.code); if (const auto n = deviceName (v["midiFrom"].toString()); n.isNotEmpty() && s->boardOf (n) == nullptr) s->boards.push_back ({ n, ti - 1, juce::jlimit (-1, kMaxInst - 1, (int) v.getProperty ("midiInst", -1)) }); // up to 0.12
             static const float was[] = { 0, 0, 0, 0.45f, 0.4f, 0, 0.5f };
             for (int p = 0; p < 7; ++p) old[(size_t) ti - 1][(size_t) p] = (float) v.getProperty (Identifier ("p" + String (p + 7)), was[p]);
         }
@@ -315,31 +350,9 @@ std::shared_ptr<Song> loadSong (juce::InputStream& in)
                 for (auto e : v.getChild (t))
                 {
                     const int l = juce::jlimit (0, p->lines - 1, (int) e["l"]);
-                    if (e.hasType ("N"))
-                    {
-                        auto& x = pt.cell (l, juce::jlimit (0, kCols - 1, (int) e["c"])); x = { juce::jlimit (-2, 127, (int) e["n"]), e["i"], e["v"], e["d"] };
-                        for (auto& [k, m, d] : stepFields) x.step.*m = e.getProperty (Identifier (k), d);
-                        x.step.speed = juce::jlimit (0.0f, 8.0f, x.step.speed); x.step.len = std::max (0.0f, x.step.len);
-                    }
-                    else if (e.hasType ("S")) pt.setCode (l, juce::jlimit (-1, kClips - 1, (int) e["c"]));
-                    else if (e.hasType ("F")) 
-                    {
-                        auto letter = [] (int c) { return c > 0 && String (kFxLetters).containsChar ((juce::juce_wchar) c) ? (char) c : (char) 0; }; Fx f { letter (e["c"]), (int) e["v"] & 255, letter (e["c2"]), (int) e["v2"] & 255 };
-                        if ((int) root["version"] < 8 && f.cmd == 'R' && f.val > 15) f.val = 0x80; // the number was all hits then; 16 is the most now
-                        pt.fx[(size_t) l] = f;
-                    }
-                    else if (e.hasType ("C"))
-                    {
-                        Clip c; c.startLine = e["l"]; c.samplesPerLine = juce::jmax (1.0, (double) e["spl"]); c.sample = sampleAt (e["s"]); c.offset = e["o"]; c.length = e["n"]; c.gain = e["g"]; c.fadeIn = std::max (0, (int) e["fi"]); c.fadeOut = std::max (0, (int) e["fo"]); c.pitch = juce::jlimit (-24.0f, 24.0f, (float) e["p"]); c.mute = e["m"]; c.speed = juce::jlimit (0.0, 16.0, (double) e["x"]);
-                        if (auto* mb = e["warp"].getBinaryData(); mb != nullptr && mb->getSize() >= 2 * sizeof (Clip::Warp))
-                        {
-                            auto w = std::make_shared<std::vector<Clip::Warp>> (mb->getSize() / sizeof (Clip::Warp));
-                            std::memcpy (w->data(), mb->getData(), w->size() * sizeof (Clip::Warp));
-                            c.warp = w; c.origin = e["org"];
-                        }
-                        if (c.sample) pt.clips.push_back (c);
-                    }
+                    if (e.hasType ("S")) pt.setCode (l, juce::jlimit (-1, kClips - 1, (int) e["c"]));
                     else if (e.hasType ("A")) pt.curves[(int) e["p"]].push_back ({ (double) e["l"], (float) e["v"] });
+                    else loadPiece (e, pt, p->lines);
                 }
             }
             s->patterns.push_back (p);

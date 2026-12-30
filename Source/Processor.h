@@ -63,7 +63,7 @@ public:
     void noteOff();                              // at the cursor, or at the playhead while recording live
 
     // ---- sample recorder ----
-    enum RecordTo { toInstrument, toLane, toPanel, toPad };
+    enum RecordTo { toInstrument, toLane, toPanel, toPad, toClip };
     enum RecState { recIdle, recWaiting, recRunning };
     struct { int to = toInstrument, state = recIdle, track = 0, line = 0, pattern = 0, slot = -1, goTo = toInstrument; bool wait = false, silent = false, mix = false; std::vector<float> l, r; size_t from = 0; size_t skip = 0, limit = 0; tl::SamplePtr take; bool code = false; juce::String name; int pad = 0; } rec; // skip: the count-in; limit: stop by itself after so many samples; take: what the recorder panel caught
     enum StartHow { startNow, startHeard, startCounted }; void recordTake (bool lane, int how, int bars); // for the recorder panel
@@ -105,6 +105,7 @@ public:
     int codePlaysInto (int c) const { if (c != tl::kMaster) return model.silent (c) ? c : codeGoesTo (c); if (model.soloed()) for (int t : model.layout) if (model.silent (t)) return t; return c; }
     int addBlock (int channel, bool effect, int at = -1, const juce::String& text = {}, const juce::String& lang = {}, const juce::String& name = {}); void removeBlock (int channel, int row); int moveBlock (int channel, int row, int toChannel, int at, bool copy);
     void setBlockLanguage (int channel, int row, const juce::String& key), nameBlock (int channel, int row, const juce::String&), fillBlock (int channel, int row, const juce::String& text, const juce::String& key, const juce::String& name);
+    int addPart (int channel, int at, tl::StackClipPtr, const juce::String& name, int into = -1); void editPart (int channel, int row, const std::function<tl::StackClipPtr (const tl::StackClip&)>&, bool undoable = true), partTick(), recordToClip (int channel, int row); std::array<bool, (size_t) (tl::kTracks * tl::kClips)> wasPart {}; // clips of notes and of sound (see Stack.h)
     void setCodeText (int channel, int row, const juce::String&);
     bool codeRecording (int channel) const { return channel == kMasterTake ? rec.state != recIdle && rec.mix : engine.armed[(size_t) channel] && model.tracks[(size_t) channel].recordCode; }
     static constexpr int kMasterTake = tl::kMaster;
