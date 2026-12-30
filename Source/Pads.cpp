@@ -60,7 +60,7 @@ void PadsView::tick()
         if (was >= 0 && was != matching && matched.count (was)) { said = "That one is already " + padName (was) + " (" + codeText (code) + "). Hit another, or click a different pad here."; saidBad = true; refresh(); return; }
         p.padsFrom = from; p.setPadCode (matching, code); matched.insert (matching); said = padName (matching) + " is " + codeText (code) + (from.isNotEmpty() ? " from " + from : String()) + "." + (matched.size() == 1 ? " If your pads count upwards from here, press Fill the rest in order." : ""); saidBad = false; if (matching + 1 >= kPads) endMatch(); else matchTo (matching + 1);
     }
-    repaint (grid);
+    if ((juce::Time::getMillisecondCounter() / 33) % 2 == 0) repaint (grid);
 }
 void PadsView::refresh()
 {

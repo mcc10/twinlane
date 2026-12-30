@@ -350,6 +350,13 @@ static int addOnFrom (const juce::String& id, const juce::File& zip, const juce:
     AddOns::setFolder (to); AddOns::opener() = [zip] (const juce::String&) { return std::make_unique<juce::FileInputStream> (zip); }; for (auto& a : AddOns::all()) if (id == a.id) { const auto t = juce::Time::getMillisecondCounterHiRes(); const auto w = AddOns::install (a, [] (juce::int64, const juce::String&) { return true; }); std::cout << (w.isEmpty() ? "Installed" : w) << " in " << (int) ((juce::Time::getMillisecondCounterHiRes() - t) / 1000) << " s, " << AddOns::soundsOf (a).size() << " instruments\n"; return w.isNotEmpty(); } return 1;
 }
 #include "../Source/Stack.h"
+#include <thread>
+#if JUCE_LINUX
+ #include <unistd.h>
+namespace juce::detail { bool dispatchNextMessageOnSystemQueue (bool); }
+#else
+static int getpid() { return 0; }
+#endif
 // The Code page with clips of notes and of sound: added, played, edited, moved, recorded into and taken back.
 static void testStackPage (Processor& p)
 {
@@ -371,7 +378,19 @@ int main (int argc, char** argv)
    #endif
     if (argc == 3 && std::string (argv[1]) == "--fall") { writeCrashesTo (juce::File (juce::CharPointer_UTF8 (argv[2])).getFullPathName().toWideCharPointer(), "test"); std::thread ([] { int* volatile nowhere = nullptr; *nowhere = 1; }).join(); } void reportCrashes(); reportCrashes(); std::cout << std::unitbuf; juce::ScopedJuceInitialiser_GUI gui; if (argc > 1 && juce::String (argv[1]) == "--live-update") { liveUpdate(); return failures; } if (argc < 2 || juce::String (argv[1]) == "--updates") updates(); if (argc > 1 && juce::String (argv[1]) == "--updates") { std::cout << (failures ? "FAILURES" : "All passed") << "\n"; return failures; }
     {
-        juce::AudioProcessor::setTypeOfNextNewPlugin (juce::AudioProcessor::wrapperType_Standalone); auto p = std::make_unique<Processor>(); juce::AudioProcessor::setTypeOfNextNewPlugin (juce::AudioProcessor::wrapperType_Undefined); p->setPlayConfigDetails (0, 2, 48000, 256); p->prepareToPlay (48000, 256); AppTest t { *p }; if (argc == 5 && juce::String (argv[1]) == "--addon") return addOnFrom (argv[2], juce::File (argv[3]), juce::File (argv[4])); if (argc < 2 || juce::String (argv[1]) == "--addons") addOnTests(); if (argc > 1 && juce::String (argv[1]) == "--addons") { std::cout << (failures ? "FAILURES" : "All passed") << "\n"; return failures; } if (argc > 1 && juce::String (argv[1]) == "--drawing") // how long one picture of the window takes; it draws 30 a second
+        juce::AudioProcessor::setTypeOfNextNewPlugin (juce::AudioProcessor::wrapperType_Standalone); auto p = std::make_unique<Processor>(); juce::AudioProcessor::setTypeOfNextNewPlugin (juce::AudioProcessor::wrapperType_Undefined); p->setPlayConfigDetails (0, 2, 48000, 256); p->prepareToPlay (48000, 256); AppTest t { *p }; if (argc == 5 && juce::String (argv[1]) == "--addon") return addOnFrom (argv[2], juce::File (argv[3]), juce::File (argv[4])); if (argc < 2 || juce::String (argv[1]) == "--addons") addOnTests(); if (argc > 1 && juce::String (argv[1]) == "--addons") { std::cout << (failures ? "FAILURES" : "All passed") << "\n"; return failures; } 
+#if JUCE_LINUX
+        if (argc > 1 && juce::String (argv[1]) == "--live") // the program as it runs: a song in real time with its window open, and what each part takes of the processor. argv[2]: which demo, argv[3]: "nocode"
+        {
+            const int d = argc > 2 ? juce::String (argv[2]).getIntValue() : 0; const bool sc = argc < 4; auto cpu = [] (const juce::String& pid) { juce::StringArray f; f.addTokens (juce::File ("/proc/" + pid + "/stat").loadFileAsString().fromLastOccurrenceOf (")", false, false).trim(), " ", ""); return f.size() > 12 ? (f[11].getDoubleValue() + f[12].getDoubleValue()) / 100.0 : 0.0; };
+            p->replaceSong (demoSong (d)); std::unique_ptr<juce::Component> w (p->createEditor()); w->setSize (1500, 880); w->addToDesktop (juce::ComponentPeer::windowHasTitleBar); w->setVisible (true); if (sc) p->startCode(); std::atomic<bool> run { true }; std::atomic<double> inEngine { 0 };
+            std::thread sound ([&] { juce::AudioBuffer<float> b (2, 256); juce::MidiBuffer m; double next = juce::Time::getMillisecondCounterHiRes(); while (run) { b.clear(); const double a = juce::Time::getMillisecondCounterHiRes(); p->processBlock (b, m); inEngine = inEngine + juce::Time::getMillisecondCounterHiRes() - a; next += 256 / 48.0; const double wait = next - juce::Time::getMillisecondCounterHiRes(); if (wait > 0) juce::Thread::sleep ((int) std::ceil (wait)); } });
+            auto go = [] (int ms) { const auto t0 = juce::Time::getMillisecondCounter(); while (juce::Time::getMillisecondCounter() - t0 < (juce::uint32) ms) if (! juce::detail::dispatchNextMessageOnSystemQueue (true)) juce::Thread::sleep (1); }; go (sc ? 25000 : 2000); const juce::String me ((int) getpid());
+            auto say = [&] (const char* what) { std::map<juce::String, double> was; juce::ChildProcess ps; juce::StringArray kids; ps.start ("pgrep -P " + me); kids.addLines (ps.readAllProcessOutput().trim()); for (auto& k : kids) was[k] = cpu (k); const double a = cpu (me), e = inEngine; go (10000); std::cout << juce::String (what).paddedRight (' ', 10) << "program " << juce::String ((cpu (me) - a) * 10, 1) << " % of a core, of it the engine's calls " << juce::String ((inEngine - e) / 100, 1) << " %"; for (auto& k : kids) if (const auto n = juce::File ("/proc/" + k + "/comm").loadFileAsString().trim(); n.isNotEmpty()) std::cout << ", " << n << " " << juce::String ((cpu (k) - was[k]) * 10, 1) << " %"; std::cout << "\n"; };
+            say ("stopped"); p->engine.songMode = true; p->togglePlay (0); go (3000); say ("playing"); p->stopSong(); run = false; sound.join(); w.reset(); return 0;
+        }
+#endif
+        if (argc > 1 && juce::String (argv[1]) == "--drawing") // how long one picture of the window takes; it draws 30 a second
         {
             for (int d = 0; d < demoNames().size(); ++d) for (const float scale : { 1.0f, 1.5f }) { p->replaceSong (demoSong (d)); std::unique_ptr<juce::Component> w (p->createEditor()); w->setSize (1500, 880); w->setVisible (true); p->engine.songMode = true; p->togglePlay (0); juce::AudioBuffer<float> b (2, 256); juce::MidiBuffer m; for (int i = 0; i < 400; ++i) { b.clear(); p->processBlock (b, m); } t.tick(); double all = 0; std::map<double, juce::String> parts; for (int i = 0; i < 12; ++i) { const double a = juce::Time::getMillisecondCounterHiRes(); w->createComponentSnapshot (w->getLocalBounds(), false, scale); all += juce::Time::getMillisecondCounterHiRes() - a; }
                 for (auto* c : w->getChildren()) if (c->isVisible() && c->getWidth() > 0) { const double a = juce::Time::getMillisecondCounterHiRes(); for (int i = 0; i < 4; ++i) c->createComponentSnapshot (c->getLocalBounds(), false, scale); parts[(juce::Time::getMillisecondCounterHiRes() - a) / 4] = c->getBounds().toString() + " " + typeid (*c).name(); }

@@ -15,7 +15,7 @@ static String hz (double f) { return f >= 1000 ? String (f / 1000, f >= 10000 ? 
 struct Live : juce::Component, juce::Timer
 {
     explicit Live (Processor& q) : p (q) { setOpaque (true); startTimerHz (30); } Processor& p; std::vector<float> l, r; bool frozen = false; juce::Point<int> mouse { -1, -1 };
-    void timerCallback() override { if (! frozen) { read(); } repaint(); } virtual void read() = 0;
+    void timerCallback() override { if (auto* peer = getPeer(); peer != nullptr && peer->isMinimised()) return; if (! frozen) { read(); } repaint(); } virtual void read() = 0;
     void mouseMove (const juce::MouseEvent& e) override { mouse = e.getPosition(); } void mouseExit (const juce::MouseEvent&) override { mouse = { -1, -1 }; } void mouseDown (const juce::MouseEvent&) override { frozen = ! frozen; }
     void note (juce::Graphics& g, const String& s) { g.setFont (sans (12)); g.setColour (frozen ? col::play : col::dim); g.drawText (frozen ? "Frozen. Click to go on" : s, getLocalBounds().reduced (8, 4), juce::Justification::bottomRight); }
 };
@@ -41,7 +41,7 @@ struct Scope : Live
 // A small one that takes the place of the logo. Quiet sounds are drawn larger, so that there is something to see.
 struct LogoScope : juce::Component, juce::TooltipClient, juce::Timer
 {
-    explicit LogoScope (Processor& q) : p (q) { setMouseCursor (juce::MouseCursor::PointingHandCursor); startTimerHz (30); } String getTooltip() override { return "What is playing. Click for the large scope"; }
+    explicit LogoScope (Processor& q) : p (q) { setMouseCursor (juce::MouseCursor::PointingHandCursor); startTimerHz (15); } String getTooltip() override { return "What is playing. Click for the large scope"; }
     void timerCallback() override { if (! isShowing()) return; latest (p.engine, std::min (Engine::kTap - 4096, (int) (p.rate() * 0.04) + 64), l, r); float top = 0; for (size_t i = 0; i < l.size(); ++i) top = std::max (top, 0.5f * std::abs (l[i] + r[i])); zoom += (std::min (6.0f, 0.9f / std::max (0.15f, top)) - zoom) * (top * zoom > 1 ? 1.0f : 0.05f); repaint(); }
     void mouseUp (const juce::MouseEvent& e) override { if (contains (e.getPosition())) openWindow (p, 0); }
     void paint (juce::Graphics& g) override

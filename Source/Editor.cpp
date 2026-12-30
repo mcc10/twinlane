@@ -162,7 +162,26 @@ void PatternView::freeze()
     // The pattern stands still and the playing step moves through it. A long pattern scrolls only when it has to.
     const int len = p.pattern().lines, room = std::max (4, (getHeight() - headH - 14) / rowH), at = std::min (p.engine.playing && p.ui.follow ? (int) p.engine.masterLine : p.ui.line, len - 1), edge = std::min (3, room / 4);
     if (len <= room) top = 0; else { if (at < top + edge || at > top + room - 1 - edge) top = p.engine.playing && p.ui.follow ? at - edge : at < top + edge ? at - edge : at - (room - 1 - edge); top = juce::jlimit (0, len - room, top); }
-    for (int t : p.song().layout) heads[(size_t) t] = p.engine.trackLine[(size_t) t];
+    for (int t : p.song().layout) { heads[(size_t) t] = p.engine.trackLine[(size_t) t]; twins[(size_t) t] = p.engine.twinLine[(size_t) t]; }
+}
+// Painting the whole grid is the most work the window has. While a song plays only the playheads and the meters move, and while it stands still nothing does.
+void PatternView::tick()
+{
+    const auto ms = juce::Time::getMillisecondCounter(); const auto& e = p.engine; const auto& s = p.song(); const auto h = heads, w = twins; ticked = true; freeze(); ++beat;
+    std::vector<juce::int64> now { (juce::int64) (juce::pointer_sized_int) &s, (juce::int64) (juce::pointer_sized_int) &p.pattern(), top, headH, scrollX, getWidth(), getHeight(), p.ui.track, p.ui.line, p.ui.sub, p.ui.master, p.ui.inst, anchorLine, anchorTrack, e.playing, e.recording, e.songMode, e.seqPos.load(), p.hushed, (int) p.code.state };
+    for (int t : s.layout) { const auto k = (size_t) t; juce::int64 bits = e.armed[k] + 2 * e.monitor[k]; for (int c : p.code.cells[k]) bits = bits * 7 + c; now.push_back (bits); now.push_back (p.ui.curve[k]); }
+    const auto mouse = getMouseXYRelative(); const bool hand = juce::ModifierKeys::getCurrentModifiersRealtime().isAnyMouseButtonDown() || (mouse != mouseWas && getLocalBounds().contains (mouse)); mouseWas = mouse; if (hand) busyAt = ms; // something may be dragged or lit up
+    const bool grows = e.playing && (e.recording || p.rec.state != Processor::recIdle);
+    if (now != seen || ms - busyAt < 200 || ms - wholeAt > (e.playing ? 500u : 1000u) || (grows && beat % 2 == 0)) { seen = std::move (now); wholeAt = ms; repaint(); return; }
+    if (beat % 2 == 0) { bool loud = e.playing; for (int t : s.layout) loud |= e.level[(size_t) t].load() > 1.0e-4f; loud |= e.masterLevel.load() > 1.0e-4f; if (loud) { repaint (0, 0, getWidth(), headH); repaint (gridRight(), headH, masterW, getHeight() - headH); } }
+    if (! e.playing) return;
+    for (int t : s.layout)
+    {
+        const auto l = lay (t); if (l.w == 0 || l.x > gridRight() || l.x + l.w < gutter) continue; const auto k = (size_t) t;
+        if (std::floor (h[k]) != std::floor (heads[k])) for (double at : { h[k], heads[k] }) { const int y = yOf (std::floor (at)); repaint (l.x, y, l.trig, rowH); if (l.code > 0) repaint (l.x + l.trig + l.audio, y, l.code, rowH); }
+        for (double at : { w[k], twins[k] }) if (l.audio > 0) repaint (l.x + l.trig, yOf (at) - 1, l.audio, 3);
+    }
+    for (int i = 0; i < kGroups; ++i) if (s.groups[(size_t) i].used) if (const auto l = groupLay (i); l.w > 0) repaint (l.x, headH, l.w, getHeight() - headH);
 }
 int PatternView::yOf (double line) const { return headH + (int) std::floor ((line - top) * rowH); }
 double PatternView::lineAt (int y) const { return top + (double) (y - headH) / rowH; }
@@ -179,6 +198,7 @@ void PatternView::showCursor()
 }
 void PatternView::text (juce::Graphics& g, const String& s, int x, int y, Colour c)
 {
+    if (! g.clipRegionIntersects ({ x - 2, y - 2, (int) ((float) s.length() * cw) + 8, rowH + 4 })) return;
     auto it = glyphs.find (s);
     if (it == glyphs.end())
     {
@@ -190,7 +210,8 @@ void PatternView::text (juce::Graphics& g, const String& s, int x, int y, Colour
 
 void PatternView::paint (juce::Graphics& g)
 {
-    g.fillAll (col::bg); hits.clear(); freeze();
+    if (! ticked) freeze(); const bool rowsOnly = ! g.clipRegionIntersects ({ 0, 0, getWidth(), headH }) && ! g.clipRegionIntersects ({ gridRight(), 0, masterW, getHeight() }); std::vector<Hit> kept; if (rowsOnly) kept = hits; // a playhead moved: the headers stay as they are
+    g.fillAll (col::bg); hits.clear();
     const auto& pat = p.pattern(); const int lpb = p.song().lpb;
     const int first = std::max (0, (int) std::floor (lineAt (headH)) - 1), last = std::min (pat.lines - 1, (int) lineAt (getHeight()) + 1);
     {
@@ -225,6 +246,7 @@ void PatternView::paint (juce::Graphics& g)
             g.setColour (Colour (0xff000000)); g.fillRect (l.x + l.w - 6, headH, 5, getHeight());
         }
     }
+    if (rowsOnly && ! kept.empty()) { hits = std::move (kept); g.reduceClipRegion (gutter, 0, gridRight() - gutter, getHeight() - barH); std::vector<Hit> same = hits; for (int i = 0; i < kGroups; ++i) if (p.song().groups[(size_t) i].used) if (const auto l = groupLay (i); l.w > 0 && l.x < getWidth() && l.x + l.w > gutter) groupLane (g, i, l); hits = std::move (same); return; }
     g.setColour (col::panel); g.fillRect (0, 0, getWidth(), headH);
     g.saveState(); g.reduceClipRegion (gutter, 0, gridRight() - gutter, headH);
     for (int t : p.song().layout) if (const auto l = lay (t); ! l.folded && l.x < getWidth() && l.x + l.w > gutter) header (g, t, l);
@@ -548,7 +570,7 @@ void PatternView::audio (juce::Graphics& g, int t, Lay l)
                 g.fillRect (cx - w, y, 2 * w + 1, 1);
             }
         }
-    if (p.engine.playing) { g.setColour (col::play); g.fillRect (r.getX(), yOf (p.engine.twinLine[(size_t) t]), r.getWidth(), 1); }
+    if (p.engine.playing) { g.setColour (col::play); g.fillRect (r.getX(), yOf (twins[(size_t) t]), r.getWidth(), 1); }
 }
 
 void PatternView::curves (juce::Graphics& g, int t, int par, Rectangle<int> r, int act, int who)
@@ -1589,7 +1611,7 @@ void StepView::refresh()
     const auto& c = now(); const auto& s = c.step; const bool note = c.note >= 0 && ! p.ui.master;
     const float v[] = { (c.vol < 0 ? 127 : c.vol) / 127.0f, s.prob, lenTo (s.len), s.cut, s.dec, s.pan / 2 + 0.5f, s.bend / 24 + 0.5f, s.speed / 4, c.delay / 255.0f };
     for (size_t i = 0; i < 9; ++i) { knobs[i].setEnabled ((note || (i == sSpeed && ! p.ui.master)) && ! p.ui.master); if (! knobs[i].held) knobs[i].set (v[i]); }
-    repaint();
+    const std::array<juce::int64, 7> k { (juce::int64) (juce::pointer_sized_int) &p.song(), (juce::int64) (juce::pointer_sized_int) &c, p.ui.track, p.ui.line, p.ui.sub, p.ui.master, p.patternIndex() }; if (k != seen) { seen = k; repaint(); }
 }
 void StepView::resized() { auto r = getLocalBounds().reduced (8, 4).withTrimmedLeft (92); const int w = r.getWidth() / 3; for (int i = 0; i < 9; ++i) knobs[(size_t) i].setBounds (r.getX() + (i % 3) * w, r.getY() + (i / 3) * kRowSmall, w - 14, kRowSmall - 2); }
 void StepView::paint (juce::Graphics& g)
@@ -1685,12 +1707,13 @@ void Editor::paint (juce::Graphics& g)
         if (logo.getWidth() > a + b + 24) { g.setColour (col::text); g.drawText ("twin", x, y, a + 4, h, juce::Justification::centredLeft); g.setColour (col::inst); g.fillRect (x + a + 5, y + 5, 2, h - 10); g.setColour (col::rec); g.fillRect (x + a + 9, y + 5, 2, h - 10); g.setColour (col::audio); g.fillRect (x + a + 13, y + 5, 2, h - 10); g.setColour (col::text); g.drawText ("lane", x + a + 19, y, b + 4, h, juce::Justification::centredLeft); }
     }
     if (p.noAudio()) { g.setColour (col::rec); g.fillRoundedRectangle (meter.toFloat().reduced (2, 4), 3); g.setColour (col::text); g.setFont (sans (12, true)); g.drawFittedText ("No audio device", meter.reduced (6, 4), juce::Justification::centred, 2, 0.8f); }
-    else if (meter.getWidth() > 60)
+    else if (meter.getWidth() > 60 && g.clipRegionIntersects (meter))
     {
         auto m = meter.reduced (4, 4); auto bar = [&] (Rectangle<int> b, float v, Colour c) { g.setColour (col::bg); g.fillRect (b); g.setColour (v >= 1 ? col::rec : c); g.fillRect (b.withWidth ((int) ((float) b.getWidth() * std::sqrt (std::min (1.0f, v))))); };
         auto a = m.removeFromTop (m.getHeight() / 2).reduced (0, 1), b = m.reduced (0, 1); g.setFont (sans (11)); g.setColour (col::dim); g.drawText ("Out", a.removeFromLeft (24), juce::Justification::centredLeft); g.drawText ("In", b.removeFromLeft (24), juce::Justification::centredLeft);
         bar (a.reduced (0, 2), p.engine.masterLevel, col::audio); bar (b.reduced (0, 2), p.engine.inputLevel, col::play);
     }
+    if (! g.clipRegionIntersects (status)) return;
     String s; if (p.linkLfo >= 0) s = "Now click the control that LFO " + String (p.linkLfo + 1) + " should move    Esc stops"; else if (p.learnTrack != -2) s = "Move a MIDI control now"; else if (coding) s = "Ctrl+Enter runs the cell    Ctrl+. stops all code    Esc leaves the editor"; else if (film) s = "Space  play     Del  delete     S  split     Ctrl+D  duplicate     Ctrl+Z  undo     F1  help with video     Ctrl+S  save the song and its video"; else s << (p.ui.master ? String ("Master") : "Track " + String (p.song().posOf (p.ui.track) + 1) + ", step " + String (p.ui.line)) << "     , .  velocity     ; '  chance     - =  advance     [ ]  octave     /  rec     Space  play     Alt+click a setting to automate it";
     if (const int n = p.listening()) s = "Listening for the notes in your guitar" + (n > 1 ? "    " + String (n) + " takes to go" : String ("...")); else if (p.earSays.isNotEmpty() && juce::Time::getMillisecondCounter() - p.earSaid < 8000) s = p.earSays;
     auto foot = status.reduced (10, 0).withTrimmedRight (14); auto cpu = foot.removeFromRight (128); foot.removeFromRight (songClock.getWidth() + 22);
@@ -1718,10 +1741,11 @@ void Editor::timerCallback()
     releaseKeys (false); // also catches a key let go while another window was in front
     const bool pl = p.engine.playing; playB.setToggleState (pl, juce::dontSendNotification); playB.setButtonText (! pl ? (p.engine.waiting && p.engine.codeBusy ? "Waits" : "Play") : Processor::stopMode() != Processor::stopCodeOnly ? "Stop" : p.hushed ? "Code on" : "Code off");
     if (pl) { lines.set (p.pattern().lines); pat.set (p.patternIndex() + 1); }
-    song.refresh();
+    { const std::array<juce::int64, 5> k { (juce::int64) (juce::pointer_sized_int) &p.song(), p.engine.seqPos.load(), pl, p.patternIndex(), p.engine.songMode }; if (k != songSeen || tickCount % 8 == 0 || song.isMouseOver (true)) { songSeen = k; song.refresh(); } }
     if (onStage()) { auto* f = juce::Component::getCurrentlyFocusedComponent(); if (f && film->isParentOf (f) && ! dynamic_cast<juce::TextEditor*> (f) && ! juce::ModifierKeys::getCurrentModifiersRealtime().isAnyMouseButtonDown()) grabKeyboardFocus(); } // here the keys are notes, wherever you clicked
-    if (film) {} else if (coding) code.tick(); else { if (tab == tChannel) channel.tick(); else if (tab == tEffects) rack.refresh(); else if (tab == tLfo) lfo.tick(); else if (tab == tSound) sampler.tick(); if (p.rec.state != Processor::recIdle) sampler.tick(); { const bool c = clips.wanted() && ! p.ui.master; clips.setVisible (c); if (c) clips.refresh(); else steps.refresh(); } view.repaint(); }
-    repaint (meter); repaint (status);
+    if (auto* peer = getPeer(); peer != nullptr && peer->isMinimised()) return; // nobody sees it
+    const bool second = (++tickCount & 1) == 0; if (film) {} else if (coding) { if (second) code.tick(); } else { if (tab == tChannel) channel.tick(); else if (tab == tEffects) rack.refresh(); else if (tab == tLfo) lfo.tick(); else if (tab == tSound) sampler.tick(); if (p.rec.state != Processor::recIdle) sampler.tick(); { const bool c = clips.wanted() && ! p.ui.master; clips.setVisible (c); if (c) clips.refresh(); else steps.refresh(); } view.tick(); }
+    const bool moves = pl || p.engine.masterLevel.load() > 1.0e-4f || p.engine.inputLevel.load() > 1.0e-4f; if (tickCount % (moves ? 2 : 10) == 0) repaint (meter); if (tickCount % (pl ? 5 : 10) == 0 || p.earSays != saidLast) { saidLast = p.earSays; repaint (status); }
 }
 void Editor::mouseMove (const juce::MouseEvent& e) { setMouseCursor (! away() && std::abs (e.x - panel.getX() - 2) < 5 && e.y > 74 ? juce::MouseCursor::LeftRightResizeCursor : juce::MouseCursor::NormalCursor); }
 void Editor::mouseDrag (const juce::MouseEvent& e) { if (sizing) { panelW = getWidth() - e.x + 2; resized(); repaint(); } }

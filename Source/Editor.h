@@ -83,6 +83,7 @@ public:
     void filesDropped (const juce::StringArray&, int, int) override;
     bool isInterestedInDragSource (const SourceDetails& d) override { return ! d.description.toString().startsWith ("twinlane-"); }
     void itemDropped (const SourceDetails& d) override { filesDropped (juce::StringArray (d.description.toString()), d.localPosition.x, d.localPosition.y); }
+    void tick(); // 30 times a second: paints what moved, and no more
     juce::String getTooltip() override;
     bool key (const juce::KeyPress&);
     void group (bool in); // the picked tracks: into a new group, or out of theirs
@@ -131,7 +132,8 @@ private:
     int anchorLine = -1, anchorTrack = 0;                 // block selection
     std::vector<std::vector<tl::Cell>> clipCells; std::vector<std::vector<tl::Fx>> clipFx;
     int dragClip = -1, dragTrack = 0, dragZone = 0; double dragGrab = 0, dragLine = 0, lastDraw = -1; bool wheelPart = false; float wheelAcc = 0;
-    int top = 0; std::array<double, tl::kTracks> heads {}; // positions held still for one repaint
+    int top = 0; std::array<double, tl::kTracks> heads {}, twins {}; // positions held still until the next tick, so that what is painted in parts fits together
+    std::vector<juce::int64> seen; juce::uint32 wholeAt = 0, busyAt = 0; bool ticked = false; int beat = 0; juce::Point<int> mouseWas;
     static constexpr int rowH = 18, gutter = 40, bandH = 20, headRows = 91, masterW = 122, stride = 18, barH = 16; int headH = headRows; // taller when there are groups
 };
 
@@ -356,7 +358,7 @@ class StepView : public juce::Component
 public:
     explicit StepView (Processor&); void paint (juce::Graphics&) override; void resized() override; void refresh();
 private:
-    tl::Cell* cell (tl::PatternTrack&) const; const tl::Cell& now() const; void apply (int which, float v);
+    std::array<juce::int64, 7> seen {}; tl::Cell* cell (tl::PatternTrack&) const; const tl::Cell& now() const; void apply (int which, float v);
     Processor& p; std::array<Knob, 9> knobs;
 };
 
@@ -450,6 +452,7 @@ private:
     Btn file { "File" }, windows { "Windows" }, playB { "Play", col::audio }, startB { "To start" }, recB { "Rec / edit", col::rec }, mode { "Pattern" }, follow { "Follow" }, quant { "Quantise" }, chordB { "Chord" }, click { "Click" }, undoB { "Undo" }, commandsB { "Commands" }, addPat { "+ Pattern" }, dupPat { "Duplicate" }, delPat { "Delete" }, allPat { "All" }, offB { "Note off (A)" }, codeB { "Code", col::code }, videoB { "Video", col::code };
     NumberBox bpm { "BPM", 20, 999, 1, 1 }, lpb { "Steps/beat", 1, 32, 1, 0 }, pat { "Pattern", 1, 999, 1, 0 }, lines { "Steps", 1, 512, 1, 0 }, oct { "Octave", 0, 8, 1, 0 }, step { "Advance", 0, 16, 1, 0 };
     juce::TextEditor chain; enum Tab { tChannel, tSound, tEffects, tFiles, tLfo }; std::array<Btn, 5> tabs { Btn { "Channel" }, Btn { "Sound" }, Btn { "Effects" }, Btn { "Files" }, Btn { "LFO" } }; int tab = tSound; bool coding = false, mixing = false; void showMixer (bool); std::unique_ptr<juce::Component> film; int drawnBy = -1; void showVideo (bool), playPause (bool fromCursor); bool away() const { return coding || film != nullptr; } /* film: the video editor, in place of everything below the two rows of buttons. away: the pattern is not in view */ bool onStage() const { return film != nullptr && p.song().stage; } /* the keys play notes while the pictures are in view */ void opened (const juce::File&); void askForCode(); bool noteKey (int code); bool tabDown = false, tabUsed = false, tabBack = false; void goTo (int digit); void nameTabs();
+    int tickCount = 0; std::array<juce::int64, 5> songSeen {}; juce::String saidLast;
     PatternView view; SamplerView sampler; RackView rack; BrowserView browser; LfoView lfo; ChannelView channel; StepView steps; LaneBar lanes; ClipView clips; MixerView mixer; CodeView code; SongBar song; SongClock songClock { p };
     juce::Rectangle<int> meter, panel, logo, status; size_t shownTracks = 0; int panelW = 420; bool sizing = false; std::map<int, int> held; std::unique_ptr<juce::FileChooser> chooser; juce::File current; float cpuShown = 0; int dropsSeen = 0; juce::uint32 dropsAt = 0;
 };
