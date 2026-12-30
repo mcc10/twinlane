@@ -153,7 +153,7 @@ int PatternView::walk (int track, int group, Lay& out) const
 }
 PatternView::Lay PatternView::lay (int t) const { Lay l { 0, 0, 0, 0, 0, true }; walk (t, -1, l); return l; }
 PatternView::Lay PatternView::groupLay (int g) const { Lay l { 0, 0, 0, 0, 0, true }; walk (-1, g, l); return l; }
-int PatternView::totalWidth() const { Lay l; return walk (-1, -1, l) + scrollX + 96 + masterW; } // room for the add button
+int PatternView::totalWidth() const { Lay l; return walk (-1, -1, l) + scrollX + 96 + rightW(); } // room for the add button
 // The track that holds the automation of the group's effects: any of them can, and the first does unless another already has it.
 int PatternView::carrier (int g) const { int first = -1; const int par = p.ui.groupCurve[(size_t) g]; for (int t : p.song().layout) if (p.song().tracks[(size_t) t].group == g) { if (first < 0) first = t; if (par >= 0 && ! p.pattern().tracks[(size_t) t].curves[par].empty()) return t; } return first; }
 void PatternView::freeze()
@@ -173,7 +173,7 @@ void PatternView::tick()
     const auto mouse = getMouseXYRelative(); const bool hand = juce::ModifierKeys::getCurrentModifiersRealtime().isAnyMouseButtonDown() || (mouse != mouseWas && getLocalBounds().contains (mouse)); mouseWas = mouse; if (hand) busyAt = ms; // something may be dragged or lit up
     const bool grows = e.playing && (e.recording || p.rec.state != Processor::recIdle);
     if (now != seen || ms - busyAt < 200 || ms - wholeAt > (e.playing ? 500u : 1000u) || (grows && beat % 2 == 0)) { seen = std::move (now); wholeAt = ms; repaint(); return; }
-    if (beat % 2 == 0) { bool loud = e.playing; for (int t : s.layout) loud |= e.level[(size_t) t].load() > 1.0e-4f; loud |= e.masterLevel.load() > 1.0e-4f; if (loud) { repaint (0, 0, getWidth(), headH); repaint (gridRight(), headH, masterW, getHeight() - headH); } }
+    if (beat % 2 == 0) { bool loud = e.playing; for (int t : s.layout) loud |= e.level[(size_t) t].load() > 1.0e-4f; loud |= e.masterLevel.load() > 1.0e-4f; if (loud) { repaint (0, 0, getWidth(), headH); repaint (gridRight(), headH, rightW(), getHeight() - headH); } }
     if (! e.playing) return;
     for (int t : s.layout)
     {
@@ -187,7 +187,7 @@ int PatternView::yOf (double line) const { return headH + (int) std::floor ((lin
 double PatternView::lineAt (int y) const { return top + (double) (y - headH) / rowH; }
 void PatternView::resized()
 {
-    const int w = gridRight() - gutter; scrollX = juce::jlimit (0, std::max (0, totalWidth() - gutter - masterW - w), scrollX); bar.setBounds (gutter, getHeight() - barH, w, barH); bar.setRangeLimits (0, std::max (totalWidth() - gutter - masterW, w)); bar.setCurrentRange (scrollX, w, juce::dontSendNotification);
+    const int w = gridRight() - gutter; scrollX = juce::jlimit (0, std::max (0, totalWidth() - gutter - rightW() - w), scrollX); bar.setBounds (gutter, getHeight() - barH, w, barH); bar.setRangeLimits (0, std::max (totalWidth() - gutter - rightW(), w)); bar.setCurrentRange (scrollX, w, juce::dontSendNotification);
 }
 void PatternView::showCursor()
 {
@@ -210,7 +210,7 @@ void PatternView::text (juce::Graphics& g, const String& s, int x, int y, Colour
 
 void PatternView::paint (juce::Graphics& g)
 {
-    if (! ticked) freeze(); const bool rowsOnly = ! g.clipRegionIntersects ({ 0, 0, getWidth(), headH }) && ! g.clipRegionIntersects ({ gridRight(), 0, masterW, getHeight() }); std::vector<Hit> kept; if (rowsOnly) kept = hits; // a playhead moved: the headers stay as they are
+    if (! ticked) freeze(); const bool rowsOnly = ! g.clipRegionIntersects ({ 0, 0, getWidth(), headH }) && ! g.clipRegionIntersects ({ gridRight(), 0, rightW(), getHeight() }); std::vector<Hit> kept; if (rowsOnly) kept = hits; // a playhead moved: the headers stay as they are
     g.fillAll (col::bg); hits.clear();
     const auto& pat = p.pattern(); const int lpb = p.song().lpb;
     const int first = std::max (0, (int) std::floor (lineAt (headH)) - 1), last = std::min (pat.lines - 1, (int) lineAt (getHeight()) + 1);
@@ -398,8 +398,22 @@ void PatternView::muteLane (int t, int k)
     else { p.edit ([&] (Song& x) { x.tracks[ti].*Song::laneSwitch (k) = ! song; }); say (who + (song ? " muted in the whole song" : " back, except in patterns where it is muted")); }
 }
 // Everything ends up here: always in view at the right.
+// The send tracks, to the right of the master: what the Send effect of any channel feeds. They have effects and a level, and no steps.
+void PatternView::sends (juce::Graphics& g)
+{
+    int x = gridRight() + masterW; const auto& s = p.song(); for (int c = 0; c < kReturns; ++c) if (s.hasBack (c))
+    {
+        const auto& b = s.returns[(size_t) c]; Rectangle<int> all (x + 3, 0, sendW - 3, getHeight()); g.setColour (juce::Colours::black); g.fillRect (x, 0, 3, getHeight()); g.setColour (col::bg); g.fillRect (all); auto r = all.withHeight (headH - 1).withTop (headH - headRows); g.setColour (col::bar); g.fillRect (r); r.reduce (3, 2);
+        auto chip = [&] (Rectangle<int> q, const String& w, int act, bool on, Colour k) { chipTo (g, q, w, on, k); hits.push_back ({ q, c, act }); }; auto row = r.removeFromTop (20); g.setFont (sans (13, true)); g.setColour (b.mute ? col::dim : juce::Colours::white); g.drawFittedText (s.backName (c), row, juce::Justification::centredLeft, 1, 0.7f); hits.push_back ({ row, c, sName });
+        float v = b.level; if (sendDrag != c) p.shown (kReturnVolKey + c, v); row = r.removeFromTop (18); g.setFont (sans (12)); g.setColour (col::text.withAlpha (0.8f)); g.drawFittedText (Knob::clear (paramText (pVolume, v)), row, juce::Justification::centredLeft, 1, 0.7f); hits.push_back ({ row, c, sName }); row = r.removeFromTop (20); chip (row.removeFromRight (20), "M", sMute, b.mute, col::rec); chip (row, b.fx.empty() ? String ("fx") : "fx " + String (b.fx.size()), sFx, false, col::fx);
+        auto f = all.withTop (headH + 8).withTrimmedBottom (20).reduced (8, 0); auto meter = f.removeFromLeft (14); const float lv = p.engine.backLevel[(size_t) c], db = juce::Decibels::gainToDecibels (lv, -60.0f); const int top = meter.getY() + (int) (juce::jlimit (0.0f, 1.0f, -db / 60.0f) * (float) meter.getHeight()); g.setColour (Colour (0xff0c0c0c)); g.fillRect (meter); g.setColour (lv >= 1 ? col::rec : col::audio); g.fillRect (meter.withTop (top));
+        auto& at = sendFader[(size_t) c]; at = f.removeFromRight (24); const auto k = at.reduced (0, 8); g.setColour (Colour (0xff0c0c0c)); g.fillRect (k.getCentreX() - 2, k.getY(), 4, k.getHeight()); const int zero = k.getBottom() - (int) (0.8f * (float) k.getHeight()), y = k.getBottom() - (int) (v * (float) k.getHeight()); g.setColour (col::dim); g.fillRect (k.getX(), zero, k.getWidth(), 1); g.setColour (Colour (0xffd8dade)); g.fillRoundedRectangle ((float) k.getX(), (float) y - 6, (float) k.getWidth(), 12, 2); g.setColour (col::bg); g.fillRect (k.getX(), y, k.getWidth(), 1); hits.push_back ({ at.expanded (3, 6), c, sLevel }); x += sendW;
+    }
+    if (s.backs() < kReturns) { const Rectangle<int> b (x + 2, 0, getWidth() - x - 2, getHeight()); g.setColour (juce::Colours::black); g.fillRect (x, 0, 2, getHeight()); g.setColour (col::bar); g.fillRect (b); g.setColour (col::text); g.setFont (sans (13)); { juce::Graphics::ScopedSaveState ss (g); const auto at = b.withHeight (std::min (b.getHeight(), 210)); g.addTransform (juce::AffineTransform::rotation (-juce::MathConstants<float>::halfPi, (float) at.getCentreX(), (float) at.getCentreY())); g.drawText ("+ Send track", at.withSizeKeepingCentre (120, 18), juce::Justification::centred); } hits.push_back ({ b, 0, sAdd }); }
+}
 void PatternView::master (juce::Graphics& g)
 {
+    sends (g);
     const auto& m = p.song().master; Rectangle<int> all (gridRight() + 3, 0, masterW - 3, getHeight()); g.setColour (juce::Colours::black); g.fillRect (gridRight(), 0, 3, getHeight()); g.setColour (col::bg); g.fillRect (all); auto r = all.withHeight (headH - 1).withTop (headH - headRows); g.setColour (p.ui.master ? Colour (0xff545454) : col::bar); g.fillRect (r); r.reduce (3, 2);
     auto chip = [&] (Rectangle<int> b, const String& s, int act, bool on, Colour c) { chipTo (g, b, s, on, c); hits.push_back ({ b, kMaster, act }); };
     auto row = r.removeFromTop (20); chip (row.removeFromRight (22), "M", mMute, m.mute, col::rec); g.setFont (sans (14, true)); g.setColour (m.mute ? col::dim : juce::Colours::white); g.drawText ("Master", row.reduced (3, 0), juce::Justification::centredLeft); hits.push_back ({ row, kMaster, mName });
@@ -425,6 +439,7 @@ String PatternView::getTooltip()
         case aMore: return "Add a note column, for chords (" + String (p.song().tracks[(size_t) h.track].cols) + " now)"; case aLess: return "Remove an empty note column, or the last one. Columns close by themselves when their last note goes. The light over a column says that it has notes here; dotted: only in other patterns"; case aMenu: return "Add, duplicate, move, group or delete this track"; case aAdd: return "Add a track";
         case gMenu: return "Group menu: tracks, effects, name and colour"; case gFold: return "Fold the group to one column, or open it"; case gLevel: return "Group level: drag left or right"; case mLevel: return "Master volume: drag up or down. Shift for fine steps, double-click for 0 dB"; case gMute: return "Mute the group"; case gSolo: return "Solo the group";
         case aShift: return "On: the audio in the twinlane shifts with the track's tempo. Off: it plays at the speed it was recorded at, whatever the track does. Right-click for more"; case aSendTo: return "What this twinlane does with audio past the end of the pattern: stay, wrap round, or go on to another block";
+        case sAdd: return "Another send track: put a reverb or delay on it, and any channel can send to it with the Send effect"; case sName: case sFx: return "The effects of this send track. Channels feed it with the Send effect. Right-click to rename or remove it"; case sLevel: return "How loud this send track comes back. Right-click to automate"; case sMute: return "Mutes this send track";
         case mTerminal: return "Silences what the SuperCollider terminal plays, apart from the clips. It runs on unheard and comes back in its place"; case mSpaceGrid: return "Space and the Play button start and stop the grid, with the clips that follow it. Code from a terminal goes on"; case mSpaceCode: return "While the grid plays, Space and the Play button silence the code and the grid goes on. It keeps running unheard, so once more brings it back in its place"; case mSpaceBoth: return "Space and the Play button stop the grid and all code, the terminal's too. Once more brings all of it back, on the same bar";
         case aClock: return "This channel's tempo, as a multiple of the master"; case aFx: case mFx: return "Effects"; case aCode: case mCode: return "SuperCollider code on this channel"; case mMixer: return "A fader for every track, group and return, side by side  (Tab + M)"; case mName: return "The master channel: everything goes through it";
         case aArm: return "Where recording on this track goes. Notes: into the note lane. Twin: the track's own sound, as audio in the twinlane. Input: your audio input, into the twinlane"; case aSource: return "Arm records: In is your audio input, Self is this track's own notes"; case aMonitor: return "Hear your input through this track";
@@ -619,6 +634,11 @@ void PatternView::press (const Hit& h, bool right)
     if (h.action == mLevel && right) return; if (h.action == mLevel && juce::ModifierKeys::currentModifiers.isAltDown()) { automationMenu (p.ui.track, kMasterVolKey); return; }
     if (h.action == mLevel) { if (p.linkLfo >= 0) { p.touch (p.ui.track, kMasterVolKey, true); p.touch (p.ui.track, kMasterVolKey, false); return; } faderDrag = true; groupFrom = p.song().master.level; p.touch (dragOn = p.ui.track, kMasterVolKey, true); repaint(); return; }
     if (h.action == mMixer) { if (onMixer) onMixer(); return; }
+    if (h.action >= sName && h.action <= sAdd)
+    {
+        const int c = h.track; if (h.action == sAdd) { p.addSendTrack(); resized(); repaint(); return; } if (h.action == sLevel) { if (right || juce::ModifierKeys::currentModifiers.isAltDown()) { automationMenu (p.ui.track, kReturnVolKey + c); return; } sendDrag = c; groupFrom = p.song().returns[(size_t) c].level; p.touch (dragOn = p.ui.track, kReturnVolKey + c, true); if (p.linkLfo >= 0) { sendDrag = -1; } repaint(); return; }
+        if (right) return p.sendTrackMenu (c, onSendFx); if (h.action == sMute) p.edit ([c] (Song& s) { s.returns[(size_t) c].mute = ! s.returns[(size_t) c].mute; }); else if (onSendFx) onSendFx (kPaths + c); repaint(); return;
+    }
     if (h.action == mTerminal) { p.setTerminalOff (! p.terminalOff); repaint(); return; }
     if (h.action >= mSpaceGrid && h.action <= mSpaceBoth) { Processor::setStopMode (h.action - mSpaceGrid); repaint(); return; }
     if (h.action >= mName && h.action <= mCode)
@@ -726,6 +746,7 @@ void PatternView::drawCurve (const juce::MouseEvent& e)
 }
 void PatternView::mouseDrag (const juce::MouseEvent& e)
 {
+    if (sendDrag >= 0) { p.setParam (dragOn, kReturnVolKey + sendDrag, juce::jlimit (0.0f, 1.0f, groupFrom - (float) e.getDistanceFromDragStartY() / ((float) std::max (40, sendFader[(size_t) sendDrag].getHeight() - 16) * (e.mods.isShiftDown() ? 5.0f : 1.0f)))); repaint(); return; }
     if (faderDrag) { const float v = juce::jlimit (0.0f, 1.0f, groupFrom - (float) e.getDistanceFromDragStartY() / ((float) std::max (40, fader.getHeight() - 16) * (e.mods.isShiftDown() ? 5.0f : 1.0f))); p.setParam (dragOn, kMasterVolKey, v); repaint(); return; }
     if (slotDrag >= 0) { if (e.getDistanceFromDragStart() > 5) slotMoved = true; if (slotMoved) { slotTo = fxRowAt (e.y, (int) p.song().groups[(size_t) dragGroup].fx.size()); repaint(); } return; }
     if (groupDrag >= 0) { const float v = juce::jlimit (0.0f, 1.0f, groupFrom + (float) e.getDistanceFromDragStartX() / (e.mods.isShiftDown() ? 600.0f : 120.0f)); p.setParam (dragOn, kGroupVolKey + groupDrag, v); return; }
@@ -746,6 +767,7 @@ void PatternView::mouseDrag (const juce::MouseEvent& e)
 }
 void PatternView::mouseUp (const juce::MouseEvent&)
 {
+    if (const int c = std::exchange (sendDrag, -1); c >= 0) { p.touch (dragOn, kReturnVolKey + c, false); repaint(); return; }
     if (std::exchange (faderDrag, false)) { p.touch (dragOn, kMasterVolKey, false); repaint(); return; }
     if (dragZone == codeLane) { dragZone = none; if (codeWas && ! codeMoved && codePicked()) nextClip (codeTrack, codeAt); return; }
     if (slotDrag >= 0)
@@ -804,6 +826,11 @@ void PatternView::automationMenu (int t, int par)
 {
     PopupMenu m; const auto& c = p.pattern().tracks[(size_t) t].curves[par];
     m.addSectionHeader ((isBusKey (par) ? String() : p.song().tracks[(size_t) t].name + ": ") + p.keyInfo (t, par).name);
+    { // knobs of effects and sounds that all channels share can be automated from any of them
+        const bool shared = par >= kParams; auto of = [shared, t, par] (int k) { return shared || k == t ? par : -1; }; int here = 0, all = 0; for (int q = 0; q < (int) p.song().patterns.size(); ++q) for (int k : p.song().layout) if (of (k) >= 0) { const auto& v = p.song().patterns[(size_t) q]->tracks[(size_t) k].curves[par]; if (! v.empty()) { ++all; here += q == p.patternIndex(); } }
+        auto wipe = [this, t, par] (bool every) { p.deleteAutomation (t, par, every); repaint(); };
+        m.addItem ("Delete automation in this pattern", here > 0, false, [wipe] { wipe (false); }); m.addItem ("Delete automation in every pattern", all > here, false, [wipe] { wipe (true); }); m.addSeparator();
+    }
     m.addItem ("Automate: show lane", [this, t, par]
     {
         p.ui.curve[(size_t) t] = par;
@@ -811,7 +838,6 @@ void PatternView::automationMenu (int t, int par)
         resized(); repaint();
     });
     m.addItem (p.engine.recording ? "Live recording is on: play and move the knob" : "Turn on live recording", ! p.engine.recording, false, [this, t, par] { p.ui.curve[(size_t) t] = par; p.setRecording (true); resized(); });
-    m.addItem ("Clear automation in this pattern", ! c.empty(), false, [this, t, par] { p.editTrack (t, [&] (PatternTrack& x, int) { x.curves.erase (par); }); });
     m.addSeparator();
     if (par != pTempo)
     {
@@ -1626,10 +1652,11 @@ Editor::Editor (Processor& pr) : AudioProcessorEditor (pr), p (pr), view (pr), s
       browser (pr, [this] (SamplePtr s) { sampler.loadBeside (s, BrowserView::replaces()); showTab (tSound); }), lfo (pr), channel (pr, view), steps (pr), lanes (pr, view), clips (pr, view), mixer (pr), code (pr), song (pr, false)
 {
     setLookAndFeel (&look); juce::LookAndFeel::setDefaultLookAndFeel (&look);
-    for (auto* c : std::initializer_list<juce::Component*> { &file, &windows, &startB, &playB, &recB, &mode, &follow, &quant, &chordB, &click, &undoB, &commandsB, &addPat, &dupPat, &delPat, &song, &allPat, &bpm, &lpb, &pat, &lines, &oct, &step, &chain, &view, &sampler, &rack, &browser, &channel, &steps, &offB, &codeB, &videoB }) addAndMakeVisible (c);
+    for (auto* c : std::initializer_list<juce::Component*> { &file, &windows, &startB, &playB, &allOff, &recB, &mode, &follow, &quant, &chordB, &click, &undoB, &commandsB, &addPat, &dupPat, &delPat, &song, &allPat, &bpm, &lpb, &pat, &lines, &oct, &step, &chain, &view, &sampler, &rack, &browser, &channel, &steps, &offB, &codeB, &videoB }) addAndMakeVisible (c);
     addAndMakeVisible (lanes); addChildComponent (clips); addChildComponent (code); addChildComponent (lfo); view.onLfo = [this] { showCode (false); showTab (tLfo); }; p.openSound = [me = juce::Component::SafePointer<Editor> (this)] { if (me) { me->showCode (false); me->showTab (tSound); } }; p.openFont = [me = juce::Component::SafePointer<Editor> (this)] (juce::File f, int slot) { if (me) { me->showCode (false); me->showTab (tSound); me->sampler.openFont (f, slot); } }; p.openLfo = [me = juce::Component::SafePointer<Editor> (this)] { if (me && me->view.onLfo) { me->view.onLfo(); me->toFront (true); } }; for (int i = 0; i < 5; ++i) { addAndMakeVisible (tabs[(size_t) i]); tabs[(size_t) i].onClick = [this, i] { showTab (i); }; }
     file.onClick = [this] { fileMenu(); }; windows.onClick = [this] { windowMenu(); }; windows.setTooltip ("Scope, spectrum, spectrogram, levels, and a full SuperCollider terminal");
-    playB.onClick = [this] { playPause (false); }; startB.onClick = [this] { p.toStart(); }; startB.setTooltip ("Goes to the first step: of the song when Song is on, otherwise of this pattern. If it is playing, it plays on from there. Ctrl+Home");
+    playB.onClick = [this] { playPause (false); }; allOff.setColour (juce::TextButton::buttonColourId, col::rec.withMultipliedBrightness (0.62f)); allOff.setTooltip ("Stops everything that sounds: the song, clips, code in every language, loopers, previews, stuck notes and echoes. F12 does the same in every window. Right-click to give it a pad or key"); allOff.onClick = [this] { p.silence(); };
+    allOff.onMenu = [this] { PopupMenu m; const int k = p.engine.silenceKey; m.addItem (p.silenceLearn ? "Now hit the pad or key" : "Learn a pad, key or pedal", [this] { p.silenceLearn = true; p.engine.pedalHeard = -1; p.engine.pedalLearn = true; p.earSays = "Hit the pad, key or pedal that stops all sound"; p.earSaid = juce::Time::getMillisecondCounter(); }); m.addItem (k < 0 ? String ("Forget it") : "Forget " + (k >= 128 ? "note " + noteName (k - 128) : "control " + String (k)), k >= 0, false, [this] { p.engine.silenceKey = -1; settings().removeValue ("silenceKey"); }); m.showMenuAsync (PopupMenu::Options().withTargetComponent (allOff)); }; startB.onClick = [this] { p.toStart(); }; startB.setTooltip ("Goes to the first step: of the song when Song is on, otherwise of this pattern. If it is playing, it plays on from there. Ctrl+Home");
     recB.onClick = [this] { p.setRecording (! p.engine.recording); };
     mode.onClick = [this] { auto& e = p.engine; if (! e.songMode) { const auto& o = p.song().order; const auto it = std::find (o.begin(), o.end(), e.editPattern.load()); if (it != o.end()) e.seqPos = (int) (it - o.begin()); } else e.editPattern = p.patternIndex(); e.songMode = ! e.songMode; refresh(); };
     follow.onClick = [this] { p.ui.follow = ! p.ui.follow; refresh(); }; chordB.onClick = [this] { p.ui.chord = ! p.ui.chord; refresh(); }; chordB.setTooltip ("For putting notes in while stopped. On: keys or pads held together go on the same line, side by side, and the cursor moves on when you let go. Off: every note goes on a line of its own. While playing, notes at the same moment always go side by side"); quant.onClick = [this] { p.engine.quantise = ! p.engine.quantise; refresh(); };
@@ -1657,7 +1684,7 @@ Editor::Editor (Processor& pr) : AudioProcessorEditor (pr), p (pr), view (pr), s
         p.ui.master = c == kMasterChain; if (c >= kGroupChain && c < kMasterChain) for (int t : p.song().layout) if (p.song().tracks[(size_t) t].group == c - kGroupChain) { p.selectTrack (t); break; }
         rack.showChain (c); tab = tEffects; resized(); refresh();
     };
-    mixer.onClose = [this] { showMixer (false); };
+    view.onSendFx = mixer.onEffects; mixer.onClose = [this] { showMixer (false); };
     view.onGroupFx = [this] { p.ui.master = false; rack.showGroup(); showTab (tEffects); };
     p.addChangeListener (this); p.selectTrack (p.ui.track); p.selectInstrument (p.ui.inst);
     setWantsKeyboardFocus (true); setResizable (true, true); setResizeLimits (1100, 640, 3840, 2160);
@@ -1686,7 +1713,7 @@ void Editor::resized()
 {
     auto r = getLocalBounds(); auto a = r.removeFromTop (40).reduced (8, 6), b = r.removeFromTop (34 + SongBar::topH).reduced (8, 0).withTrimmedBottom (6); const int songTop = b.getY(); b.removeFromTop (SongBar::topH);
     auto put = [] (Rectangle<int>& q, juce::Component& c, int w) { c.setBounds (q.removeFromLeft (w)); q.removeFromLeft (4); };
-    put (a, file, 44); put (a, windows, 72); a.removeFromLeft (8); put (a, startB, 62); put (a, playB, 58); put (a, mode, 66); put (a, recB, 80); put (a, step, 86); a.removeFromLeft (8); put (a, bpm, 92); put (a, lpb, 102); put (a, quant, 74); put (a, chordB, 52); put (a, follow, 58); put (a, click, 48); put (a, undoB, 50); a.removeFromLeft (8); put (a, commandsB, 84); meter = a.removeFromRight (std::min (150, std::max (0, a.getWidth() - 130))); logo = a; placeScope();
+    put (a, file, 44); put (a, windows, 72); a.removeFromLeft (8); put (a, startB, 62); put (a, playB, 58); put (a, allOff, 60); put (a, mode, 66); put (a, recB, 80); put (a, step, 86); a.removeFromLeft (8); put (a, bpm, 92); put (a, lpb, 102); put (a, quant, 74); put (a, chordB, 52); put (a, follow, 58); put (a, click, 48); put (a, undoB, 50); a.removeFromLeft (8); put (a, commandsB, 84); meter = a.removeFromRight (std::min (150, std::max (0, a.getWidth() - 130))); logo = a; placeScope();
     put (b, pat, 88); put (b, lines, 82); put (b, addPat, 74); put (b, dupPat, 82); put (b, delPat, 66); b.removeFromLeft (8); codeB.setBounds (b.removeFromRight (56)); b.removeFromRight (4); videoB.setBounds (b.removeFromRight (56)); b.removeFromRight (8); offB.setBounds (b.removeFromRight (92)); b.removeFromRight (4); oct.setBounds (b.removeFromRight (84)); b.removeFromRight (8);
     b.removeFromLeft (38); chain.setBounds (b.removeFromLeft (std::max (90, b.getWidth() / 5))); b.removeFromLeft (6); allPat.setBounds (b.removeFromRight (34)); b.removeFromRight (4); song.setBounds (b.withTop (songTop));
     status = r.removeFromBottom (20); { const int w = songClock.wide(); songClock.setBounds (status.reduced (10, 0).withTrimmedRight (14 + 128 + 12).removeFromRight (w)); } code.setVisible (coding); for (auto* c : std::initializer_list<juce::Component*> { &view, &steps, &lanes }) c->setVisible (! away() && ! mixing); mixer.setVisible (! away() && mixing); for (auto& t : tabs) t.setVisible (! away()); if (away()) clips.setVisible (false);
@@ -1784,6 +1811,7 @@ bool Editor::keyPressed (const juce::KeyPress& k)
     if ((tabDown || m.isAltDown()) && code == 'M') { tabUsed = true; showMixer (away() || ! mixing); return true; }
     if ((tabDown || m.isAltDown()) && code == 'V') { tabUsed = true; showVideo (! film); return true; }
     if ((tabDown || m.isAltDown()) && code == 'P') { tabUsed = true; openWindow (p, patternWindow); return true; }
+    if (code == K::F12Key) { if (p.inHost()) p.silence(); return true; }
     if (code == K::F1Key) { openWindow (p, keysWindow); return true; }
     if (code == K::tabKey && ! m.isCommandDown()) { if (! tabDown) { tabDown = true; tabUsed = false; tabBack = m.isShiftDown(); nameTabs(); } return true; } // held with a number: a view. Tapped: the next track, once it is let go
     if (code == K::spaceKey) { playPause (m.isShiftDown()); return true; }
@@ -1856,7 +1884,7 @@ void Editor::fileMenu()
     PopupMenu demos; for (int k = 0; k < demoNames().size(); ++k) demos.addItem (demoNames()[k], [play, k] { play (demoSong (k)); }); m.addSubMenu ("Load a demo", demos);
     m.addSeparator(); m.addItem ("Open...", [this] { openFile(); }); if (const auto f = p.recovery().getSiblingFile ("recovered.twinlane"); f.existsAsFile()) m.addItem ("Open recovered song  (" + f.getLastModificationTime().toString (true, true, false) + ")", [this, f] { juce::FileInputStream in (f); if (auto s = in.openedOk() ? loadSong (in) : nullptr) { p.replaceSong (s); setCurrent (juce::File()); } else tell ("Could not open", "The recovered song is damaged."); }); m.addItem ("Save as...", [this] { saveFile (true); }); m.addItem ("This song opens with its picture, and the keys play notes there", true, p.song().stage, [this] { p.edit ([] (Song& s) { s.stage = ! s.stage; }); }); { PopupMenu top; static const char* const n[] = { "The song's name, and the logo", "A scope in place of the logo, and no name", "The scope and the name", "Only the logo" }; for (int k = 0; k < 4; ++k) top.addItem (n[k], true, shows() == k, [this, k] { setShows (k); }); m.addSubMenu ("At the top, show", top); } m.addSeparator();
     m.addItem ("Import MIDI onto this channel...", [this] { chooser = std::make_unique<juce::FileChooser> ("Import MIDI", juce::File(), "*.mid;*.midi"); chooser->launchAsync (juce::FileBrowserComponent::openMode | juce::FileBrowserComponent::canSelectFiles | juce::FileBrowserComponent::canSelectMultipleItems, [this] (const juce::FileChooser& c) { juce::StringArray f; for (auto& x : c.getResults()) f.add (x.getFullPathName()); if (! f.isEmpty()) dropMidi (p, f, p.ui.track); }); }); m.addItem ("Sheet music...", [this] { openWindow (p, scoreWindow); }); { PopupMenu q; q.addItem ("One file for each track", [this] { exportTo (true); }); q.addItem ("Everything in one file", [this] { exportTo (true, midiTogether); }); q.addItem ("Only the selected tracks, a file each", [this] { exportTo (true, midiPerTrack, true); }); m.addSubMenu ("Export MIDI", q); } m.addItem ("Export WAV mix and tracks...", [this] { showExport (p); }); m.addSeparator();
-    m.addItem ("Redo", [this] { p.redo(); }); m.addItem ("Stop all sound", [this] { p.engine.panic(); p.code.eval ("CmdPeriod.run"); }); m.showMenuAsync (PopupMenu::Options().withTargetComponent (file));
+    m.addItem ("Redo", [this] { p.redo(); }); m.addItem ("Stop all sound  (F12)", [this] { p.silence(); }); m.showMenuAsync (PopupMenu::Options().withTargetComponent (file));
 }
 void Editor::opened (const juce::File& f)
 {
@@ -1898,4 +1926,20 @@ void Editor::exportTo (bool midi, int how, bool picked)
         bool coded = p.song().master.code.running(); for (int t : p.song().layout) coded |= p.song().tracks[(size_t) t].code.running(); const juce::String more = coded ? "\n\nSuperCollider code plays live, so it is not in these files. Record it into a twinlane first: press rec on its track with Record: this track, then Rec and Play." : "";
         juce::Thread::launch ([=] { const int n = midi ? exportMidi (*s, dir, how, only) : exportStems (*s, dir, rate); juce::MessageManager::callAsync ([=] { tell ("Export finished", String (n) + " files written to " + dir.getFullPathName() + more); }); });
     });
+}
+
+void Processor::sendTrackMenu (int c, std::function<void (int)> effects)
+{
+    PopupMenu m; m.addSectionHeader (model.backName (c)); m.addItem ("Effects", [effects, c] { if (effects) effects (kPaths + c); }); m.addItem ("Rename...", [this, c] { ask ("Send track name", {}, model.backName (c), [this, c] (String w) { edit ([&] (Song& s) { s.returns[(size_t) c].name = w.trim(); s.returns[(size_t) c].shown = true; }); }); });
+    m.addSeparator(); m.addItem ("Remove", [this, c] { removeSendTrack (c); }); m.showMenuAsync (PopupMenu::Options());
+}
+
+// All that was drawn or played in for one knob. Knobs that the channels share can be automated from any of them.
+void Processor::deleteAutomation (int t, int par, bool every)
+{
+    edit ([&] (Song& s) { for (int q = 0; q < (int) s.patterns.size(); ++q) if (every || q == patternIndex())
+    {
+        std::shared_ptr<Pattern> n; for (int k : s.layout) if ((par >= kParams || k == t) && s.patterns[(size_t) q]->tracks[(size_t) k].curves.count (par)) { if (! n) n = std::make_shared<Pattern> (*s.patterns[(size_t) q]); n->tracks[(size_t) k].curves.erase (par); }
+        if (n) s.patterns[(size_t) q] = n;
+    } });
 }

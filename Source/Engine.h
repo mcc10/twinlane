@@ -127,7 +127,7 @@ public:
     std::array<std::atomic<juce::uint8>, kMaxInst * 128> sliceLit {}; // goes up each time a slice is played, by instrument and slice
     void play (double fromLine = 0) { startLine = fromLine; command = 1; }
     void stop() { command = 2; } void fireSignal (int id, float value); /* from another program: any thread but the audio one, one at a time */
-    void panic() { panicFlag = true; }
+    void panic() { panicFlag = true; } std::atomic<int> silenceKey { -1 }; std::atomic<bool> silenceAsked { false }; bool panicNow = false; // a pad, key or knob that stops all sound: kind * 128 + number
 
     std::atomic<bool> loopBlocks { false }; // the switches over the patterns count: not when a song is exported
     std::atomic<bool> playing { false }, recording { false }, songMode { false }, quantise { true }, metronome { false };
@@ -163,7 +163,7 @@ public:
     std::atomic<double> masterLine { 0 }, linesPerSample { 0 }, songLine { 0 }; std::atomic<TrackTap*> trackTap { nullptr }; // songLine: from the start of the song, also when a pattern goes round: then it is the first place of that pattern in the song
     std::array<std::atomic<double>, kTracks> trackLine {}, trackBpm {}, twinLine {};
     std::array<std::atomic<float>, kTracks> level {}; std::array<std::atomic<juce::uint32>, kTracks> strikes {}; /* how many notes and pads it has played (16 bits), the last one and how hard (8 each) */
-    std::array<std::atomic<float>, kGroups> groupLevel {};
+    std::array<std::atomic<float>, kGroups> groupLevel {}; std::array<std::atomic<float>, kReturns> backLevel {};
     std::atomic<float> masterLevel { 0 }, inputLevel { 0 }; std::array<std::atomic<float>, kCodeChannels> gridLevel {}, codeLevel {}; /* of a channel's level, what comes from its notes and audio and what from its code */ std::array<std::atomic<float>, 2> masterPeak {};
     // The last second or so of the master channel, for the scopes. One writer, any number of readers.
     static constexpr int kTap = 1 << 16; std::array<std::array<std::atomic<float>, kTap>, 2> tap {}; std::atomic<juce::int64> tapped { 0 };

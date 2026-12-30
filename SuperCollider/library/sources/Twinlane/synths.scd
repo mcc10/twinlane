@@ -102,3 +102,26 @@ SynthDef(\twDrone, { |out = 0, freq = 65, amp = 0.2, gate = 1, pan = 0, drift = 
 	sig = XFade2.ar(sig, (sig * 5).tanh, dirt * 2 - 1);
 	Out.ar(out, Balance2.ar(sig[0], sig[1], pan, amp) * env);
 })
+
+// mouth 0 1 lin
+// wobble 0 1 lin
+// speed 0.2 14 exp Hz
+// growl 0 1 lin
+// voice -12 24 lin st
+// breath 0 1 lin
+// toot 0 1 lin
+// attack 0.01 2 exp s
+// release 0.02 3 exp s
+SynthDef(\twDidge, { |out = 0, freq = 73, amp = 0.2, gate = 1, pan = 0, mouth = 0.3, wobble = 0.5, speed = 3, growl = 0.2, voice = 7, breath = 0.25, toot = 0, attack = 0.06, release = 0.15|
+	// Lips buzz into a long tube; the mouth in front of it is two resonances that move; a voice sung into it growls against the drone.
+	var env = EnvGen.kr(Env.asr(attack, 1, release), gate, doneAction: 2);
+	var f = (freq * (1 + (toot.round * 1.83)).lag(0.03) * EnvGen.kr(Env([0.94, 1], [0.12], \sin)) * LFNoise2.kr(6).range(0.995, 1.005)).clip(20, 2000);
+	var shape = (mouth.lag(0.03) + (SinOsc.kr(speed, -pi / 2) * wobble * 0.45) + (LFNoise2.kr(2.5) * 0.06)).clip(0, 1);
+	var lips = (Pulse.ar(f, 0.16) * 0.6) + (Saw.ar(f) * 0.5), sung = LPF.ar(Saw.ar(f * voice.midiratio * LFNoise2.kr(7).range(0.99, 1.01)), 1800);
+	var air = PinkNoise.ar(breath) * (0.35 + (lips.max(0) * 0.9));
+	var sig = (lips * (1 + (sung * growl * 1.8))) + (sung * growl * 0.5) + air;
+	sig = sig + CombC.ar(sig, 0.06, (0.5 / f), -0.18, 0.5);
+	sig = (LPF.ar(sig, (f * 2.5).max(shape.linexp(0, 1, 170, 420))) * 0.9) + (BPF.ar(sig, shape.linexp(0, 1, 290, 760), 0.22) * 1.5) + (BPF.ar(sig, shape.linexp(0, 1, 720, 2300), 0.13) * shape.linlin(0, 1, 1, 2.6)) + (BPF.ar(sig, 3100, 0.2) * shape * 0.5);
+	sig = (LeakDC.ar(sig) * 0.7 * SinOsc.kr(speed, -pi / 2).range(1 - (wobble * 0.35), 1)).tanh;
+	Out.ar(out, Pan2.ar(sig * env, pan, amp));
+})

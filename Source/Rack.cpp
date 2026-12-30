@@ -138,7 +138,7 @@ shape.setButtonText ("Type: " + String (eqKindName (eqKind (graph->v.data(), ban
     else if (s->plugin) { const auto bad = p.plugins.problem (id); target.setButtonText (bad.isEmpty() ? "Open its window" : bad + ". Try again"); target.setColour (Btn::textColourOffId, bad.isEmpty() ? col::text : col::rec); }
     else if (hasEar (s->type)) { const bool there = earThere (p.song(), s->ear), aloud = p.engine.listenTo == id; target.setButtonText ((aloud ? "Hearing only: " : "Listens to: ") + earName (p.song(), s->ear)); target.setColour (Btn::buttonColourId, juce::Colour (0xff585858)); target.setColour (Btn::textColourOffId, aloud || ! there ? col::rec : s->ear >= 0 ? col::play : col::text); target.setTooltip ("Side-chain: another channel, a group or one drum pad can push this sound down. A channel counts from before its volume, so one turned all the way down still works"); }
     else if (s->type == fxCab) target.setButtonText (s->ir ? s->ir->name : "Load file...");
-    else if (s->type == fxSend) target.setButtonText ("to " + chainName (s->target));
+    else if (s->type == fxSend) target.setButtonText ("to " + (s->target >= kPaths && s->target < kPaths + kReturns ? rack.p.song().backName (s->target - kPaths) + (rack.p.song().hasBack (s->target - kPaths) ? "" : " (not there)") : chainName (s->target)));
     else
     {
         bool fed = false; for (auto& x : rack.chain()) { if (x.id == id) break; fed |= x.type == fxSend && x.target == s->target; }
@@ -328,7 +328,7 @@ void RackView::targetMenu (int id)
 {
     const auto* s = p.song().slot (id); PopupMenu m; const bool send = s->type == fxSend;
     for (int c = sel >= kGroupChain ? kPaths : sel + 1; c < (send ? kPaths + kReturns : kPaths); ++c)
-        m.addItem (chainName (c) + (c < kPaths ? "  (inside this track)" : "  (shared)"), true, s->target == c, [this, id, c] { p.edit ([=] (Song& g) { if (auto* x = g.slot (id)) x->target = c; }); });
+        m.addItem (c < kPaths ? chainName (c) + "  (inside this track)" : p.song().hasBack (c - kPaths) ? p.song().backName (c - kPaths) + "  (send track)" : "New send track " + String (c - kPaths + 1), true, s->target == c, [this, id, c] { p.edit ([=] (Song& g) { if (auto* x = g.slot (id)) x->target = c; if (c >= kPaths) g.returns[(size_t) (c - kPaths)].shown = true; }); });
     m.showMenuAsync (PopupMenu::Options());
 }
 // Everything that can go in a chain, in one list that narrows as you type.

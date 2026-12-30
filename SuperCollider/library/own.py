@@ -2,8 +2,8 @@
 # A knob is a line in front of its SynthDef:  // name lowest highest lin|exp unit
 import glob, json, os, re, subprocess, sys, zipfile
 from scsyndef import parse, quicken
-LABEL = dict(twKick='Kick', twSnare='Snare', twHat='Hat', twClap='Clap', twTom='Tom', twShaker='Shaker', twGlitch='Glitch', twFmHit='FM percussion', twBrokenKick='Broken kick', twBrokenMetal='Broken metal', twClick='Click', twAcid='Acid', twBass='Bass', tw808='808', twWub='Wub', twLead='Lead', twPad='Pad', twBell='Bell', twBlip='Blip', twDrone='Drone', twMerz='Merzsynth', twJunk='Scrap metal')
-KNOB = dict(reso='Resonance', cutoff='Cutoff', ems='EMS', bend='Pitch drop', sweep='Filter sweep', hits='Hits', index='FM amount', ratio='FM ratio', bite='Bite', motion='Speed', cuts='Cable pulls', wall='Noise wall', junk='Scrap metal', sub='Low end')
+LABEL = dict(twKick='Kick', twSnare='Snare', twHat='Hat', twClap='Clap', twTom='Tom', twShaker='Shaker', twGlitch='Glitch', twFmHit='FM percussion', twBrokenKick='Broken kick', twBrokenMetal='Broken metal', twClick='Click', twAcid='Acid', twBass='Bass', tw808='808', twWub='Wub', twLead='Lead', twPad='Pad', twBell='Bell', twBlip='Blip', twDrone='Drone', twDidge='Didgeridoo', twMerz='Merzsynth', twJunk='Scrap metal')
+KNOB = dict(voice='Sung note', reso='Resonance', cutoff='Cutoff', ems='EMS', bend='Pitch drop', sweep='Filter sweep', hits='Hits', index='FM amount', ratio='FM ratio', bite='Bite', motion='Speed', cuts='Cable pulls', wall='Noise wall', junk='Scrap metal', sub='Low end')
 def close(t, i):
     d = 0
     while True:

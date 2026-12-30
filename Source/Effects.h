@@ -65,7 +65,7 @@ struct Device
 
     std::atomic<float> cut { 1 }; // how far it is turning down right now, for the meter
     int type = 0;
-    float smooth[kFxKnobs] {}, mix = 0, on = 0; bool fresh = true, asleep = false; // used by runDevice
+    float smooth[kFxKnobs] {}, mix = 0, on = 0; bool fresh = true, asleep = false; double still = 0; // used by runDevice. still: for how many seconds nothing went in and nothing came out
 };
 // Notes an autotuned voice may sing. shape: which of the twelve, from the key up.
 struct TuneScale { const char* name; int shape; }; constexpr int kTuneScales = 10; const TuneScale& tuneScale (int);

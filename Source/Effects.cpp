@@ -673,6 +673,9 @@ void runDevice (Device& d, bool on, const float* values, float* l, float* r, int
     if (d.fresh) { std::copy (values, values + kFxKnobs, d.smooth); d.mix = mixTo; d.on = onTo; d.fresh = false; } // no fade-in, so an opening hit is not missed
     if (onTo <= 0 && d.on <= 0) { if (! d.asleep) { d.reset(); d.asleep = true; } d.mix = mixTo; return; }
     d.asleep = false;
+    // Silence costs nothing: once nothing goes in and the tail is over, the effect rests until something comes. Not those that can make sound by themselves.
+    const bool rests = d.type != fxPlugin && d.type != fxLooper && ! hasEar (d.type); auto hush = [&] { const auto a = juce::FloatVectorOperations::findMinAndMax (l, n), b = juce::FloatVectorOperations::findMinAndMax (r, n); return std::max ({ -a.getStart(), a.getEnd(), -b.getStart(), b.getEnd() }) < 1.0e-6f; };
+    const bool nothing = rests && hush(); if (! nothing) d.still = 0; else if (d.still > (d.type == fxDelay || d.type == fxReverb || d.type >= fxAmp ? 5.0 : 1.0)) { std::copy (values, values + kFxKnobs, d.smooth); d.mix = mixTo; d.on = onTo; return; }
     const float c = 1 - std::exp ((float) (-n / (0.006 * rate)));
     for (size_t k = 0; k < sp.knobs.size(); ++k)
         d.smooth[k] = sp.knobs[k].steps > 0 || std::abs (values[k] - d.smooth[k]) < 1.0e-4f ? values[k] : d.smooth[k] + c * (values[k] - d.smooth[k]);
@@ -689,6 +692,6 @@ void runDevice (Device& d, bool on, const float* values, float* l, float* r, int
     }
     if (d.on < 1 || onTo < 1)
         for (int i = 0; i < n; ++i) { const float m = d.on + (onTo - d.on) * (float) (i + 1) / (float) n; l[i] = dl[i] + m * (l[i] - dl[i]); r[i] = dr[i] + m * (r[i] - dr[i]); }
-    d.on = onTo; if (cx.listen) { std::copy (hl, hl + n, l); std::copy (hr, hr + n, r); }
+    d.on = onTo; if (nothing) d.still = hush() ? d.still + n / rate : 0; if (cx.listen) { std::copy (hl, hl + n, l); std::copy (hr, hr + n, r); }
 }
 } // namespace tl

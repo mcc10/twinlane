@@ -457,10 +457,10 @@ struct FxSlot
     std::shared_ptr<const PluginRef> plugin; // Plug-in effect
 };
 using FxChain = std::vector<FxSlot>;
-struct ReturnBus { FxChain fx; float level = 0.8f; bool mute = false; };
+struct ReturnBus { FxChain fx; float level = 0.8f; bool mute = false, shown = false; juce::String name; }; // a send track. shown: also while it has no effects
 // Tracks in a group are mixed together, run through the group's own effects, then its fader.
 struct Group { bool used = false, mute = false, solo = false, folded = false; juce::String name; int colour = 0; float level = 0.8f; FxChain fx; };
-inline juce::String chainName (int c) { return c == kNoteChain ? juce::String ("Notes") : c >= kPadChain ? "Pad " + juce::String::charToString ((juce::juce_wchar) ('A' + (c - kPadChain) % 64 / 16)) + juce::String ((c - kPadChain) % 16 + 1) : c == kMasterChain ? juce::String ("Master") : c >= kGroupChain ? juce::String ("Group") : c == 0 ? "Main" : c == 1 ? "Path B" : c == 2 ? "Path C" : "Return " + juce::String (c - 2); }
+inline juce::String chainName (int c) { return c == kNoteChain ? juce::String ("Notes") : c >= kPadChain ? "Pad " + juce::String::charToString ((juce::juce_wchar) ('A' + (c - kPadChain) % 64 / 16)) + juce::String ((c - kPadChain) % 16 + 1) : c == kMasterChain ? juce::String ("Master") : c >= kGroupChain ? juce::String ("Group") : c == 0 ? "Main" : c == 1 ? "Path B" : c == 2 ? "Path C" : "Send " + juce::String (c - 2); }
 
 // What an audio lane does with a clip that runs past the end of its pattern.
 enum Overflow { ovStay, ovWrap, ovSend }; // cut it off; bring it round to the start; send it on
@@ -612,7 +612,7 @@ struct Song
     std::vector<Board> boards;    // MIDI controllers that stay on one instrument. One that is not here follows what is chosen
     const Board* boardOf (const juce::String& name) const { for (auto& b : boards) if (b.name == name) return &b; return nullptr; }
     std::vector<Lfo> lfos;        // up to kLfos
-    std::array<ReturnBus, kReturns> returns;
+    std::array<ReturnBus, kReturns> returns; bool hasBack (int c) const { const auto& r = returns[(size_t) c]; return r.shown || ! r.fx.empty(); } juce::String backName (int c) const { const auto& n = returns[(size_t) c].name; return n.isNotEmpty() ? n : chainName (kPaths + c); } int backs() const { int n = 0; for (int c = 0; c < kReturns; ++c) n += hasBack (c); return n; }
     std::array<Group, kGroups> groups;
     struct Sheet { juce::String title, composer; int beats = 4, unit = 4, key = 99; bool minor = false, swing = false; } sheet; bool stage = false; /* opens with the picture in view, and there the computer keys play notes */ // key: sharps, minus flats, 99 = work it out
     int nextFx = 1; int newFx (int type) { const int id = nextFx; nextFx += fxIds (type); return id; }

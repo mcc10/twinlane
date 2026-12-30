@@ -425,7 +425,7 @@ void Engine::process (juce::AudioBuffer<float>& out, const juce::AudioBuffer<flo
     inc = (host.valid ? host.bpm : song->bpm) / 60.0 * song->lpb / rate;
     linesPerSample = inc;
 
-    const bool panicked = panicFlag.exchange (false);
+    const bool panicked = std::exchange (panicNow, false), quiet = panicFlag.exchange (false); panicNow = quiet;
     if (panicked) clearArps (true);
     if (panicked) for (auto& t : tracks) { letLibsGo (t, true); for (auto& x : t.tails) x.dying = true; for (auto& v : t.voices) v.dying = true; for (auto& v : t.synths) v.dying = true; }
     if (panicked) { for (auto& t : graph->lanes) for (auto& c : t) for (auto& x : c) if (x.dev) x.dev->reset(); for (auto& c : graph->returns) for (auto& x : c) if (x.dev) x.dev->reset(); for (auto& c : graph->groups) for (auto& x : c) if (x.dev) x.dev->reset(); for (auto& t : tracks) t.space.reset(); }
@@ -565,6 +565,8 @@ void Engine::process (juce::AudioBuffer<float>& out, const juce::AudioBuffer<flo
             }
         }
     }
+    auto hush = [quiet, n] (auto& b) { if (! quiet) return; const int f = std::min (n, 256); for (int c = 0; c < b.getNumChannels(); ++c) { b.applyGainRamp (c, 0, f, 1.0f, 0.0f); if (n > f) b.clear (c, f, n - f); } }; // everything ends in this block without a click, and is put to rest at the start of the next
+    hush (out);
     if (out.getNumChannels() > 0)
     {
         const auto at = tapped.load (std::memory_order_relaxed);
@@ -581,6 +583,7 @@ void Engine::process (juce::AudioBuffer<float>& out, const juce::AudioBuffer<flo
         auditioning = clipPos < s.length(); auditionAt = clipPos;
     }
     else auditioning = false;
+    hush (post);
     for (int c = 0; c < std::min (2, out.getNumChannels()); ++c) out.addFrom (c, 0, post, c, 0, n);
 
     if (code)
@@ -1246,11 +1249,11 @@ void Engine::keepLoops (Song& s) // what is in the loops goes into the song that
 }
 void Engine::pedals (juce::MidiBuffer& midi)
 {
-    if (midi.isEmpty() || graph == nullptr || (graph->loopKeys.empty() && ! pedalLearn)) return; pedalScratch.clear();
+    if (midi.isEmpty() || graph == nullptr || (graph->loopKeys.empty() && ! pedalLearn && silenceKey < 0)) return; pedalScratch.clear();
     for (const auto m : midi)
     {
         const auto msg = m.getMessage(); const int kind = msg.isController() ? 0 : msg.isNoteOnOrOff() ? 1 : -1; if (kind < 0) { pedalScratch.addEvent (msg, m.samplePosition); continue; } const int number = kind ? msg.getNoteNumber() : msg.getControllerNumber(); const bool down = kind ? msg.isNoteOn() : msg.getControllerValue() >= 64;
-        if (pedalLearn && down) { pedalHeard = kind * 128 + number; pedalLearn = false; continue; } bool mine = false;
+        if (pedalLearn && down) { pedalHeard = kind * 128 + number; pedalLearn = false; continue; } if (kind * 128 + number == silenceKey) { if (down) { panicFlag = true; silenceAsked = true; } continue; } bool mine = false;
         for (size_t i = 0; i < graph->loopKeys.size(); ++i)
         {
             const auto& k = graph->loopKeys[i]; if (k.kind != kind || k.number != number) continue; mine = true; auto& was = pedalDown[i % 64]; const bool press = (k.every && kind == 0) || (down && ! was), up = ! down && was; was = down; const auto at = clock + m.samplePosition;
@@ -1801,14 +1804,15 @@ void Engine::renderReturns (juce::AudioBuffer<float>& out, int pos, int n)
 {
     for (int c = 0; c < kReturns; ++c)
     {
-        const auto& ret = song->returns[(size_t) c]; auto faderAt = [&] (int i) { tick = i / 32; const float x = busLevel (kReturnVolKey + c, ret.level, i) / 0.8f; return ret.mute ? 0.0f : x * x; }; auto& g = returnGain[(size_t) c]; if (g < 0) g = faderAt (0);
+        float peakBack = 0; const auto& ret = song->returns[(size_t) c]; auto faderAt = [&] (int i) { tick = i / 32; const float x = busLevel (kReturnVolKey + c, ret.level, i) / 0.8f; return ret.mute ? 0.0f : x * x; }; auto& g = returnGain[(size_t) c]; if (g < 0) g = faderAt (0);
         for (int i = 0; i < n; i += kChunk)
         {
             const int m = std::min (kChunk, n - i); const float to = faderAt (i);
             runBus (graph->returns[(size_t) c], kPaths + c, sends[c].getWritePointer (0, pos + i), sends[c].getWritePointer (1, pos + i), pos + i, i, m, 1);
             for (int k = 0; k < std::min (2, out.getNumChannels()); ++k) out.addFromWithRamp (k, pos + i, sends[c].getReadPointer (k, pos + i), m, g, to);
-            g = to;
+            peakBack = std::max (peakBack, std::max (g, to) * sends[c].getMagnitude (pos + i, m)); g = to;
         }
+        backLevel[(size_t) c] = std::max (backLevel[(size_t) c] * 0.92f, peakBack);
     }
 }
 

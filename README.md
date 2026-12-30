@@ -148,6 +148,8 @@ More than 300 extra UGens are built in, with nothing to install: analog style fi
 
 The first three banks, **Twinlane drums**, **Twinlane synths** and **Twinlane noise**, are Twinlane's own. **Merzsynth** is a harsh noise machine in one instrument: a noise wall, a mixer that feeds back into itself, scrap metal, bent oscillators, a screech and a blown speaker, each with its level, then cable pulls and an overloaded tape. The note tunes it.
 
+**Didgeridoo** is there twice: in the synth library, made in SuperCollider, and under Csound instruments. Play low, around C2 to F2, and hold the note. **Mouth** goes from oo to ee, **Wobble** and **Speed** move it by themselves, **Growl** sings into the drone at the **Sung note**, and **Toot** at 1 jumps to the high horn note. Automate Mouth and Speed for a rhythm.
+
 **Morph:** press **Set A**, change the sound, press **Set B**, and the slider moves every setting between the two. The ends are remembered for each synth.
 
 ### My synths
@@ -270,7 +272,7 @@ A module you do not mention is removed, and a new name makes one. Names are keys
 - Sound sources: Osc (sine, triangle, saw, square, super), Noise, String, and **Audio in** for your guitar or any other input. Then Filter, VCA, Mixer, Shaper and Ring to shape it, Env and LFO to move it.
 - An Osc follows the keys by itself; turn its **Keys** knob off for a fixed pitch, as the drum presets do.
 - Any output can feed many inputs, and up to four can add up at one input. Loops are allowed.
-- Every knob automates: Alt+click it. The automation belongs to the track you have selected.
+- Every knob automates: right-click it, or Alt+click it. The menu also has **Delete automation in this pattern** and **Delete automation in every pattern**. The automation belongs to the track you have selected.
 - Up to 24 modules in a patch, two of them Strings. Each track can hold 16 notes at once.
 - The Guitar presets play your live input for as long as a note is held, so put a long note in the track.
 
@@ -489,8 +491,8 @@ Drag a numbered handle, or its fader. Below the graph are the selected band's ki
 ### Parallel effects
 
 - **Inside a track**: put a **Send** in Main, pointed at Path B or C, and build a chain on that path. It joins back at the end, or wherever you put a **Return**. `Dry` on the Send sets how much stays in Main: at 0 the sound is moved instead of copied.
-- **Shared by all tracks**: point a Send at Return 1-4. Return sends follow the track's volume and mute. A return can send onward to a later return.
-- Any track can carry the automation for an effect on a return.
+- **Shared by all tracks: send tracks.** They stand to the right of the master, in the grid and in the mixer; **+ Send track** adds one, up to four. Click its **fx** and put a reverb or a delay there. On any channel, add the effect **Send**: it goes to the first send track by itself, its button picks another, and its amount says how much is sent. Each send track has a fader, **M** and a level meter. Right-click it to rename or remove it, and right-click its fader to automate it. What is sent follows the channel's volume and mute. A send track can send onward to a later one.
+- Any track can carry the automation for an effect on a send track.
 - Add effect > Ready-made stacks has examples: a guitar chain, parallel crush, and a two-band split.
 
 ### Cab
@@ -532,7 +534,7 @@ A whole wall of modules, patched with cables, played by your guitar or by the no
 
 ## Mixer
 
-**Mixer** on the master channel, or Tab + M, puts a fader for every track, group, return and the master side by side, with meters, pan, mute, solo and a button to the effects. Shift drags in fine steps, double-click goes to 0 dB, and double-clicking the number lets you type it. A move while recording is written as automation, and Alt+click opens the automation menu, as on any other control.
+**Mixer** on the master channel, or Tab + M, puts a fader for every track, group, send track and the master side by side, with meters, pan, mute, solo and a button to the effects. Shift drags in fine steps, double-click goes to 0 dB, and double-clicking the number lets you type it. A move while recording is written as automation, and Alt+click opens the automation menu, as on any other control.
 
 ## Side-chain
 
@@ -707,6 +709,8 @@ A track with code clips has a third lane, to the right of its twinlane, that sta
 - **Code:** while the song plays, silences the code, from clips and terminal alike, and the grid goes on. The code keeps running unheard, so once more brings it back exactly in its place. The button reads *Code off* and *Code on*. To stop the song itself, switch to Grid or Both.
 - **Both:** stops the song and silences all code, the terminal's too. Once more brings all of it back, on the same bar.
 
+**Stop all**, the red button beside Play, ends everything at once: the song, clips, code, terminal, previews, held notes, and the tails of delays and reverbs. **F12** does the same in every window of the program. Right-click the button to give it a pad, a key or a pedal of your controller. Clips that were playing come back with Play, and a looper keeps its loop.
+
 **Terminal on/off**, on the Master strip and in the terminal's own window, silences what you ran there and leaves the clips alone. It keeps running unheard and comes back in its place. To end it for good use **Stop all** in the terminal.
 
 **After Stop**, in the code clips area, decides about the clips that were on when the song stopped: **come back** starts the same ones again with Play, **reset** switches them all off. Clips started by steps in the code lane are not affected; the steps start them again.
@@ -733,7 +737,7 @@ acid    C2 . Eb2 - | G2 .  cutoff 300-2000
 - **Each lane has its own length and speed.** Seven steps against sixteen drift apart. `x2`, `x3/2` and `x1/2` set the speed.
 - **Every lane knows:** `chance`, `vol`, `gate`, `steps` (to a beat), `swing`, `rotate`, `mutate`, `oct`, `note` and `key C minor`. On the first line, after `tracks`, they go for all lanes.
 - **Anything else is a setting of the synth:** `decay 0.2`, a range for each hit `decay 0.05-0.3`, or a list to go through `cutoff 300,900,2000`.
-- **Sounds:** kick, snare, hat, clap, tom, shaker, glitch, fmpercussion, brokenkick, brokenmetal, click, acid, bass, 808, wub, lead, pad, bell, blip, drone, merzsynth and scrapmetal, most of the synth library by name, `pad1` to `pad64` of the drum rack, and `sample:name`.
+- **Sounds:** kick, snare, hat, clap, tom, shaker, glitch, fmpercussion, brokenkick, brokenmetal, click, acid, bass, 808, wub, lead, pad, bell, blip, drone, didgeridoo, merzsynth and scrapmetal, most of the synth library by name, `pad1` to `pad64` of the drum rack, and `sample:name`.
 - **Your own SynthDefs** go under a line of `---`, and their names are sounds for the lanes above.
 - `#` in front of a lane switches it off. A mistake stops the block and says which line.
 
@@ -1075,7 +1079,7 @@ The channel goes onto the song's own clock, so that it stays with the rest. One 
 ## SuperCollider effects and instruments as code
 
 - **Effects:** **Add effect**, then type a name, or `supercollider`; **New SuperCollider effect** starts your own. **Instruments:** Sound > New > SuperCollider instrument.
-- There are 28 effects and 176 instruments to start from. All the synths of the library are among them, as code. A library synth you already use has a **Code** button: it opens its code with your settings, and what the lanes automate stays.
+- There are 28 effects and 177 instruments to start from. All the synths of the library are among them, as code. A library synth you already use has a **Code** button: it opens its code with your settings, and what the lanes automate stays.
 - An effect is a function that starts with `in`: `{ |in, cutoff = 800| LPF.ar(in, cutoff) }`. An instrument is one without: `{ |freq, gate, amp| ... }`. A SynthDef works too, for either. If a function has no envelope that ends the note, it gets a short one.
 - **Every other argument is a slider.** A comment on a line of its own sets its range: `// cutoff 50 12000 exp Hz`. Or its choices: `// shape: sine, saw, square`. The first 15 can be automated in lanes, the window shows up to 32.
 - `bpm`, `beat` and `playing` follow the song, if the function asks for them.
@@ -1098,7 +1102,7 @@ Pure Data's engine is inside Twinlane, so patches play without installing anythi
 - The song holds the whole patch, and any abstractions beside it. Objects from Pd's add-on libraries (externals) do not work; the window names the first one that is missing.
 
 ## LFOs that switch, and move each other
-**+ Control to move** lists everything an LFO can turn: this track's faders and each of its effects, then other tracks, instruments, drum pads, returns and the master. Every LFO also has three controls of its own: **On**, **Rate** (from an eighth to eight times as fast) and **Amount** (how far it goes). They can be the target of another LFO, and they can be automated: press **A** beside On for a lane on this track where up is on and down is off. Unless it restarts with each pattern, an LFO that is switched on starts from its beginning.
+**+ Control to move** lists everything an LFO can turn: this track's faders and each of its effects, then other tracks, instruments, drum pads, send tracks and the master. Every LFO also has three controls of its own: **On**, **Rate** (from an eighth to eight times as fast) and **Amount** (how far it goes). They can be the target of another LFO, and they can be automated: press **A** beside On for a lane on this track where up is on and down is off. Unless it restarts with each pattern, an LFO that is switched on starts from its beginning.
 
 ## Note columns
 A chord needs a column for each note. Press **+** on a track for another; chords you play add them by themselves. A column closes when its last note is gone and the cursor has left it. The line above a column is green when it has notes in this pattern, dotted when only other patterns use it, and dark when it is empty.
@@ -1114,7 +1118,7 @@ A drum rack or a drum plug-in such as DrumGizmo shows its drums in the grid by n
 ## Csound
 Csound 7 is inside Twinlane too. Nothing to install, and its code is written and run in Twinlane itself.
 
-- **Instruments:** Sound > New > Csound instrument; **Blank** starts your own. **Effects:** **Add effect**, then type a name or `csound`; **New Csound effect** starts your own. There are 39 to start from, and **My patches** beside them.
+- **Instruments:** Sound > New > Csound instrument; **Blank** starts your own. **Effects:** **Add effect**, then type a name or `csound`; **New Csound effect** starts your own. There are 40 to start from, and **My patches** beside them.
 - **Run** or Ctrl+Enter plays what is written now. If there is a mistake, the line above the code says what and where (click it to go there), and the last version that worked plays on.
 - **Suggestions** as you type, a hint of what goes inside the brackets, and **Ctrl+D** for the page of the word at the cursor. Sound is red, controls are green, and what is set once per note is blue.
 - **Knobs:** `chn_k "cutoff", 1, 3, 800, 50, 8000 ; Hz` at the top, then `chnget:k("cutoff")`. The numbers are 1, the kind (1 whole numbers, 2 even, 3 by octaves), start, lowest, highest. Sliders of Cabbage instruments become knobs as well.
@@ -1128,7 +1132,7 @@ The Twinlane program can use VST3 plug-ins from other makers, and the older VST2
 - **Instruments:** Sound > New > VST instrument. **Effects:** Add effect > VST plug-ins, in any chain: tracks, paths, returns, groups and the master.
 - The first start looks for them in the usual folders: `C:\Program Files\Common Files\VST3`, and for VST2 `C:\VSTs`, `C:\Program Files\VSTPlugins` and `C:\Program Files\Steinberg\VstPlugins`. **Look for new plug-ins** in the same menu looks again. Each is opened in a separate helper first, so a broken one cannot stop Twinlane.
 - A plug-in's first 8 parameters get knobs in Twinlane, which you can automate like any other. For others: move the control in its window, then **Knobs** > **Put what I just moved on a knob**. Up to 15 each.
-- A plug-in follows the song's tempo and position, and its settings are saved with the song. Tracks are kept in time when a plug-in on one of them adds delay. Returns are not.
+- A plug-in follows the song's tempo and position, and its settings are saved with the song. Tracks are kept in time when a plug-in on one of them adds delay. Send tracks are not.
 - One plug-in instrument plays into one track at a time: the one that last sent it a note. Use a second copy for a second track.
 - Twinlane keeps a copy of your song every minute while it changes. If it ever closes by itself, File > Open recovered song brings that back. A plug-in that closed it is not opened again until you ask.
 

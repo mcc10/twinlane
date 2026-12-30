@@ -1295,6 +1295,40 @@ static void testChannels()
         CHECK (s->ccMap[0].param == synKey (3, 1, 2) && s->lfos[0].to[0].key == routeKey (3) && s->padFx.count (padChain (3, 3)) == 1 && s->padFx.count (padChain (0, 3)) == 0 && s->boards[0].inst == 3 && s->tracks[0].synth.plays == 3 && s->instruments[3]);
     }
 }
+// An effect rests in silence, wakes with the first sample, and never cuts an echo short.
+static void testResting()
+{
+    std::cout << "Effects rest in silence\n"; const double sr = 48000; int off = 0, slept = 0;
+    for (int type = 0; type < tl::kFxTypes; ++type)
+    {
+        auto a = tl::makeDevice (type, sr), b = tl::makeDevice (type, sr); if (! a || type == tl::fxLooper || tl::hasEar (type)) continue; float v[tl::kFxKnobs] {}; const auto& sp = tl::fxSpec (type); for (size_t k = 0; k < sp.knobs.size(); ++k) v[k] = sp.knobs[k].def; v[tl::kMix] = 1; if (type == tl::fxDelay) v[0] = 1;
+        float most = 0, sum = 0; double wake = 0; for (int i = 0; i < 14 * 48000; i += 32)
+        {
+            float l[32], r[32], x[32], y[32]; const bool on = i < 4800 || i >= 12 * 48000; for (int k = 0; k < 32; ++k) l[k] = r[k] = x[k] = y[k] = on ? 0.3f * std::sin ((float) ((i + k) % 48000) * 0.05f) : 0.0f;
+            b->still = -1.0e9; tl::Context cx { 0.0001, -1, 0, 0, nullptr, 120, 0, false }; tl::runDevice (*a, true, v, l, r, 32, sr, cx); tl::runDevice (*b, true, v, x, y, 32, sr, cx); if (i == 12 * 48000 - 32) { slept += a->still > 1; wake = a->still; }
+            if (i < 12 * 48000) for (int k = 0; k < 32; ++k) most = std::max ({ most, std::abs (l[k] - x[k]), std::abs (r[k] - y[k]) }); else for (int k = 0; k < 32; ++k) sum = std::max (sum, std::abs (l[k]));
+        }
+        if (most > 1.0e-5f || sum < 0.001f) { ++off; std::cout << "        " << sp.name << " differs by " << most << ", then plays at " << sum << " (still " << wake << ")\n"; }
+    }
+    std::cout << "        " << slept << " were at rest\n"; CHECK (off == 0); CHECK (slept > 20);
+}
+// The didgeridoo in SuperCollider and in Csound: a drone, then growling, then tooting. With a folder, it writes what it heard there.
+static void testDidge (const juce::String& folder)
+{
+    std::cout << "Didgeridoo\n"; const double sr = 48000; const int len = 6 * 48000; const auto& lib = tl::synthLibrary(); const int d = tl::librarySynth ("twDidge"), near = tl::librarySynth ("twDrone"); CHECK (d >= 0); if (d < 0) return;
+    auto keep = [&] (const juce::AudioBuffer<float>& b, const char* name) { if (folder.isEmpty()) return; juce::File f (juce::File (folder).getChildFile (name)); f.deleteFile(); std::unique_ptr<juce::AudioFormatWriter> w (juce::WavAudioFormat().createWriterFor (new juce::FileOutputStream (f), sr, 2, 16, {}, 0)); if (w) w->writeFromAudioSampleBuffer (b, 0, b.getNumSamples()); };
+    auto level = [] (const juce::AudioBuffer<float>& b, double from, double to) { return b.getRMSLevel (0, (int) (from * 48000), (int) ((to - from) * 48000)); }; auto judge = [&] (const juce::AudioBuffer<float>& b) { std::cout << "        drone " << level (b, 0.5, 2) << ", growl " << level (b, 2.5, 4) << ", toot " << level (b, 4.3, 5) << ", after " << level (b, 5.8, 6) << ", top " << b.getMagnitude (0, len) << "\n"; CHECK (level (b, 0.5, 2) > 0.02f && level (b, 2.5, 4) > 0.02f && level (b, 4.3, 5) > 0.01f && level (b, 5.8, 6) < 0.003f && b.getMagnitude (0, len) < 1.0f); };
+    for (int which : { near, d })
+    {
+        const auto& x = lib[(size_t) which]; auto host = tl::LibraryHost::create (sr); host->ensure (which); CHECK (host->waitUntilReady (5000)); std::vector<float> v; for (auto& p : x.params) v.push_back (p.reset); auto index = [&] (const char* n) { for (int k = 0; k < (int) x.params.size(); ++k) if (x.params[(size_t) k].name == n) return k; return -1; };
+        juce::AudioBuffer<float> o (2, len); o.clear(); std::vector<std::vector<float>> bus ((size_t) (tl::kTracks + tl::kPadBuses) * 2, std::vector<float> (64)); std::vector<float*> out; for (auto& q : bus) out.push_back (q.data()); for (int i = 0; i + 64 <= len; i += 64) { if (i == 0) host->on (0, 0, 1, which, 38, 0.5f, 0, v.data(), (int) v.size()); if (which == d && i == 2 * 48000) host->set (1, which, index ("growl"), 0.9f); if (which == d && i == 4 * 48000) { host->set (1, which, index ("growl"), 0); host->set (1, which, index ("toot"), 1); } if (i == 5 * 48000) host->off (0, 1); host->run (out.data()); for (int c = 0; c < 2; ++c) o.copyFrom (c, i, bus[(size_t) c].data(), 64); }
+        if (which == d) { judge (o); keep (o, "sc.wav"); } else std::cout << "        the library's Drone: " << level (o, 3, 5) << "\n";
+    }
+    juce::String err, text; for (auto& e : tl::patchLanguage ("cs")->examples()) if (e.name == "Didgeridoo") text = e.name; CHECK (text.isNotEmpty());
+    for (juce::String name : { "Bowed string", "Didgeridoo" }) { auto p = tl::PatchPlug::create (tl::PatchPlug::describe (*tl::patchLanguage ("cs"), name, name, true), sr, err); CHECK (p != nullptr); if (! p) return; auto put = [&] (const char* n, float v) { for (auto* q : p->getParameters()) if (q->getName (40).equalsIgnoreCase (n)) { q->setValueNotifyingHost (v); return; } CHECK (name != "Didgeridoo"); };
+        juce::AudioBuffer<float> o (2, len); o.clear(); juce::MidiBuffer m; for (int i = 0; i + 64 <= len; i += 64) { float* out[2] = { o.getWritePointer (0, i), o.getWritePointer (1, i) }; juce::AudioBuffer<float> b (out, 2, 64); m.clear(); if (i == 0) m.addEvent (juce::MidiMessage::noteOn (1, 38, (juce::uint8) 100), 0); if (name == "Didgeridoo" && i == 2 * 48000) put ("growl", 0.9f); if (name == "Didgeridoo" && i == 4 * 48000) { put ("growl", 0); put ("toot", 1); put ("space", 0); } if (i == 5 * 48000) m.addEvent (juce::MidiMessage::noteOff (1, 38), 0); p->processBlock (b, m); }
+        if (name == "Didgeridoo") { judge (o); keep (o, "cs.wav"); } else std::cout << "        Csound's bowed string: " << level (o, 1, 5) << "\n"; }
+}
 int main (int argc, char** argv)
 {
     void reportCrashes(); reportCrashes();
@@ -1367,6 +1401,7 @@ int main (int argc, char** argv)
     if (argc > 1 && juce::String (argv[1]) == "--notes") { testNoteFx(); testSlices(); std::cout << (failures ? "FAILURES" : "All passed") << "\n"; return failures; }
     if (argc > 1 && juce::String (argv[1]) == "--commands") { testCommands(); std::cout << (failures ? "FAILURES" : "All passed") << "\n"; return failures; }
     if (argc > 1 && juce::String (argv[1]) == "--generators") { testGenerators(); testHarmonies(); std::cout << (failures ? "FAILURES" : "All passed") << "\n"; return failures; }
+    if (argc < 2 || juce::String (argv[1]) == "--didge") { testResting(); testDidge (argc > 2 ? argv[2] : ""); } if (argc > 1 && juce::String (argv[1]) == "--didge") return failures;
     if (argc > 1 && juce::String (argv[1]) == "--guides") { testGuides(); std::cout << (failures ? "FAILURES" : "All passed") << "\n"; return failures; }
     if (argc > 1 && juce::String (argv[1]) == "--code") { CodeBridge::onlyBuiltIn = argc > 2 && juce::String (argv[2]) == "built-in"; testCode(); std::cout << (failures ? "FAILURES" : "All passed") << "\n"; return failures; }
     const double sr = 48000; // 120 bpm, 4 lines per beat -> 6000 samples per line

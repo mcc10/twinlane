@@ -32,7 +32,7 @@ Processor::Processor()
     plugins.enabled = true; engine.setShelf (&plugins); offlineShelf() = [this] (const Song& s, double r) { return plugins.copies (s, r); };
     engine.loopBlocks = true; if (wrapperType == wrapperType_Standalone) { writeCrashesTo (settings().getFile().getSiblingFile ("crash.txt").getFullPathName().toWideCharPointer(), JucePlugin_VersionString); plugins.vst = true; plugins.scan (false); crashed = runningMark().existsAsFile() && recoveryFile().existsAsFile(); if (crashed) recoveryFile().moveFileTo (recoveryFile().getSiblingFile ("recovered.twinlane")); runningMark().replaceWithText ("1"); }
     publish();
-    startTimerHz (60); if (inHost() && settings().getBoolValue ("directMidi")) juce::MessageManager::callAsync ([this, ok = std::weak_ptr<int> (living)] { if (! ok.expired()) useControllers (true); });
+    engine.silenceKey = settings().getIntValue ("silenceKey", -1); startTimerHz (60); if (inHost() && settings().getBoolValue ("directMidi")) juce::MessageManager::callAsync ([this, ok = std::weak_ptr<int> (living)] { if (! ok.expired()) useControllers (true); });
 }
 
 void Processor::loadPadMap()
@@ -322,7 +322,7 @@ void Processor::addLfoTarget (int k, int t, int key)
 juce::String Processor::whereIs (int t, int key) const
 {
     juce::String r; if (key < kParams) return t >= 0 && t < kTracks ? model.tracks[(size_t) t].name : r; const int id = isFxKey (key) ? fxIdOf (key) : -1; auto has = [&] (const FxChain& c) { for (auto& s : c) if (s.owns (key)) return true; return false; };
-    for (int k : model.layout) for (auto& c : model.tracks[(size_t) k].fx) if (id >= 0 && has (c)) return model.tracks[(size_t) k].name; for (auto& g : model.groups) if (has (g.fx)) return g.name; for (int i = 0; i < kReturns; ++i) if (has (model.returns[(size_t) i].fx)) return "Return " + juce::String (i + 1); return has (model.master.fx) ? juce::String ("Master") : r;
+    for (int k : model.layout) for (auto& c : model.tracks[(size_t) k].fx) if (id >= 0 && has (c)) return model.tracks[(size_t) k].name; for (auto& g : model.groups) if (has (g.fx)) return g.name; for (int i = 0; i < kReturns; ++i) if (has (model.returns[(size_t) i].fx)) return model.backName (i); return has (model.master.fx) ? juce::String ("Master") : r;
 }
 void Processor::touch (int t, int key, bool down)
 {
@@ -389,7 +389,7 @@ Processor::KeyInfo Processor::keyInfo (int, int key) const
     if (key < 0) return { false, {}, 0 };
     if (isRouteKey (key)) { const auto i = (size_t) synInst (key); const bool there = i < model.instruments.size() && model.instruments[i]; return { there, there ? model.instruments[i]->name + " channel" : juce::String(), 0.0f }; }
     if (isLfoKey (key)) { const int k = (key - kLfoKey) / kLfoParts, part = (key - kLfoKey) % kLfoParts; return { k < (int) model.lfos.size(), "LFO " + juce::String (k + 1) + (part == lfoOn ? " on or off" : part == lfoSpeed ? " speed" : " amount"), part == lfoSpeed ? 0.5f : 1.0f }; }
-    if (isBusKey (key)) { if (key == kMasterVolKey) return { true, "Master volume", 0.8f }; if (key == kMasterCodeKey) return { true, "Master code level", 0.8f }; if (const int g = key - kGroupVolKey; g >= 0 && g < kGroups) return { model.groups[(size_t) g].used, model.groups[(size_t) g].name + " volume", 0.8f }; const int r = key - kReturnVolKey; return { r >= 0 && r < kReturns, "Return " + juce::String (r + 1) + " volume", 0.8f }; }
+    if (isBusKey (key)) { if (key == kMasterVolKey) return { true, "Master volume", 0.8f }; if (key == kMasterCodeKey) return { true, "Master code level", 0.8f }; if (const int g = key - kGroupVolKey; g >= 0 && g < kGroups) return { model.groups[(size_t) g].used, model.groups[(size_t) g].name + " volume", 0.8f }; const int r = key - kReturnVolKey; return { r >= 0 && r < kReturns, (r >= 0 && r < kReturns ? model.backName (r) : juce::String()) + " volume", 0.8f }; }
     if (int id, k; const auto* r = pluginOf (key, id, k)) { if (k >= (int) r->knobs.size()) return { false, {}, 0 }; return { true, r->name + " " + r->knobs[(size_t) k].name, 0.5f }; }
     if (const auto q = pointsOf (model.instruments, key)) { static const char* const n[] = { " start", " end", " loop start", " loop end" }; const auto& x = *model.instruments[(size_t) q.inst]; return { true, x.name + (q.pad >= 0 ? " pad " + juce::String (q.pad + 1) + (x.rack->pads[(size_t) q.pad].name.isNotEmpty() ? " " + x.rack->pads[(size_t) q.pad].name : juce::String()) : juce::String()) + n[q.which], q.which % 2 ? 1.0f : 0.0f }; }
     if (isSynKey (key)) if (const auto* q = libParam (model, key)) return { true, model.instruments[(size_t) synInst (key)]->name + " " + q->label, q->knob (q->reset) };
@@ -422,7 +422,7 @@ int Processor::addEffect (int t, int c, int type, int at, bool undoable)
     edit ([&] (Song& s)
     {
         id = s.newFx (type); auto x = makeFx (type, id, c > 0 && c < kGroupChain); auto& ch = s.chain (t, c);
-        x.target = type == fxSend ? (c >= kGroupChain ? kPaths : c < 2 ? c + 1 : std::min (kPaths + kReturns - 1, c + 1)) : 1;
+        int first = -1; for (int r = kReturns; --r >= 0;) if (s.hasBack (r)) first = kPaths + r; x.target = type == fxSend ? (first >= 0 && (c < kPaths || c >= kGroupChain) ? first : c >= kGroupChain ? kPaths : c < 2 ? c + 1 : std::min (kPaths + kReturns - 1, c + 1)) : 1;
         ch.insert (at < 0 || at > (int) ch.size() ? ch.end() : ch.begin() + at, x);
     }, undoable);
     return id;
@@ -731,7 +731,7 @@ int Processor::loopToInstrument (int slot) { int number; const auto d = loopOf (
 
 void Processor::timerCallback()
 {
-    tidyColumns(); engine.keysBase = 12 * ui.octave; for (auto& l : engine.loopers()) l.dev->tend();
+    silenceTick(); tidyColumns(); engine.keysBase = 12 * ui.octave; for (auto& l : engine.loopers()) l.dev->tend();
     NoteEvent n;
     while (engine.popNote (n)) if (n.kind == NoteEvent::byHand) recordNote (n); else recordMade (n);
     if (! engine.recording) chordKeys.clear();
@@ -1024,6 +1024,21 @@ int Processor::moveBlock (int c, int r, int c2, int at, bool copy) // at: before
     const int to = model.codeOf (c2).freeRow (isFxRow (r)); if (to < 0) return -1; const bool on = model.codeOf (c).runs (r); if (on) stopCode (c, r);
     edit ([&] (Song& s) { auto& a = s.codeOf (c); auto& b = s.codeOf (c2); a.order = a.blocks(); b.order = b.blocks(); std::erase (a.order, r); if (a.order.empty()) a.order.push_back (0); b.order.insert (b.order.begin() + juce::jlimit (0, (int) b.order.size(), at), to); a.take (r, b, to); if (! isFxRow (r)) moveClipSteps (s.patterns, c, r, c2, to); });
     if (on) launchCode (c2, to); return to;
+}
+int Processor::addSendTrack() { for (int c = 0; c < kReturns; ++c) if (! model.hasBack (c)) { edit ([c] (Song& s) { s.returns[(size_t) c].shown = true; }); return c; } return -1; }
+void Processor::removeSendTrack (int c) { edit ([this, c] (Song& s) { for (auto& x : s.returns[(size_t) c].fx) eraseCurves (s, [&] (int key) { return x.owns (key); }); eraseCurves (s, [&] (int key) { return key == kReturnVolKey + c; }); s.returns[(size_t) c] = {}; }); } // what was sent there goes nowhere until there is one again
+// Everything that sounds, whatever makes it. What was on in the song comes back with Play, and a looper keeps what it holds.
+void Processor::silence()
+{
+    engine.panic(); engine.stop(); wanted.clear(); engine.audition (nullptr); for (int ch = 1; ch <= 16; ++ch) keys.addMessageToQueue (juce::MidiMessage::allNotesOff (ch).withTimeStamp (juce::Time::getMillisecondCounterHiRes() * 0.001)); stopPattern(); stopTerm();
+    for (int c = 0; c < kCodeChannels; ++c) { if (c < kTracks) engine.askPart (c, -1, -1); for (int r = 0; r < kClips; ++r) if (c == kMaster || model.has (c)) { const auto& x = model.codeOf (c); if (x.native (r)) engine.blocks->stop (c, r); else if (x.part (r) == nullptr && code.cells[(size_t) c][(size_t) r] != CodeBridge::stopped) code.stop (c, r); } }
+    if (code.state == CodeBridge::ready) code.eval ("CmdPeriod.run"); engine.panic(); earSays = "All sound is stopped. Play starts the song again"; earSaid = juce::Time::getMillisecondCounter(); sendChangeMessage();
+}
+void Processor::silenceTick() // 60 times a second, whatever the window is doing
+{
+    if (silenceLearn) { if (const int h = engine.pedalHeard.exchange (-1); h >= 0) { silenceLearn = false; engine.silenceKey = h; settings().setValue ("silenceKey", h); earSays = "That now stops all sound"; earSaid = juce::Time::getMillisecondCounter(); } }
+    if (engine.silenceAsked.exchange (false)) silence();
+    const bool down = ! inHost() && juce::KeyPress::isKeyCurrentlyDown (juce::KeyPress::F12Key) && juce::Process::isForegroundProcess(); if (down && ! silenceDown) silence(); silenceDown = down; // in every window of the program
 }
 // ---- clips of notes and of sound, in the same stacks
 int Processor::addPart (int c, int at, StackClipPtr p, const juce::String& name, int into) // into: an empty block that takes it
